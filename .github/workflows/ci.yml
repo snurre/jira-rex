@@ -18,10 +18,10 @@ jobs:
     runs-on: ${{ matrix.os }}
     continue-on-error: ${{ matrix.os != 'macos-latest' }}
     steps:
-      - uses: actions/checkout@v5
-      - uses: astral-sh/setup-uv@v6
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.0
       - name: Lint and format
-        run: uvx ruff@0.17.2 check . && uvx ruff@0.17.2 format --check .  # the version of the pre-commit hook
+        run: uvx ruff@0.17.6 check . && uvx ruff@0.17.6 format --check .  # the version of the pre-commit hook
       - name: Types
         run: uv run ty check
       - name: Lua syntax

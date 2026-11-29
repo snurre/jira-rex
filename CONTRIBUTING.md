@@ -32,7 +32,7 @@ Run all checks before you open a pull request:
 
 ```sh
 uv run --no-project python tests/test_jira_rex.py   # tests; they need no Jira, network or terminal
-uvx ruff@0.17.2 check . && uvx ruff@0.17.2 format --check .  # lint and format
+uvx ruff@0.17.6 check . && uvx ruff@0.17.6 format --check .  # lint and format
 uv run ty check                                    # types
 luac -p rex/lua/jira-rex/init.lua                  # the plugin's syntax
 ```

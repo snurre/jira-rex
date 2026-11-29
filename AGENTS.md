@@ -21,7 +21,7 @@ The board is made for macOS, where it is tested. Linux and Windows support is un
 
 ```sh
 uv run --no-project python tests/test_jira_rex.py   # tests
-uvx ruff@0.17.2 check . && uvx ruff@0.17.2 format --check .  # lint and format (the version of the pre-commit hook)
+uvx ruff@0.17.6 check . && uvx ruff@0.17.6 format --check .  # lint and format (the version of the pre-commit hook)
 uv run ty check                                        # types (version pinned in pyproject.toml)
 ```
 

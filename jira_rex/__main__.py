@@ -1,7 +1,7 @@
 #!/usr/bin/env -S uv run --script
 # /// script
 # requires-python = ">=3.11"
-# dependencies = ["windows-curses>=2.3; sys_platform == 'win32'"]  # Windows Python has no curses
+# dependencies = ["windows-curses>=2.4.2; sys_platform == 'win32'"]  # Windows Python has no curses
 # ///
 """Starts jira-rex: `uv run --script jira_rex/__main__.py [login | my-tickets | clear-cache]`, or `python -m jira_rex`."""
 
