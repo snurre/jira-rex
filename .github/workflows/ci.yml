@@ -1,0 +1,32 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    # macOS is the tested platform. Linux support is untested, so its run only reports: a failure there does not block.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    continue-on-error: ${{ matrix.os != 'macos-latest' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - name: Lint and format
+        run: uvx ruff@0.17.2 check . && uvx ruff@0.17.2 format --check .  # the version of the pre-commit hook
+      - name: Types
+        run: uv run ty check
+      - name: Lua syntax
+        run: |
+          if [ "$RUNNER_OS" = macOS ]; then brew install lua && luac=luac; else sudo apt-get update && sudo apt-get install -y lua5.4 && luac=luac5.4; fi
+          "$luac" -p rex/lua/jira-rex/init.lua
+      - name: Tests
+        run: uv run --no-project python tests/test_jira_rex.py

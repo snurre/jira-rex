@@ -1,0 +1,414 @@
+"""Popups: lists, people, text input, help, previews, and waiting for keys."""
+
+import curses
+import os
+import time
+
+from . import images, mainloop, measure, paint, rexio
+
+CURSES_ERROR = curses.error  # the real class, kept for read_key, because tests replace the curses module with a mock
+IDLE_MS = 500  # how long a popup waits for a key before the board does its idle work
+LIVE_BOARD: list = []  # the board on show, for the idle work while a popup is open
+
+
+def idle_work(board):
+    """What the board does while it waits for a key, also behind a popup: applies the writes and agent states that
+    finished, starts a refresh when one is due, looks at the agent sessions and reports its state to Rex. A refresh that
+    lands while a popup is open waits until the popup closes, because the popup may hold cards that it would replace."""
+    board.apply_finished()
+    if board.agents_pending is not None:
+        board.agents, board.agents_pending = board.agents_pending, None
+    if mainloop.due_for_refresh(board, time.time()):
+        board.start_fetch(board.msg, keep=True)
+    rexio.start_agent_look(board, time.time())
+    rexio.report_status(*rexio.board_status(board))
+
+
+def read_key(screen, wide=True):
+    """Waits for a key in a popup and returns it: a str or a key code from get_wch, or a key code from getch when not
+    `wide`. Every IDLE_MS without a key, the board does its idle work, so it never stops refreshing behind a popup."""
+    screen.timeout(IDLE_MS)
+    while True:
+        try:
+            keypress = screen.get_wch() if wide else screen.getch()
+        except CURSES_ERROR:  # get_wch says "no input" this way
+            keypress = -1
+        if keypress != -1:
+            return keypress
+        if LIVE_BOARD:
+            idle_work(LIVE_BOARD[0])
+
+
+def popup(h, w, height, width, y, x):
+    """A curses window of `height` by `width` at (y, x), made to fit on an `h` by `w` screen, so that a popup in a tiny
+    pane is cut instead of failing: curses cannot make a window that starts off the screen."""
+    height, width = max(1, min(height, h)), max(1, min(width, w))
+    return curses.newwin(height, width, max(0, min(y, h - height)), max(0, min(x, w - width)))
+
+
+def rule(win, y, width):
+    """The line under a popup's search row, when the popup is tall enough to have one."""
+    try:
+        win.hline(y, 1, curses.ACS_HLINE, max(width - 2, 0))
+    except CURSES_ERROR:
+        pass
+
+
+def frame_title(text, width):
+    """`text` as the title in the top border of a popup `width` cells wide, cut with "…" when it does not fit, so it
+    never runs past the frame."""
+    room = max(width - 6, 1)
+    return f" {text if measure.text_width(text) <= room else measure.clip(text, room - 1) + '…'} "
+
+
+def search_options(options, query):
+    """The (label, value) options whose label fuzzily matches `query`, best first. All of them, in order, without a query."""
+    return fuzzy_sort(options, query, lambda option: option[0])
+
+
+def list_popup(screen, title, options, multi=False, chosen=()):
+    """The list popup that every list on the board uses. Type to search (fuzzy, best match first), move with the arrow
+    keys, Ctrl-N/Ctrl-P, Page Up/Down or the mouse wheel. Esc clears the search, and a second Esc cancels.
+
+    A single choice (`multi` false) returns the value chosen with Enter or a click, or None. A checklist (`multi`) ticks
+    rows with Space or a click and returns the ticked values in the order of `options` on Enter, or None when cancelled.
+    """
+    query, idx, ticked = "", 0, set(chosen)
+    screen.timeout(-1)
+    curses.curs_set(1)
+    try:
+        while True:
+            shown = search_options(options, query)
+            idx = max(0, min(idx, len(shown) - 1))
+            h, w = screen.getmaxyx()
+            rows = [(f"[{'x' if value in ticked else ' '}] " if multi else "") + label for label, value in shown]
+            action = "space ticks · enter applies" if multi else "enter chooses"
+            hint = f"type to search · ↑↓ move · {action} · esc"
+            # The size comes from every option, not the matches, so the popup keeps its size while you type and no old frame shows.
+            ph = min(max(len(options), 1) + 5, h - 2)
+            widest = [measure.text_width(label) + (4 if multi else 0) for label, _ in options]
+            pw = min(max(widest + [measure.text_width(title) + 10, len(hint), 24]) + 4, w - 2)
+            y0, x0 = (h - ph) // 2, (w - pw) // 2
+            page = max(ph - 5, 1)
+            top = max(0, idx - page + 1)
+            win = popup(h, w, ph, pw, y0, x0)
+            win.box()
+            count = f" {len(shown)}/{len(options)}" if query else ""
+            paint.put(win, 0, 2, frame_title(f"{title}{count}", pw))
+            paint.put(win, 1, 2, measure.clip_end("> " + query, pw - 4))
+            rule(win, 2, pw)
+            for n, row in enumerate(rows[top : top + page]):
+                paint.put(win, 3 + n, 2, measure.fit(row, pw - 4), curses.A_REVERSE if top + n == idx else 0)
+            if not rows:
+                paint.put(win, 3, 2, "no match", curses.A_DIM)
+            paint.put(win, ph - 2, 2, hint[: pw - 4], curses.A_DIM)
+            win.move(1, min(4 + measure.text_width(query), pw - 2))
+            paint.show(win)
+            keypress = read_key(screen)
+            if keypress in ("\n", "\r"):
+                if multi:
+                    return [value for _, value in options if value in ticked]
+                return shown[idx][1] if shown else None
+            elif keypress == "\x1b":
+                event = read_mouse(screen)
+                if event is None:
+                    if not query:
+                        return None
+                    query, idx = "", 0
+                    continue
+                kind, mx, my = event
+                if kind in ("up", "down"):
+                    idx += 1 if kind == "down" else -1
+                elif kind == "press":
+                    if not (y0 <= my < y0 + ph and x0 <= mx < x0 + pw):
+                        return None
+                    row = top + my - y0 - 3
+                    if 3 <= my - y0 < 3 + page and 0 <= row < len(shown):
+                        if not multi:
+                            return shown[row][1]
+                        idx = row
+                        ticked ^= {shown[row][1]}
+            elif keypress in (curses.KEY_DOWN, "\x0e"):
+                idx += 1
+            elif keypress in (curses.KEY_UP, "\x10"):
+                idx -= 1
+            elif keypress == curses.KEY_NPAGE:
+                idx += page
+            elif keypress == curses.KEY_PPAGE:
+                idx -= page
+            elif keypress == " " and multi:
+                if shown:
+                    ticked ^= {shown[idx][1]}
+            elif keypress in ("\x7f", "\b", curses.KEY_BACKSPACE):
+                query, idx = query[:-1], 0
+            elif keypress == "\x15":
+                query, idx = "", 0
+            elif isinstance(keypress, str) and keypress.isprintable():
+                query, idx = query + keypress, 0
+    finally:
+        curses.curs_set(0)
+
+
+def pick(screen, title, options):
+    """A list popup with one choice: returns the chosen option's value, or None. See `list_popup`."""
+    return list_popup(screen, title, options)
+
+
+def fuzzy_score(query, text):
+    """None when `query` is not a subsequence of `text` (ignoring case). Otherwise higher means a better match."""
+    haystack, score, pos, previous = text.lower(), 0, 0, -2
+    for ch in query.lower():
+        i = haystack.find(ch, pos)
+        if i < 0:
+            return None
+        score += 10 if i == previous + 1 else 0
+        score += 8 if i == 0 or haystack[i - 1] in " .@-_" else 0
+        score -= i - pos
+        previous, pos = i, i + 1
+    return score
+
+
+def fuzzy_sort(items, query, text_of):
+    """The `items` whose text (`text_of(item)`) fuzzily matches `query`, best first, equal ones in their own order. All
+    of them, in order, without a query."""
+    if not query:
+        return list(items)
+    scored = [(fuzzy_score(query, text_of(item)), n, item) for n, item in enumerate(items)]
+    return [item for score, _, item in sorted((t for t in scored if t[0] is not None), key=lambda t: (-t[0], t[1]))]
+
+
+def fuzzy_filter(entries, query):
+    """The people or board entries that match `query` by name or email, best first."""
+    return fuzzy_sort(entries, query, lambda e: f"{e['name']} {e.get('email', '')}")
+
+
+PERSON_ROWS, PERSON_STRIDE, AVATAR_COLS = 3, 4, 6  # rows a person fills, rows per person including the gap, avatar width in cells
+
+
+def pick_person(screen, title, entries, allow_text=True, typed=("Assign to “{}”", "Use this as an email or account ID")):
+    """Popup for choosing who to assign to (or any other fuzzy list): three rows and an avatar per entry, fuzzy search as
+    you type.
+
+    Returns an entry's value, "text:<typed text>" for the last entry offered while typing, or None when cancelled. `typed`
+    is the name and detail of that last entry, with {} for the text. Keys: type to search, up/down or Ctrl-N/Ctrl-P to
+    move, Return to choose, Esc to clear the search and then to cancel.
+    """
+    query, idx, top = "", 0, 0
+    screen.timeout(-1)
+    curses.curs_set(1)
+    try:
+        while True:
+            shown = fuzzy_filter(entries, query)
+            if query and allow_text:
+                shown.append({"value": f"text:{query}", "name": typed[0].format(query), "detail": typed[1]})
+            idx = min(idx, len(shown) - 1)
+            h, w = screen.getmaxyx()
+            per = max(1, min((h - 2 - 4) // PERSON_STRIDE, 7))
+            top = min(max(top, idx - per + 1), idx, max(0, len(shown) - per))
+            ph, pw = min(4 + per * PERSON_STRIDE, max(h - 2, 3)), min(72, w - 2)  # a pane too short for one entry still fits the popup
+            y0, x0 = (h - ph) // 2, (w - pw) // 2
+            if images.KITTY:
+                images.kitty_clear()
+            screen.touchwin()
+            win = popup(h, w, ph, pw, y0, x0)
+            win.box()
+            paint.put(win, 0, 2, frame_title(title, pw))
+            paint.put(win, 1, 2, measure.clip_end("> " + query, pw - 4))
+            rule(win, 2, pw)
+            text_x = 2 + AVATAR_COLS + 1
+            visible = shown[top : top + per]
+            for n, e in enumerate(visible):
+                y = 3 + n * PERSON_STRIDE
+                attr = curses.A_REVERSE if top + n == idx else 0
+                for row in range(PERSON_ROWS):
+                    paint.put(win, y + row, 1, " " * (pw - 2), attr)
+                room = pw - text_x - 2
+                paint.put(win, y, text_x, measure.clip(e["name"], room), attr | curses.A_BOLD)
+                for row, line in enumerate(filter(None, (e.get("email"), e.get("detail"))), 1):
+                    paint.put(win, y + row, text_x, measure.clip(line, room), attr | curses.A_DIM)
+            win.move(1, min(4 + measure.text_width(query), pw - 2))
+            paint.show(screen, win)
+            if images.KITTY:
+                images.kitty_clear()
+                for n, e in enumerate(visible):
+                    path = images.avatar_file(e["person"]) if e.get("person") else ""
+                    if path and os.path.exists(path):
+                        images.kitty_place(path, y0 + 3 + n * PERSON_STRIDE, x0 + 2, (AVATAR_COLS, PERSON_ROWS))
+            keypress = read_key(screen)
+            if keypress in ("\n", "\r"):
+                return shown[idx]["value"] if shown else None
+            elif keypress == "\x1b":
+                event = read_mouse(screen)
+                if event is None:
+                    if not query:
+                        return None
+                    query, idx, top = "", 0, 0
+                    continue
+                kind, mx, my = event
+                if kind == "up":
+                    idx = max(idx - 1, 0)
+                elif kind == "down":
+                    idx = min(idx + 1, len(shown) - 1)
+                elif kind == "press":
+                    row = (my - y0 - 3) // PERSON_STRIDE
+                    on_person = (my - y0 - 3) % PERSON_STRIDE < PERSON_ROWS
+                    if not (y0 + 3 <= my < y0 + ph - 1 and x0 <= mx < x0 + pw and 0 <= row < len(visible) and on_person):
+                        if not (y0 <= my < y0 + ph and x0 <= mx < x0 + pw):
+                            return None
+                    else:
+                        return visible[row]["value"]
+            elif keypress in (curses.KEY_DOWN, "\x0e"):
+                idx = min(idx + 1, len(shown) - 1)
+            elif keypress in (curses.KEY_UP, "\x10"):
+                idx = max(idx - 1, 0)
+            elif keypress in (curses.KEY_NPAGE, curses.KEY_PPAGE):  # as in every other list
+                idx = max(0, min(idx + (per if keypress == curses.KEY_NPAGE else -per), len(shown) - 1))
+            elif keypress in ("\x7f", "\b", curses.KEY_BACKSPACE):
+                query, idx, top = query[:-1], 0, 0
+            elif keypress == "\x15":
+                query, idx, top = "", 0, 0
+            elif isinstance(keypress, str) and keypress.isprintable():
+                query, idx, top = query + keypress, 0, 0
+    finally:
+        curses.curs_set(0)
+        if images.KITTY:
+            images.kitty_clear()
+
+
+def ask(screen, title, initial=""):
+    """Single-line input popup. Returns the text, or None when cancelled."""
+    text = initial
+    screen.timeout(-1)
+    curses.curs_set(1)
+    try:
+        while True:
+            h, w = screen.getmaxyx()
+            pw = min(max(70, len(title) + 6), w - 2)
+            win = popup(h, w, 5, pw, (h - 5) // 2, (w - pw) // 2)
+            win.box()
+            paint.put(win, 0, 2, frame_title(title, pw))
+            shown = measure.clip_end(text, pw - 6)
+            paint.put(win, 2, 2, "> " + shown)
+            paint.put(win, 3, 2, "enter send · esc cancel", curses.A_DIM)
+            win.move(2, 4 + measure.text_width(shown))
+            paint.show(win)
+            keypress = read_key(screen)
+            if keypress in ("\n", "\r"):
+                return text.strip()
+            elif keypress == "\x1b":
+                if read_mouse(screen) is None:
+                    return None
+            elif keypress in ("\x7f", "\b", curses.KEY_BACKSPACE):
+                text = text[:-1]
+            elif keypress == "\x15":
+                text = ""
+            elif isinstance(keypress, str) and keypress.isprintable():
+                text += keypress
+    finally:
+        curses.curs_set(0)
+
+
+def help_columns(width, keys=None):
+    """A key list (KEYS by default) as columns of rows for the `?` popup: one column, or navigation and actions side by
+    side when two columns of `width` cells fit."""
+    keys = mainloop.KEYS if keys is None else keys
+    split = keys.index(("", ""))
+    return [keys[:split], keys[split + 1 :]] if width else [keys]
+
+
+def show_help(screen, keys=None):
+    """The `?` popup for the view it opens from: the board's KEYS, or another list such as DETAIL_KEYS. It shows
+    navigation and actions side by side when they fit, and scrolls with j/k when they are taller than the window. Any
+    other key closes it."""
+    keys = mainloop.KEYS if keys is None else keys
+    top = 0
+    screen.timeout(-1)
+    while True:
+        h, w = screen.getmaxyx()
+        label = max(len(k) for k, _ in keys) + 2  # the key column fits the longest key label
+        column = max(len(d) for _, d in keys) + label + 2
+        groups = help_columns(column if 2 * column + 4 <= w - 2 else 0, keys)
+        tallest = max(len(g) for g in groups)
+        width = min(column * len(groups) + 4, w - 2)
+        height = min(tallest + 4, h - 2)
+        page = height - 4
+        top = max(0, min(top, tallest - page))
+        win = popup(h, w, height, width, (h - height) // 2, (w - width) // 2)
+        win.box()
+        paint.put(win, 0, 2, " Keys ")
+        for g, rows in enumerate(groups):
+            x = 2 + g * column
+            for n, (shortcut, text) in enumerate(rows[top : top + page]):
+                if shortcut:
+                    paint.put(win, 1 + n, x, shortcut, curses.A_BOLD)
+                    paint.put(win, 1 + n, x + label, text[: max(width - x - label - 2, 0)])
+                else:
+                    paint.put(win, 1 + n, x, text[: width - x - 2], curses.A_UNDERLINE)
+        scrolls = tallest > page
+        paint.put(win, height - 2, 2, ("j/k scroll · any other key closes" if scrolls else "any key closes")[: width - 4], curses.A_DIM)
+        paint.show(win)
+        keypress = read_key(screen, wide=False)
+        if scrolls and keypress in (ord("j"), curses.KEY_DOWN, ord("k"), curses.KEY_UP):
+            top += 1 if keypress in (ord("j"), curses.KEY_DOWN) else -1
+            continue
+        if keypress == 27:
+            read_mouse(screen)
+        return
+
+
+def preview_width(w):
+    """The text width of a hover preview on a screen `w` cells wide."""
+    return max(min(56, w - 6), 10)
+
+
+def preview_window(title, rows, x, y, h, w):
+    """A box titled `title` with the (text, style) `rows`, under screen cell (x, y), or above it when there is no room."""
+    width = preview_width(w)
+    tall, wide = min(len(rows) + 2, h), width + 4
+    ty = y + 1 if y + 1 + tall <= h else max(y - tall, 0)
+    tip = popup(h, w, tall, wide, ty, max(min(x - 2, w - wide), 0))
+    tip.box()
+    paint.put(tip, 0, 2, frame_title(title, wide), curses.A_BOLD)
+    for n, row in enumerate(rows[: tall - 2]):
+        x = 2
+        for text, style in row if isinstance(row, list) else [row]:  # a row is one (text, style) or a list of spans
+            text = measure.clip(text, width + 2 - x)
+            paint.put(tip, 1 + n, x, text, paint.style_attr(style))
+            x += measure.text_width(text)
+    return tip
+
+
+def read_mouse(screen):
+    """After an ESC, reads an SGR mouse report (ESC [ < button ; x ; y M|m).
+
+    Returns None for a plain Esc, which nothing followed. Otherwise (kind, x, y) with 0-based cells, where kind is press,
+    release, drag (a move with the left button held), move (a move without a button), up, down, left or right, or
+    "other" for a report or key sequence that nothing here uses (a right click, Alt plus a key).
+    """
+    screen.timeout(30)
+    try:
+        first = screen.getch()
+        if first == -1:
+            return None
+        if first != ord("[") or screen.getch() != ord("<"):
+            return ("other", 0, 0)
+        raw = ""
+        while (ch := screen.getch()) not in (-1, ord("M"), ord("m")):
+            raw += chr(ch)
+    finally:
+        screen.timeout(-1)
+    try:
+        button, x, y = (int(v) for v in raw.split(";"))
+    except ValueError:
+        return ("other", 0, 0)
+    kind = {32: "drag", 35: "move", 64: "up", 65: "down", 66: "left", 67: "right"}.get(button) or {
+        (0, ord("M")): "press",
+        (0, ord("m")): "release",
+    }.get((button, ch))
+    return (kind or "other", x - 1, y - 1)
+
+
+def pick_many(screen, title, options, chosen):
+    """A checklist popup: Space or a click ticks a row, Enter applies, Esc cancels. Returns the ticked values in the
+    order of `options`, or None when cancelled. No ticked value means no filter. See `list_popup`."""
+    return list_popup(screen, title, options, multi=True, chosen=chosen)

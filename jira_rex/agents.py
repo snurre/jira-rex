@@ -1,0 +1,128 @@
+"""Coding agents that `i` starts on a ticket."""
+
+import json
+import os
+import re
+import shlex
+import shutil
+
+from . import cache, conf, paint, popups, rexio
+
+AGENT_MARKS = {"working": ("", 6), "blocked": ("?", 1), "error": ("!", 2), "done": ("✓", 4), "idle": ("◆", 5), "open": ("◆", 5)}
+
+
+def agent_mark(state, now):
+    """The mark of a card whose ticket has an agent session, as (glyph, colour pair): a spinner while the agent works,
+    ? when it waits for you, ! after an error, ✓ when it is done, ◆ when it is open and says nothing. ("", 0) without
+    a session."""
+    if state not in AGENT_MARKS:
+        return "", 0
+    glyph, color = AGENT_MARKS[state]
+    return (glyph or paint.spinner(now)), color
+
+
+# The coding agents `i` can start, by name: their label, and the command that starts one with a prompt ({prompt}).
+AGENT_TOOLS = {
+    "claude": ("Claude Code", ["claude", "{prompt}"]),
+    "codex": ("Codex", ["codex", "{prompt}"]),
+    "gemini": ("Gemini CLI", ["gemini", "-i", "{prompt}"]),
+    "opencode": ("OpenCode", ["opencode", "--prompt", "{prompt}"]),
+    "cursor-agent": ("Cursor Agent", ["cursor-agent", "{prompt}"]),
+}
+
+
+def agent_setting():
+    """The agent option: "auto" (the default), the name of a known agent, or a command."""
+    return conf.env("AGENT") or "auto"
+
+
+def agent_argv(agent, prompt):
+    """The command that starts `agent` (a known name or a command) with `prompt`. A command gets the prompt where it says
+    {prompt}, else as its last argument."""
+    words = list(AGENT_TOOLS[agent][1]) if agent in AGENT_TOOLS else shlex.split(agent)
+    if not any("{prompt}" in w for w in words):
+        words.append("{prompt}")
+    return [w.replace("{prompt}", prompt) for w in words]
+
+
+def agent_label(agent):
+    """How an agent reads in messages and as the name of its window: the label of a known agent, else its program."""
+    return AGENT_TOOLS[agent][0] if agent in AGENT_TOOLS else os.path.basename(shlex.split(agent)[0]) if agent.strip() else "agent"
+
+
+def installed_agents():
+    """The known agents whose program is installed, in the order of AGENT_TOOLS."""
+    return [name for name, (_, argv) in AGENT_TOOLS.items() if shutil.which(argv[0])]
+
+
+def choose_agent(screen, board):
+    """The agent `i` starts. The `agent` option when it names one; with "auto", the one installed agent, or, with several,
+    the one chosen from a list that starts with the agent used last. Returns None when there is none or it is cancelled."""
+    setting = agent_setting()
+    if setting != "auto":
+        return setting
+    found = installed_agents()
+    if not found:
+        board.msg = f"No coding agent found: install one ({', '.join(AGENT_TOOLS)}) or set the agent option"
+        return None
+    if len(found) == 1:
+        return found[0]
+    last = cache.read_settings().get("agent")
+    order = sorted(found, key=lambda name: name != last)
+    chosen = popups.pick(screen, "Start which agent?", [(AGENT_TOOLS[n][0] + ("  (last used)" if n == last else ""), n) for n in order])
+    if chosen:
+        cache.write_settings(agent=chosen)
+    return chosen
+
+
+def agent_prompt(card, extra=""):
+    """The prompt for the agent of ticket `card`, from the prompt option, with extra instructions after it."""
+    prompt = conf.PROMPT.replace("{key}", card["key"]).replace("{summary}", card["summary"]).replace("{branch}", branch_name(card))
+    return f"{prompt}\n\nAdditional instructions: {extra}" if extra else prompt
+
+
+def start_agent(screen, board, card):
+    """`i`: switches to the agent session of the ticket, a Rex session (or, with agent_layout "tab", a tab) named after
+    it. Starts it first when there is none: it asks which agent when that is not settled, then for optional extra
+    instructions."""
+    label = card["key"].lower()
+    in_tab = conf.env("AGENT_LAYOUT", "session") == "tab"
+    try:
+        if in_tab:
+            existing = next(
+                (x["block_id"] for x in json.loads(rexio.rex("block", "ls", "--json"))["blocks"] if x.get("label") == label), None
+            )
+        else:
+            existing = next((x["session_id"] for x in json.loads(rexio.rex("ls", "--json"))["sessions"] if x.get("label") == label), None)
+        if existing is None:
+            agent = choose_agent(screen, board)
+            if agent is None:
+                return
+            extra = popups.ask(screen, f"{card['key']}: extra instructions for {agent_label(agent)} (optional)")
+            if extra is None:
+                return
+            argv = agent_argv(agent, agent_prompt(card, extra))
+            if in_tab:
+                rexio.rex("run", "--label", label, "-c", conf.REPO, "--", *argv)
+                rexio.rex("do", "jira_hide")  # the board floats over the new tab otherwise
+                board.msg = f"Started {agent_label(agent)} in a tab, {label}"
+                return
+            existing = json.loads(rexio.rex("new", label, "-c", conf.REPO, "--window", agent_label(agent), "--json", "--", *argv))[
+                "session_id"
+            ]
+            board.msg = f"Started {agent_label(agent)} in session {label}"
+        else:
+            board.msg = f"{'Tab' if in_tab else 'Session'} {label} already exists"
+        if in_tab:
+            rexio.rex("focus", existing)
+            rexio.rex("do", "jira_hide")
+            return
+        rexio.select_session(existing)
+    except (RuntimeError, KeyError, ValueError) as e:
+        board.msg = f"Agent session for {card['key']} failed: {e}"
+
+
+def branch_name(card):
+    """A git branch name for a ticket: its key and summary in lower case, joined by hyphens, such as abc-12-fix-the-login."""
+    slug = re.sub(r"[^a-z0-9]+", "-", card["summary"].lower()).strip("-")[:50].rstrip("-")
+    return f"{card['key'].lower()}-{slug}" if slug else card["key"].lower()

@@ -1,0 +1,431 @@
+"""Jira access: acli, the REST API with the API token, the site and the login."""
+
+import base64
+import json
+import os
+import re
+import subprocess
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+from . import conf, system
+
+TOOL_TIMEOUT = 120  # seconds a command-line tool may take; a hung one must not stop refreshes for good
+
+
+def run_tool(name, *args):
+    """Runs a command-line tool and returns its output. Raises RuntimeError with the tool's last line of output when it
+    fails, when it takes longer than TOOL_TIMEOUT, and when it is not installed, so callers need to handle only one kind
+    of error. The tool gets no input: a tool that asks a question fails at once instead of reading the board's keys."""
+    try:
+        r = subprocess.run([name, *args], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=TOOL_TIMEOUT)
+    except subprocess.TimeoutExpired as e:
+        raise RuntimeError(f"{os.path.basename(name)} did not answer within {TOOL_TIMEOUT} seconds") from e
+    except OSError as e:
+        raise RuntimeError(f"cannot run {os.path.basename(name)} ({e.strerror or e}); is it installed?") from e
+    if r.returncode:
+        out = (r.stdout + r.stderr).strip()
+        raise RuntimeError(out.splitlines()[-1] if out else f"{os.path.basename(name)} failed")
+    return r.stdout
+
+
+def acli(*args):
+    return run_tool("acli", *args)
+
+
+def fetch(query):
+    raw = json.loads(
+        acli(
+            "jira",
+            "workitem",
+            "search",
+            "--jql",
+            query,
+            "--fields",
+            ACLI_FIELDS,
+            "--paginate",
+            "--json",
+        )
+    )
+    return [to_card(i) for i in raw]
+
+
+CARD_FIELDS = "status,assignee,summary,issuetype,priority,labels,parent"
+ACLI_FIELDS = "key,status,assignee,summary,issuetype,priority,labels"  # `acli … search` does not allow `parent`
+
+
+def fetch_parents(email, query):
+    """The parent (epic) of every issue of `query` that has one, as {key: {key, summary}}. Needs the API token, because
+    `acli` cannot return the parent."""
+    parents, token = {}, ""
+    while True:
+        page = f"&nextPageToken={urllib.parse.quote(token)}" if token else ""
+        data = json.loads(rest(email, "GET", f"/rest/api/3/search/jql?jql={urllib.parse.quote(query)}&fields=parent&maxResults=500{page}"))
+        for issue in data.get("issues") or []:
+            parent = (issue.get("fields") or {}).get("parent")
+            if parent:
+                parents[issue["key"]] = {"key": parent["key"], "summary": (parent.get("fields") or {}).get("summary", "")}
+        token = data.get("nextPageToken") or ""
+        if data.get("isLast", True) or not token:
+            return parents
+
+
+def to_card(issue, group=""):
+    fields = issue["fields"]
+    parent = fields.get("parent")
+    card = {
+        "key": issue["key"],
+        "summary": fields["summary"],
+        "status": fields["status"]["name"],
+        "category": fields["status"].get("statusCategory", {}).get("key", ""),
+        "assignee": fields.get("assignee"),
+        "type": fields["issuetype"]["name"],
+        "subtask": bool(fields["issuetype"].get("subtask")),
+        "priority": (fields.get("priority") or {}).get("name"),
+        "labels": fields.get("labels") or [],
+        "parent": {"key": parent["key"], "summary": (parent.get("fields") or {}).get("summary", "")} if parent else None,
+    }
+    if group:
+        card["group"] = group
+    return card
+
+
+def agile_issues(email, path, group):
+    """The open issues of an agile REST list (`/board/N/backlog`, `/sprint/N/issue`), in rank order, as cards of `group`."""
+    query = urllib.parse.quote("statusCategory != Done")
+    cards, start = [], 0
+    while True:
+        page = json.loads(rest(email, "GET", f"{path}?startAt={start}&maxResults=100&fields={CARD_FIELDS}&jql={query}"))
+        cards += [to_card(i, group) for i in page["issues"]]
+        start += len(page["issues"])
+        if not page["issues"] or start >= page["total"]:
+            return cards
+
+
+def fetch_backlog(email, board):
+    """What Jira's backlog page of `board` shows: the open and future sprints with their issues (scrum boards), then the
+    backlog. Needs the API token."""
+    cards = []
+    try:
+        sprints = json.loads(rest(email, "GET", f"/rest/agile/1.0/board/{board}/sprint?state=active,future&maxResults=50"))["values"]
+    except RuntimeError:
+        sprints = []
+    for sprint in sprints:
+        label = f"{sprint['name']} ({sprint['state']})"
+        cards += agile_issues(email, f"/rest/agile/1.0/sprint/{sprint['id']}/issue", label)
+    return cards + agile_issues(email, f"/rest/agile/1.0/board/{board}/backlog", "Backlog")
+
+
+def login_field(name):
+    """A field of `acli jira auth status`, such as Email or Site."""
+    for line in acli("jira", "auth", "status").splitlines():
+        if line.strip().startswith(f"{name}:"):
+            return line.split(":", 1)[1].strip()
+    return ""
+
+
+_email = []  # the email of the acli login, found once per run: each `acli jira auth status` takes over a second
+
+
+def my_email():
+    """The email of the acli login. Found once per run, until reset_login()."""
+    if not _email:
+        _email.append(login_field("Email"))
+    return _email[0]
+
+
+def reset_login():
+    """Forgets what the board found about the login: the email, the site, the account ID and the API token. After a
+    login, the next call finds them again, so a login to another site or account takes effect at once."""
+    for found in (_email, _site, _account, GH_LOGIN):
+        found.clear()
+    _token.clear()
+    _no_token.clear()
+
+
+_account = []  # the user's Jira account ID, found once per run
+
+
+def my_account(email):
+    """The user's Jira account ID, or "" when it cannot be found. From the REST API when the token works, else from one of
+    the user's own tickets through acli. Found once per run."""
+    if _account:  # found, or known not to be findable (""), in this run
+        return _account[0]
+    found = ""
+    try:
+        found = json.loads(rest(email, "GET", "/rest/api/3/myself")).get("accountId") or ""
+    except (RuntimeError, ValueError):
+        try:
+            issues = json.loads(
+                acli("jira", "workitem", "search", "--jql", "assignee = currentUser()", "--fields", "assignee", "--limit", "1", "--json")
+            )
+            found = ((issues[0].get("fields") or {}).get("assignee") or {}).get("accountId", "") if issues else ""
+        except (RuntimeError, ValueError, IndexError, AttributeError):
+            pass
+    _account.append(found)  # also "": an account with no ticket of its own, so a search on every refresh finds nothing
+    return found
+
+
+_site = []
+
+
+def site():
+    """The Jira site URL: JIRA_BOARD_SITE, else the site of the acli login. The site is one option for all projects, so
+    this reads the environment, not the project on show, and threads may call it."""
+    if not _site:
+        url = os.environ.get("JIRA_BOARD_SITE") or f"https://{login_field('Site')}"
+        _site.append(re.sub(r"^http://", "https://", url))  # the API token goes to this site, so never over plain http
+    return _site[0].rstrip("/")
+
+
+def fetch_all(me, query, own_columns, board, backlog=""):
+    """Everything a refresh brings in: the cards of `query`, the columns of the Jira board when `board` is set and the
+    columns are not (`own_columns`), the board's WIP limits and active sprints, and the user's email. With a `backlog` board
+    id, the cards are what Jira's backlog page of that board shows. Takes its settings as arguments because it runs in a
+    thread while the board on show may change."""
+    result = {"me": me or my_email(), "cards": [], "layout": None, "note": "", "limits": {}, "sprints": []}
+    result["account"] = my_account(result["me"])
+    if backlog:
+        try:
+            result["cards"] = fetch_backlog(result["me"], backlog)
+            return result
+        except (RuntimeError, ValueError, KeyError) as e:
+            result["note"] = f"Jira's backlog is unavailable ({e}); showing the issues the board leaves out"
+    result["cards"] = fetch(query)
+    try:
+        parents = fetch_parents(result["me"], query)
+        for card in result["cards"]:
+            card["parent"] = parents.get(card["key"])
+    except (RuntimeError, ValueError, KeyError):
+        pass  # without the API token, cards have no epic: epic filters and lanes then put every card under "no epic"
+    if board:
+        try:
+            layout, result["limits"] = board_columns(result["me"], board)
+            if not own_columns:
+                result["layout"] = layout
+        except (RuntimeError, ValueError, KeyError) as e:
+            if not own_columns:
+                result["note"] = f"Board columns unavailable ({e}); showing the statuses found"
+        result["sprints"] = active_sprints(result["me"], board)
+    return result
+
+
+def load_assignable(email, project):
+    """People the tickets of `project` can be assigned to. Needs the API token."""
+    if not project:
+        return []
+    users = json.loads(rest(email, "GET", f"/rest/api/3/user/assignable/search?project={project}&maxResults=200"))
+    return [u for u in users if u.get("accountType") == "atlassian" and u.get("active", True)]
+
+
+def board_sprints(email, board):
+    """The active and future sprints of a board, active first, as {id, name, state}. Needs the API token."""
+    values = json.loads(rest(email, "GET", f"/rest/agile/1.0/board/{board}/sprint?state=active,future&maxResults=50"))["values"]
+    return [{"id": v["id"], "name": v["name"], "state": v["state"]} for v in values]
+
+
+def ticket_types(project, default, subtasks=False):
+    """The issue types a ticket can be created as, `default` first. Only subtask types with `subtasks`, else none of them.
+    `project` is `acli jira project view --json`."""
+    names = [t["name"] for t in project.get("issueTypes", []) if bool(t.get("subtask")) == subtasks]
+    return sorted(names, key=lambda name: name != default) or ([] if subtasks else [default])
+
+
+def fetch_development(email, issue_id):
+    """The pull requests and branches linked to an issue, from Jira's development panel, as {"pulls": [...], "branches":
+    [...]}. Needs the API token. The panel's API (dev-status) is not public, so the board treats a failure as no data."""
+    summary = json.loads(rest(email, "GET", f"/rest/dev-status/latest/issue/summary?issueId={issue_id}")).get("summary") or {}
+    kinds = {kind for part in ("pullrequest", "branch") for kind in ((summary.get(part) or {}).get("byInstanceType") or {})}
+    pulls, branches = [], []
+    for kind in sorted(kinds):
+        query = f"issueId={issue_id}&applicationType={urllib.parse.quote(kind)}&dataType=pullrequest"
+        for detail in json.loads(rest(email, "GET", f"/rest/dev-status/latest/issue/detail?{query}")).get("detail") or []:
+            pulls += detail.get("pullRequests") or []
+            branches += detail.get("branches") or []
+    return {"pulls": pulls, "branches": branches}
+
+
+DETAIL_FIELDS = (
+    "summary,status,issuetype,priority,assignee,reporter,labels,parent,subtasks,issuelinks,description,comment,created,updated,attachment"
+)
+
+
+def load_issue(key, email=""):
+    """A ticket for the details view: `acli … view` with DETAIL_FIELDS, plus its development panel when the API token
+    allows."""
+    issue = json.loads(acli("jira", "workitem", "view", key, "--fields", DETAIL_FIELDS, "--json"))
+    try:
+        issue["development"] = fetch_development(email or my_email(), issue["id"])
+    except (RuntimeError, ValueError, KeyError):
+        pass
+    return issue
+
+
+_token: dict[str, str] = {}  # email: the API token of that account, read from the Keychain once per run
+NO_TOKEN = "no API token: press p and choose Store a Jira API token"
+
+
+_no_token: dict[str, float] = {}  # email: when the Keychain last had no token for it
+
+
+def api_token(email):
+    """The API token of the account `email`, from the system's secret store (system.read_secret: the Keychain on macOS).
+    Read once, because each read starts a process. The token is stored per account (`login` stores it with the email),
+    so another account's token is never sent. When there is none, that answer holds for a minute, so features that need
+    a token do not ask every time."""
+    if email in _no_token and time.monotonic() - _no_token[email] < 60:
+        raise RuntimeError(NO_TOKEN)
+    if email not in _token:
+        try:
+            token = system.read_secret("rex-jira", email)
+        except OSError as e:
+            raise RuntimeError(f"cannot read {system.SECRET_STORE} ({e})") from e
+        if not token:
+            _no_token[email] = time.monotonic()
+            raise RuntimeError(NO_TOKEN)
+        _token[email] = token
+    return _token[email]
+
+
+def has_token(email):
+    """Whether the Keychain holds an API token for `email`."""
+    try:
+        return bool(email and api_token(email))
+    except RuntimeError:
+        return False
+
+
+RETRIES = 3  # extra tries after HTTP 429 (too many requests) or 503 (unavailable)
+RETRY_WAIT_MAX = 10.0  # seconds; a longer Retry-After gives up instead of freezing the board
+
+
+def retry_wait(error, attempt):
+    """Seconds to wait before trying again after `error`, or None to give up: Jira's Retry-After when it sends one, else
+    1, 2, 4 seconds. Only HTTP 429 and 503 are tried again, at most RETRIES times."""
+    if error.code not in (429, 503) or attempt >= RETRIES:
+        return None
+    try:
+        wait = float(error.headers.get("Retry-After") or 2**attempt)
+    except ValueError:
+        wait = 2.0**attempt
+    return wait if wait <= RETRY_WAIT_MAX else None
+
+
+def rest(email, method, path, body=None):
+    """Calls the Jira REST API and returns the response body. Tries again when Jira says it is busy (HTTP 429 or 503), and
+    once with the token in the Keychain when Jira rejects the one read before (HTTP 401), because `login` may have
+    stored a new one meanwhile."""
+    token = api_token(email)
+    auth = base64.b64encode(f"{email}:{token}".encode()).decode()
+    attempt, reread = 0, False
+    while True:
+        req = urllib.request.Request(
+            f"{site()}{path}",
+            data=json.dumps(body).encode() if body else None,
+            method=method,
+            headers={"Content-Type": "application/json"},
+        )
+        req.add_unredirected_header("Authorization", f"Basic {auth}")  # urllib copies other headers to a redirect, maybe to another host
+        try:
+            with urllib.request.urlopen(req, timeout=15) as resp:
+                return resp.read()
+        except urllib.error.HTTPError as e:
+            if e.code == 401 and not reread:
+                reread = True
+                _token.pop(email, None)
+                try:
+                    fresh = api_token(email)
+                except RuntimeError:
+                    fresh = token
+                if fresh != token:
+                    token, auth = fresh, base64.b64encode(f"{email}:{fresh}".encode()).decode()
+                    continue
+            wait = retry_wait(e, attempt)
+            if wait is None:
+                raise RuntimeError(f"HTTP {e.code} {e.read()[:150].decode(errors='replace')}") from e
+            time.sleep(wait)
+            attempt += 1
+        except urllib.error.URLError as e:
+            raise RuntimeError(str(e.reason)) from e
+
+
+def load_priorities(email):
+    """The priority names of the site, highest first. Needs the API token."""
+    return [p["name"] for p in json.loads(rest(email, "GET", "/rest/api/3/priority"))]
+
+
+def rank_api(email, key, neighbour, before):
+    rest(
+        email,
+        "PUT",
+        "/rest/agile/1.0/issue/rank",
+        {"issues": [key], "rankBeforeIssue" if before else "rankAfterIssue": neighbour},
+    )
+
+
+def load_boards():
+    """Every board the user can see, from `acli jira board search`."""
+    data = json.loads(acli("jira", "board", "search", "--paginate", "--json"))
+    return data.get("values", []) if isinstance(data, dict) else data
+
+
+def board_jql(kind, filter_id):
+    """What a board shows: its filter, limited to the open sprint on a scrum board, and what finished recently."""
+    current = "sprint in openSprints()" if kind == "scrum" else "statusCategory != Done"
+    return f"filter = {filter_id} AND ({current} OR (statusCategory = Done AND resolved >= -{conf.DONE_DAYS or 7}d))"
+
+
+def board_settings(email, board_id):
+    """Settings for a project that shows one Jira board: its name, columns, query and project key. Needs the API token."""
+    info = json.loads(rest(email, "GET", f"/rest/agile/1.0/board/{board_id}"))
+    config = json.loads(rest(email, "GET", f"/rest/agile/1.0/board/{board_id}/configuration"))
+    settings = {"NAME": info["name"], "BOARD": str(board_id), "JQL": board_jql(info["type"], config["filter"]["id"])}
+    key = (info.get("location") or {}).get("projectKey")
+    return {**settings, "PROJECT": key} if key else settings
+
+
+def load_filters():
+    """Your own and your favourite saved Jira filters, as {id, name, jql}, from `acli jira filter list`."""
+    filters = {}
+    for flag in ("--my", "--favourite"):
+        for f in json.loads(acli("jira", "filter", "list", flag, "--json")).get("values") or []:
+            if f.get("jql"):
+                filters[str(f["id"])] = {"id": str(f["id"]), "name": f.get("name") or f"Filter {f['id']}", "jql": f["jql"]}
+    return list(filters.values())
+
+
+def my_tickets():
+    """The user's open tickets in every project, newest change first, as [{key, summary, status}], for the plugin's
+    "Jira: My Tickets" action."""
+    query = "assignee = currentUser() AND statusCategory != Done ORDER BY updated DESC"
+    issues = json.loads(acli("jira", "workitem", "search", "--jql", query, "--fields", "key,summary,status", "--limit", "100", "--json"))
+    return [{"key": i["key"], "summary": i["fields"]["summary"], "status": i["fields"]["status"]["name"]} for i in issues]
+
+
+def board_columns(email, board):
+    """The columns of a Jira board as [(title, [status names])], and its WIP limits. Needs the API token.
+
+    The limits are {"columns": {title: [min, max]}, "subtasks": whether subtasks count}. They are empty when the board does
+    not enforce them (constraint type "none"), even when columns have numbers set.
+    """
+    config = json.loads(rest(email, "GET", f"/rest/agile/1.0/board/{board}/configuration"))
+    names = {s["id"]: s["name"] for s in json.loads(rest(email, "GET", "/rest/api/3/status"))}
+    columns = config["columnConfig"]["columns"]
+    layout = [(c["name"], [names[s["id"]] for s in c["statuses"] if s["id"] in names]) for c in columns]
+    constraint = config["columnConfig"].get("constraintType") or "none"
+    limits = {c["name"]: [c.get("min"), c.get("max")] for c in columns if c.get("min") is not None or c.get("max") is not None}
+    return layout, {"columns": limits, "subtasks": constraint == "issueCount"} if constraint != "none" and limits else {}
+
+
+def active_sprints(email, board):
+    """The active sprints of a scrum board as {name, goal, end}. Empty for a board without sprints. Needs the API token."""
+    try:
+        values = json.loads(rest(email, "GET", f"/rest/agile/1.0/board/{board}/sprint?state=active"))["values"]
+    except (RuntimeError, ValueError, KeyError):
+        return []
+    return [{"name": v.get("name", ""), "goal": v.get("goal") or "", "end": (v.get("endDate") or "")[:10]} for v in values]
+
+
+GH_LOGIN = []  # set when gh said it is logged out, so the board list offers to log in again

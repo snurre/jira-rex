@@ -1,0 +1,67 @@
+# Install every stage with `uvx pre-commit install --install-hooks`. Without the
+# list below, only the pre-commit stage is wired up and the commit-msg and
+# pre-push hooks never fire.
+default_install_hook_types: [pre-commit, pre-push, commit-msg]
+# Without this, hooks that set no `stages` also run at commit-msg, against the
+# commit message file.
+default_stages: [pre-commit, pre-push]
+
+repos:
+    - repo: https://github.com/pre-commit/pre-commit-hooks
+      rev: v6.0.0
+      hooks:
+          - id: trailing-whitespace
+          - id: end-of-file-fixer
+          - id: check-toml
+          - id: check-merge-conflict
+          - id: check-case-conflict
+          - id: check-added-large-files
+          - id: detect-private-key
+
+    - repo: https://github.com/astral-sh/ruff-pre-commit
+      rev: v0.17.2
+      hooks:
+          - id: ruff-check
+            args: [--fix]
+          - id: ruff-format
+
+    - repo: local
+      hooks:
+          # The board stores its API token in the macOS Keychain and never in a file. This stops an Atlassian
+          # token or a Basic auth header from being committed by accident.
+          - id: no-credentials
+            name: no Atlassian API tokens or auth headers
+            entry: 'ATATT[A-Za-z0-9_=-]{20,}|Authorization["'']?\s*[:=]\s*["'']?Basic\s+[A-Za-z0-9+/=]{16,}'
+            language: pygrep
+            exclude: ^\.pre-commit-config\.yaml$
+
+          - id: commit-message
+            name: conventional commit message
+            entry: '\A(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(\([^)]+\))?!?: \S'
+            language: pygrep
+            args: [--negate]
+            stages: [commit-msg]
+
+          - id: lua-syntax
+            name: lua syntax (luac -p)
+            entry: sh -c 'command -v luac >/dev/null || { echo "luac not found; install it with brew install lua"; exit 1; }; luac -p "$@"' --
+            language: system
+            files: \.lua$
+
+          # --- pre-push stage (slower checks) ---
+
+          - id: ty-check
+            name: ty check
+            entry: uv run ty check
+            language: system
+            pass_filenames: false
+            files: \.py$
+            stages: [pre-push]
+
+          - id: tests
+            name: unit tests
+            entry: uv run --no-project python tests/test_jira_rex.py
+            language: system
+            pass_filenames: false
+            files: \.(py|lua)$  # the tests also run the plugin's start step
+            stages: [pre-push]

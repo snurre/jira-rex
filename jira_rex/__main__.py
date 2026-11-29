@@ -1,0 +1,16 @@
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.11"
+# dependencies = ["windows-curses>=2.3; sys_platform == 'win32'"]  # Windows Python has no curses
+# ///
+"""Starts jira-rex: `uv run --script jira_rex/__main__.py [login | my-tickets | clear-cache]`, or `python -m jira_rex`."""
+
+import os
+import sys
+
+if not __package__:  # run as a script: import the package from the folder above, not this one
+    sys.path[0] = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+from jira_rex.mainloop import main  # noqa: E402
+
+main()

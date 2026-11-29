@@ -1,0 +1,34 @@
+[project]
+name = "jira-rex"
+version = "0.1.0"
+description = "Jira for Rex"
+requires-python = ">=3.11"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Ruben Holen", email = "snurre@gmail.com" }]
+
+[project.urls]
+Homepage = "https://github.com/snurre/jira-rex"
+Issues = "https://github.com/snurre/jira-rex/issues"
+
+[dependency-groups]
+# Pinned, because ty is pre-1.0 and its rules change between releases.
+dev = ["ty==0.0.112"]
+
+[tool.ruff]
+line-length = 140
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+
+[tool.ty.environment]
+extra-paths = ["."]
+
+[[tool.ty.overrides]]
+include = ["tests/**", "scripts/demo.py"]
+
+[tool.ty.overrides.rules]
+# The tests and the demo replace functions of the package, and the tests join threads they started.
+invalid-assignment = "ignore"
+missing-union-attribute = "ignore"

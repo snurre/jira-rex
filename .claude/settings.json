@@ -1,0 +1,17 @@
+{
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Write|Edit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "jq -r '.tool_input.file_path' | { read -r f; if [ -n \"$f\" ]; then \"$CLAUDE_PROJECT_DIR/scripts/agent-postedit-check.sh\" \"$f\"; fi; }",
+            "timeout": 90,
+            "statusMessage": "Running post-edit checks..."
+          }
+        ]
+      }
+    ]
+  }
+}

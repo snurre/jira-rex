@@ -1,0 +1,177 @@
+# AGENTS.md
+
+Instructions for coding agents that work in this repository. For what the board does and how users configure it, read `README.md`.
+
+## What this is
+
+A Jira client in a curses UI: a board, a backlog, ticket details with previews, and coding agents per ticket. Rex opens it in a floating window. The repository holds:
+
+| Path | Role |
+| --- | --- |
+| `jira_rex/` | The client, a package of topic modules (see [Modules](#modules)). `jira_rex/__main__.py` starts it: the plugin runs it with `uv run --script`, and `python -m jira_rex` works too. |
+| `rex/lua/jira-rex/init.lua` | The Rex plugin. It turns `opts` into `JIRA_BOARD_*` environment variables, shows, hides and closes the floating window, and adds the palette actions. |
+| `tests/test_jira_rex.py` | Unit tests. They need no Jira, network or terminal. |
+| `scripts/agent-postedit-check.sh` | The Claude Code hook that formats and lints after each edit. |
+| `scripts/demo.py` | Runs the board on made-up tickets, without Jira. Use it to try a change and for screenshots. |
+| `scripts/screenshot.py` | Turns a Rex pane into a PNG, in a dark or a light theme (`docs/*-dark.png`, `docs/*-light.png`). |
+
+The board is made for macOS, where it is tested. Linux and Windows support is untested. Everything that differs between them is in `system` (the browser, the clipboard, the token store, the file lock, the editor and the cache folder), so put any new platform difference there. It also uses `sips` (avatars, macOS only), `curl`, and `gh` when it is installed (pull request previews).
+
+## Commands
+
+```sh
+uv run --no-project python tests/test_jira_rex.py   # tests
+uvx ruff@0.17.2 check . && uvx ruff@0.17.2 format --check .  # lint and format (the version of the pre-commit hook)
+uv run ty check                                        # types (version pinned in pyproject.toml)
+```
+
+Run all three before you say that a change is done. The pre-push hook runs the tests and `ty`.
+
+## Rules
+
+### Dependencies
+
+- Use the Python standard library only. The script header (PEP 723) has one dependency, `windows-curses`, for Windows only, because Windows Python has no `curses`. Add no other.
+- Python 3.11 or later.
+
+### Jira access
+
+- Use `acli` (the `acli()` function) for every operation that it supports. Run every other tool, such as `gh`, through `run_tool()`, which turns a failure, and a tool that is not installed, into a `RuntimeError` with a readable message. Find `rex` with `rex_binary()`: Rex puts it in `REX_BIN_DIR`, not on PATH.
+- Open a web address only with `open_url()`, which accepts only `http` and `https`. Ticket text can hold any link.
+- `acli jira workitem search --fields` accepts only some fields. `labels` works, but `parent` and custom fields fail with "field … is not allowed". Run a new field once against real Jira before you use it. The board reads parents with `fetch_parents()` (REST) instead.
+- `run_tool()` gives a tool no input (`stdin` is `/dev/null`) and at most `TOOL_TIMEOUT` seconds, so a tool that hangs or asks a question fails instead of stopping refreshes or reading the board's keys.
+- Use the REST API (the `rest()` function) only when `acli` cannot do the operation, for example rank, priority, board configuration, assignable users and Confluence pages (`/wiki/api/v2`). REST calls need the API token. Write the docstring so that it says "Needs the API token".
+- The login state is found once per run and kept: the email (`my_email()`, because `acli jira auth status` takes over a second), the site, the account ID and the token. `reset_login()` forgets all of them after a login. The token is stored and read per account (`api_token(email)`), and `rest()` reads it again once when Jira answers 401, so a token stored by another `login` works at once. `needed_logins()` decides which logins the board list offers; `auth_kind()` tells an `acli` logout from a token problem.
+- Never write the API token or an auth header to a file or a log. `rest()` adds the header with `add_unredirected_header`, so a redirect does not send it to another host. The token lives only in the system's secret store (`system.read_secret()`: the Keychain, the Secret Service or the Credential Manager, service `rex-jira`). A pre-commit hook rejects Atlassian tokens.
+
+### First run
+
+A new user on macOS needs only Rex, Amber and Homebrew. Everything else is one Enter away. On Linux and Windows, the install steps open each tool's install page instead (`system.INSTALL_PAGES`):
+
+- `uv`: `START_SCRIPT` in `init.lua` runs before the board and offers `brew install uv` when it is missing. It is the only step in shell, because without `uv` no Python runs. It passes every other argument to the board (`my-tickets`, `clear-cache`), installs nothing without a terminal, and waits for Enter when the board cannot start. The board's crash handler exits with code 3, after it has waited itself. `test_the_start_step_…` runs it with a stub `uv`.
+- The plugin's PATH is Homebrew's folders and `~/.local/bin` first, then the login shell's PATH (`shell_path()`, asked once), so the board finds the same tools as the user's terminal.
+- Everything else is a setup step in the board list: `LOGINS` names the steps, `needed_logins()` picks the ones to offer (a missing `acli` alone, then the logins, then the optional token and `gh` at the end), and `setup_step()` runs one in the terminal. An install goes on to the login its tool needs, so one choice gets a tool ready. Find a tool with `installed()`.
+- When a preview fails for a reason a setup step fixes (`fix_for()`), the details view asks at once with `offer_fix()`, once per step per run (`OFFERED`). Never start an install from a hover without asking: the mouse passes over links by accident.
+- Never run a script downloaded from the web, such as Homebrew's installer. Open its page instead, as the `brew` step does.
+
+### Configuration
+
+Settings flow in one direction: Lua `opts` → `JIRA_BOARD_*` environment variables → `env(NAME)` in Python. `env()` reads the settings of the project on show (`ACTIVE`) first, then the environment.
+
+To add an option, change all of these:
+
+1. `init.lua`: the `---@field` annotation, and `project_settings()` (per project) or `environment()` (global).
+2. The variable list in the package docstring, `jira_rex/__init__.py`.
+3. The options table in `README.md`.
+
+### Keys
+
+Keep the key rule: a lowercase key never changes Jira, and an uppercase key (or Shift with an arrow) does. Do not give the upper and lower case of one letter unrelated actions, and do not make `Esc` close the board. The one exception, chosen by the owner, is `p` (projects) and `P` (priority).
+
+To add or change a key, change all of these:
+
+1. The handler. A key that acts on a ticket goes in `ticket_action()`, which the board and the details view share, and in `TICKET_KEYS` (and `CHANGING_KEYS` when it changes Jira). Any other board key goes in `handle_key()`, and a details view key in `show_details()`. An action that can change several tickets takes `targets(board, card)`, the marked cards or the selected one. Add a test that sends the key through `handle_key()` or `show_details()`.
+2. `HELP` (the bottom line), `KEYS` (the board's `?` popup) and `DETAIL_KEYS` (the details view's `?` popup).
+3. The key list in the package docstring, `jira_rex/__init__.py`.
+4. The keys tables in `README.md`.
+
+If the key works on an empty board, add it to `EMPTY_BOARD_KEYS`.
+
+### Rex integration
+
+- The key hides the board (`session.set_layer_state` to `minimized`) instead of closing it, so the board process keeps running. `show()` in the Lua plugin has the modes toggle, open, hide and close. Code must not assume that the board starts fresh each time it is shown.
+- Only one board runs. `find_board()` in the plugin looks in the current session, then in every other one (`rex session inspect`, because a plugin can only view its own session), and the key goes to that session (`select_session()`) instead of starting a second board. Methods on another session go through `rex api call` (`call()`).
+- Palette actions reach a running board through `request.json` in the cache: the Lua plugin writes it, and the board reads and removes it (`take_request()`, `handle_request()`) at start and while it is idle. Add a new request kind there, not a new way to talk to the board.
+- The board reports its state to Rex with OSC 7501 (`report_status()`, `board_status()`), only when the state changes and only inside Rex. It reads the state of each ticket's agent session the same way (`look_at_agents()`), in the background, every `AGENTS_EVERY` seconds.
+- The agents that `i` can start are in `AGENT_TOOLS`. Add a new agent there, with the command that starts it with a prompt.
+
+### Threads and state
+
+- A step that must wait for Jira before it can ask the next question runs through `wait_for()`: the work runs in the background, a spinner turns on the status line, and Esc stops waiting. Never call Jira on the main thread without it.
+- Popups wait for keys with `read_key()`, which does the board's `idle_work()` every `IDLE_MS` (writes and agent states that finished, a refresh when one is due, the Rex status). A refresh that lands behind a popup waits until it closes, because the popup may hold cards that it would replace. Use `read_key()` in every new popup.
+- `start_fetch(note, keep=True)` keeps a change's message after the refresh; without `keep`, the refresh clears its own note when it lands. `board.error` holds the last refresh error apart from `msg`, for `needed_logins()` and the Rex status.
+- A key that changes Jira checks `board.busy` in `ticket_action()` before it asks anything, so the user's typing is never thrown away.
+- Background work runs in daemon threads started with `background()`. A thread only hands over its result: a refresh in `Board.pending`, a move, assignment or other write in `Board.finished`, a ticket in `Tickets.arrived`, a web preview in `Tickets.previews_arrived`, the agent states in `Board.agents_pending`. The main loop applies them (`Board.poll()`, `Board.apply_finished()`, `Tickets.apply()`). Do not change UI state from a thread.
+- Moves and assignments change the card at once and set `Board.busy`, which draws a spinner. Every other write to Jira does the same through `change_in_background()`. Do not make a key wait for Jira. `apply_finished()` sets the outcome on the cards on show, puts back what failed, and records the undo. `Board.overlay` keeps what a move or assignment set, and `with_overlay()` lays it over the cards of a refresh while Jira works and for `OVERLAY_SECONDS` after, so a refresh cannot undo it.
+- A thread takes its settings as arguments, for example `fetch_all()`. It must not read `ACTIVE`, `PROJECT` or other project globals, because the user can switch projects while the thread runs.
+- Drawing functions (`draw`, `draw_list` and the popups) must not change cards or other board data. `poll()` compares the cards with a snapshot to find local changes, so a change made while drawing causes an extra refresh.
+- After a local change to a ticket, update the card in `board.cards` so that the board shows the change at once. Do not wait for a refresh.
+
+### Cache
+
+- Write files through a `.tmp` file and `os.replace`, as `save_cache()` does.
+- Nothing in the cache may grow without limit. `prune_cache()` removes old tickets, avatars and board files, the tickets and avatars beyond their limits, and day-old `.tmp`, `.part` and `.bmp` files, at start, in the background. A JSON file with an entry per board prunes its own entries when it is written: `save_view()` drops the views of boards whose file is gone, and `cached_board_settings()` drops settings older than `SETTINGS_TTL`. A new kind of file, or a new file with an entry per ticket or board, must be pruned in one of these places.
+- `board.lock` keeps a second board from starting (`take_board_lock()`). `clear_cache()` must not remove it. `take_board_lock()` also makes the cache folder private (mode 700), because it holds ticket text.
+- The cache holds one Jira site's data. `switch_login()` clears it after a login to another site.
+- If you change the format of a cache file, increase `CACHE_VERSION`.
+- Code that deletes files must stay inside `cache_dir()`.
+- The cache holds one file per board query (cards), `boards.json` (board list, saved filters, board settings), `views.json` (each board's view), `last-project`, `settings.json` (the agent used last), `projects.json` (project keys for `PROJECT_KEYS`, a day old at most), `request.json` (a palette request), `board.lock` (the running board), `cleared` (when the cache was last cleared, so a running board reloads), `error.log` (crashes, at most 50 KB), `tickets/KEY.json` (the details view), `attachments/ID.bin` and `ID.png` (attachments viewed, by their numeric id, at most 50) and `avatars/` (round PNGs, 64 pixels: `fetch_avatar()` has `sips` write a BMP, cuts the circle with `round_image()` and writes the PNG with `png_bytes()`, all with the standard library). A ticket file is used only for a valid ticket key (`ticket_file()`), so no other path can be written.
+
+### UI
+
+- Write to the screen only through `put()`. It ignores the `curses.error` that curses raises at the edge of the screen.
+- Measure text that comes from Jira with `text_width()`, and cut or wrap it with `clip()`, `fit()` and `wrap_text()`, not with `len()` or slices. A wide character, such as CJK or an emoji, takes two cells.
+- Colour a label with `label_style()`, which picks one of `LABEL_PALETTE` from its name, so a label has the same colour everywhere.
+- Show the `spinner()` while something loads, not a "Loading" text. Text is fine only for a status line during a call that blocks, because the screen cannot animate then.
+- The main loop draws only when `should_draw()` says so: after a key or a change, while something animates (`animating()`), and once a second. A new spinner must make `animating()` true.
+- Errors from Jira go to `board.msg` (the status line). They must not stop the board. An error that does stop it is written to `error.log` by the handler in `mainloop.main()`, which waits for Enter, so the window does not close with the traceback.
+- A popup must handle an empty list and a cancel (Esc), and then return `None`.
+- The board turns on mouse drag reports (mode 1002), so `read_mouse()` returns "drag" while the left button is held. The board ignores drags. The details view uses them to select text, and it copies the text on release (`selection_span()`, `selected_text()`). It also turns on move reports (mode 1003): after `HOVER_DELAY` on a card, a ticket link, or a web link with a preview kind (a Confluence page or a GitHub pull request), `preview_window()` shows a preview, with the `spinner()` while it loads. Web previews (a Confluence page through the REST API, a GitHub pull request through `gh pr view`) load through `Tickets.open_preview()` and `load_preview()`, and stay in memory for the popup only, so they need no pruning. To add a kind of web preview, extend `preview_kind()` and `load_preview()`, and write its `*_preview_lines()`. A move redraws the board only when it reaches another card (`Board.moved`, `Board.hover`), so moving the mouse does not draw the board many times a second.
+- Every list uses `list_popup()` (through `pick()` and `pick_many()`), or `pick_person()` for people and boards. They work the same way: typing searches, the arrow keys move, Enter chooses, Esc clears the search and then cancels. Do not add a list with its own keys.
+- Make every popup window with `popup()`, which keeps it on the screen in a tiny pane (curses cannot make a window that starts off the screen), and draw its rule with `rule()`.
+- Draw a frame with `noutrefresh` and put it on the screen with `show()`, in one synchronized update, so a popup never flickers over the board.
+
+## Modules
+
+| Module | Holds |
+| --- | --- |
+| `conf` | Settings from `JIRA_BOARD_*` (`env()`), projects, and constants such as `POLL_MS`. `background()` starts threads. |
+| `system` | What differs between macOS, Linux and Windows: `open_page()`, `copy_text()`, `read_secret()` and `store_secret()`, `lock()`, the editor and the cache folder. |
+| `measure` | Text in screen cells: `text_width()`, `clip()`, `fit()`, `wrap_text()`. |
+| `jira` | `acli`, `rest()`, the API token, the site and the login state, and every load from Jira. |
+| `cache` | Files in the cache folder, the board lock, pruning and clearing. |
+| `rexio` | Status reports to Rex, the `rex` command, sessions, and the agent states on cards. |
+| `agents` | The coding agents that `i` starts. |
+| `images` | The kitty graphics protocol and round avatars. |
+| `kanban` | The `Board` class: cards, columns, filters, the overlay of changes in flight. |
+| `paint` | Drawing the board and cards, colours, labels and the card preview. |
+| `popups` | `list_popup()`, `pick_person()`, `ask()`, help, `read_key()` and `idle_work()`. |
+| `adf` | Ticket text: ADF to styled lines, links and ticket keys. |
+| `previews` | Previews of tickets, Confluence pages and pull requests, and the setup steps they offer. |
+| `details` | The ticket details view (`Tickets`, `show_details()`). |
+| `attachments` | Viewing an attachment: images through `images`, Markdown and text as styled lines (`markdown_lines()`). |
+| `actions` | Every change to a ticket, and `wait_for()`. |
+| `onboarding` | Installs and logins (`needed_logins()`, `setup_step()`). |
+| `navigate` | Projects, boards, saved filters and views: what the board shows. |
+| `mainloop` | Keys, the mouse, the main loop (`run()`) and `main()`. |
+
+A module uses another module's names as `module.name`, never with `from .module import name`. Then a test that replaces a name, and any code that changes a setting, reach every module. A module must not use another module's names while it is imported, except `conf` and `system`, which import nothing else of the package.
+
+## Tests
+
+- Tests are plain functions named `test_*` that use `assert`. The `__main__` block runs them. Do not add pytest or fixtures.
+- `jb` in the tests is a `Package`: `jb.X` reads X from the module that defines it, and replacing `jb.X` (for example with `mock.patch.object(jb, "acli", ...)`) replaces it in every module that has it.
+- The test module replaces `jb.rest`, `jb.acli` and `jb.api_token` with `no_jira`, which raises, and makes `jb.installed` say that every tool is there. A test of a missing tool patches `installed`. A test that needs Jira data patches them with a fake, for example `fake_rest(answers)`. Never let a test reach the real Jira.
+- Use `isolated(**patched)` for a test that touches the cache or module globals. It gives the test a temporary cache directory and restores the patched attributes afterwards.
+- The test module also makes `jb.background` run its work at once, and points `XDG_CACHE_HOME` at a temporary folder, so background work finishes before the next line of a test and no test touches the real cache. To test work that is still running, patch `jb.background` to keep the work, as `test_a_moved_card_moves_at_once_and_goes_back_when_jira_refuses` does.
+- To test curses code, patch `jb.curses` with `mock.MagicMock()` and pass a fake screen. See `screen()` and `test_pick_person_returns_none_on_enter_when_nothing_matches`.
+- For a bug fix, add a test that fails without the fix.
+
+## Style
+
+- `ruff` with line length 140. The post-edit hook formats each file after you edit it.
+- Docstrings describe what a function does or returns, in full sentences, for example "The columns of a Jira board as [(title, [status names])]."
+- Comments explain why, not what. Add a comment only when the code alone is not clear.
+- Name things for what they are, also parameters: `screen` (the curses screen), `board` (the `Board` on show), `card` (a card dict), `keypress` (a key code from `getch()`). Short names are fine only for coordinates and sizes (`x`, `y`, `w`, `h`) and for a loop or comprehension variable that is used on the same line.
+- In a long function, such as `show_details()`, give each value its own name. Never assign a name that the function already uses for something else. For example, in `show_details()` `rows` holds the line numbers on show and `page` the rows per page, so a preview's lines or a page id need other names.
+- Put new code in the module of its topic (see [Modules](#modules)). Add a module only for a new topic, and add classes only with a clear need.
+
+## Documentation
+
+- Write `README.md` and docstrings in plain language: short sentences, one idea per sentence. Do not use em dashes.
+- Update `README.md` in the same change as the behaviour it describes.
+
+## Commits
+
+- Use Conventional Commits: `type(scope): subject`, with a type such as `feat`, `fix`, `docs`, `chore`, `refactor` or `test`. A commit-msg hook checks the format.
+- Install the hooks once with `uvx pre-commit install --install-hooks`.

@@ -1,0 +1,206 @@
+# jira-rex
+
+Jira in a floating [Rex](https://www.superlogical.com/rex/docs/installation) window. Press one key to show it over your work, and press it again to hide it. Hidden, it keeps running, so it comes back at once, the way you left it.
+
+- **A board and a backlog** for your projects, Jira boards and saved filters, with search, filters and swimlanes.
+- **Change tickets from the keyboard or the mouse:** move, rank, assign, comment, edit and create. Changes show at once and run in the background.
+- **Ticket details** with links between tickets, and previews of tickets, Confluence pages and GitHub pull requests when you rest the mouse on a link. Image and Markdown attachments open in the board.
+- **Coding agents:** press `i` to start Claude Code, Codex, Gemini CLI, OpenCode or your own agent on a ticket, and see on the card when it works or waits for you.
+- **Rex palette actions:** open a ticket by key, the ticket of your current git branch, or one of your open tickets.
+
+<details open>
+<summary><b>Dark mode</b></summary>
+
+![The board in dark mode, with a preview of a card](docs/board-dark.png)
+
+![Ticket details in dark mode, with a preview of a pull request](docs/details-dark.png)
+
+</details>
+
+<details>
+<summary><b>Light mode</b></summary>
+
+![The board in light mode, with a preview of a card](docs/board-light.png)
+
+![Ticket details in light mode, with a preview of a pull request](docs/details-light.png)
+
+</details>
+
+The board is made for macOS. Linux and Windows support is new and **untested**: see [Linux and Windows](#linux-and-windows). To try the board without Jira, on made-up tickets, run `uv run --no-project python scripts/demo.py` in a clone of this repository.
+
+## Install
+
+You need [Rex](https://www.superlogical.com/rex/docs/installation) and [Homebrew](https://brew.sh). The board installs everything else the first time you open it (see [First run](#first-run)).
+
+### With Amber
+
+[Amber](https://github.com/rawnly/amber) installs Rex plugins from GitHub. Add the plugin to your Rex `init.lua`:
+
+```lua
+local amber = dofile("/opt/homebrew/opt/amber-rex/libexec/amber.lua")
+amber.setup({
+  plugins = {
+    { "snurre/jira-rex", main = "jira-rex", opts = { project = "ABC" } },
+  },
+})
+```
+
+Replace `ABC` with your Jira project key, or leave `opts` empty (`opts = {}`) to choose a board when the board starts. Then install the plugin and reload the config:
+
+```sh
+rex do amber_install plugin=snurre/jira-rex
+rex config reload
+```
+
+### Without Amber
+
+Clone the repository, and load the plugin from your Rex `init.lua`:
+
+```sh
+git clone https://github.com/snurre/jira-rex ~/src/jira-rex
+```
+
+```lua
+dofile(os.getenv("HOME") .. "/src/jira-rex/rex/lua/jira-rex/init.lua").setup({ project = "ABC" })
+```
+
+Then run `rex config reload`. To update, run `git pull` in the clone and reload the config again.
+
+## First run
+
+Press `cmd+shift+j`. The first time, the board gets ready in a few steps. Each step is one Enter:
+
+1. **`uv`**, which runs the board's Python script. If it is missing, the window offers to install it with Homebrew.
+2. **`acli`**, Atlassian's command-line tool, which reads and changes tickets. If it is missing, the board offers **Install acli and log in**: it installs `acli` with Homebrew and logs you in to Jira in your browser.
+3. **The Jira login.** If `acli` is logged out, the board offers **Log in to Jira**.
+
+Then the board lists your projects, the Jira boards you can see and your saved filters. Type to search, and press Enter to open one. Press `?` at any time to see the keys of the view you are in.
+
+Two more steps are optional. The board offers them at the end of its board list (`p`), and asks at once when a feature needs one:
+
+- **Store a Jira API token.** Some features call the Jira REST API, which needs a token: ranking cards, priorities, sprints, watching, the columns and WIP limits of a Jira board, epics, the development panel and Confluence previews. The step opens the token page in your browser. Click **Create API token** (not the one "with scopes"), and paste the token in the board. It is stored in the macOS Keychain (on Linux, the Secret Service; on Windows, the Credential Manager).
+- **Install gh**, GitHub's command-line tool, for previews of pull requests.
+
+For the ticket type icons, use a [Nerd Font](https://www.nerdfonts.com), for example `brew install --cask font-jetbrains-mono-nerd-font`, or set `icons = "ascii"`.
+
+## Use it
+
+There is one rule for the keys: **lowercase keys never change Jira, and uppercase keys do.** So you can look around, search and filter without any risk. Some keys to start with:
+
+| Key | Action |
+| --- | --- |
+| Arrow keys or `h` `j` `k` `l` | Select a card |
+| `Enter` | Open the ticket details |
+| `/` and `f` | Search and filter |
+| `p` | Go to another project, board or saved filter |
+| `H` `L` | Move the ticket to the previous or next status |
+| `A` `C` `N` | Assign, comment, create a ticket |
+| `i` | Start a coding agent on the ticket |
+| `?` | All keys of this view |
+
+The mouse works too. Click to select, double-click to open, drag a card to move it, and rest on a card or a link to see a preview. In the ticket details, drag over text to copy it.
+
+Click an attachment in the ticket details, or select it with `Tab` and press `Enter`, to view it in the board. Images show in terminals that can show them, such as Rex. Markdown and text files show as formatted text that you can scroll. Other files, and very large ones, open in the browser, and so does `o` in the viewer. Viewing an attachment needs the API token. The board keeps the last 50 attachments you viewed in its cache, for 30 days.
+
+The plugin adds these actions to the Rex command palette. Bind any of them to a key with `rex.bind`.
+
+| Action | What it does |
+| --- | --- |
+| **Jira: Toggle** (`cmd+shift+j`) | Shows the board, or hides it when it has focus. It finds the board in any Rex session. |
+| **Jira: Open Ticket…** | Opens a ticket by its key, such as `ABC-123`. |
+| **Jira: Current Ticket** | Opens the ticket named in the git branch of the focused terminal. |
+| **Jira: My Tickets** | Lists your open tickets in every project. |
+| **Jira: New Ticket** | Starts a new ticket. |
+| **Jira: Open**, **Hide**, **Close** | Show, hide or end the board. |
+| **Jira: Clear Cache** | Removes everything the board saved. |
+
+### Coding agents
+
+`i` starts a coding agent on the selected ticket, in a Rex session named after the ticket. By default the agent implements the ticket in a new git worktree, in the folder you set with `repo`. The `agent` option chooses the agent, and `prompt` changes what it is asked to do.
+
+The agent reads the ticket, and anyone who can edit the ticket can write in it. So treat a ticket from someone you do not trust like any other untrusted input to an agent with access to your code. Do not give the agent flags that skip its permission checks for such tickets.
+
+## Configure
+
+You set all options in `opts`, and all of them are optional. Some common setups:
+
+```lua
+-- The columns, WIP limits and sprints of a Jira board (needs the API token)
+opts = { project = "ABC", board = 42 }
+
+-- Your own columns, and the tickets that were finished in the last week
+opts = {
+  project = "ABC",
+  columns = { { "Backlog", { "Backlog", "Triage" } }, "To Do", "In Dev", "In Review", "Done" },
+  done_days = 7,
+}
+
+-- Several projects: Tab goes to the next one. Coding agents start in each project's repository.
+opts = {
+  projects = {
+    { project = "WEB", repo = "~/code/web-service" },
+    { name = "Sales", project = "SAL", board = 17 },
+  },
+}
+```
+
+<details>
+<summary>All options</summary>
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `project` | none | Project key. `N` creates tickets in this project. Without it, `jql` or `projects`, the board asks which board to show. |
+| `projects` | none | A list of projects to switch between with `Tab`. An entry can set `name`, `project`, `jql`, `backlog_jql`, `columns`, `board`, `done`, `done_days`, `repo` and `default_type`. It takes `done`, `done_days`, `repo` and `default_type` from the top level when it does not set them. |
+| `jql` | the open issues of `project` | Query for the cards. The board adds `ORDER BY Rank ASC` when the query has no `ORDER BY`. |
+| `columns` | one per status | Columns in order. Each column is a status name, or `{ "Title", { "Status", ... } }`. |
+| `board` | none | A Jira board id. The board uses its columns when you do not set `columns`, and shows its WIP limits and active sprint. Needs the API token. |
+| `done` | `{ "Done" }` | Statuses that mean finished. Their cards are hidden unless a column contains them. |
+| `done_days` | none | Also load the tickets finished in the last N days, so a Done column has cards. Works only with the default `jql`. |
+| `backlog_jql` | open issues that `jql` does not show | Query for the backlog (`b`). |
+| `site` | the site of your `acli` login | Jira URL, for example `https://acme.atlassian.net`. |
+| `refresh` | `120` | Seconds between automatic refreshes. `0` turns them off. |
+| `visible` | `5` | Number of columns shown at once. `0` shows as many as fit. |
+| `icons` | `"nerd"` | `"nerd"` for Nerd Font icons, `"ascii"` for the first letter of the ticket type. |
+| `labels` | `false` | `true` shows each ticket's labels on its card. |
+| `picker` | `"auto"` | The list that `A` uses: `"tui"` (the board's own, with avatars), `"rex"` (the command palette) or `"auto"`. |
+| `bounds` | `{ 0.03, 0.05, 0.94, 0.9 }` | Window position and size as `{ x, y, width, height }`, each a fraction of the screen. |
+| `label` | `"Jira"` | Window title. |
+| `key` | `"cmd+shift+j"` | Key that shows and hides the board. `false` sets no key. |
+| `default_type` | `"Task"` | The ticket type that `N` offers first. |
+| `agent` | `"auto"` | The agent that `i` starts: `"auto"` (the installed one, or a choice), `"claude"`, `"codex"`, `"gemini"`, `"opencode"`, `"cursor-agent"`, or a command such as `"claude --model opus"`. `{prompt}` in a command marks where the prompt goes. |
+| `agent_layout` | `"session"` | Where `i` opens the agent: `"session"` (its own Rex session) or `"tab"`. |
+| `repo` | `"~"` | Working directory of the agent. |
+| `prompt` | implement the ticket | Prompt for the agent, with `{key}`, `{summary}` and `{branch}`. |
+| `uv`, `script` | `"uv"`, next to the module | Change how the board starts. You do not usually need these. |
+
+</details>
+
+## Troubleshooting
+
+| Problem | Solution |
+| --- | --- |
+| A message says a tool or a login is missing | Press `p`. The board list starts with the step that fixes it. |
+| "The board stopped because of an error" | The details are in `~/.cache/jira-rex/error.log`. Please [open an issue](https://github.com/snurre/jira-rex/issues) with them. |
+| `HTTP 401` errors | The API token is wrong or expired. Press `p` and choose **Store a Jira API token**. |
+| A `?` or a box instead of type icons | Install a Nerd Font, or set `icons = "ascii"`. |
+| The board shows old data | Press `r`, or run **Jira: Clear Cache**. |
+
+The board keeps its data in `~/.cache/jira-rex/`, readable only by you. It removes what it did not use for 30 days. The API token is only in the macOS Keychain, the Secret Service on Linux or the Credential Manager on Windows (service `rex-jira`).
+
+## Linux and Windows
+
+The board can run on Linux and Windows, but **this is untested**. Please [open an issue](https://github.com/snurre/jira-rex/issues) for anything that does not work. What differs from macOS:
+
+- **Installs.** The board installs `uv`, `acli` and `gh` with Homebrew on macOS only. On Linux and Windows, the first-run steps open each tool's install page instead: [uv](https://docs.astral.sh/uv/getting-started/installation/), [acli](https://developer.atlassian.com/cloud/acli/guides/introduction/) and [gh](https://cli.github.com).
+- **The API token** is stored with `secret-tool` on Linux (install `libsecret-tools` or `libsecret`), and in the Credential Manager on Windows.
+- **Copying** uses `wl-copy`, `xclip` or `xsel` on Linux, or else the terminal's clipboard (OSC 52), and PowerShell on Windows.
+- **Avatars** are square, because rounding them uses `sips`, which only macOS has. For the same reason, only PNG images show in the attachment viewer; other images open in the browser.
+- **Windows** Python has no `curses`, so `uv` installs `windows-curses` there. The Rex plugin starts the board through a POSIX shell (`/bin/sh`), which Windows does not have. Without the plugin, run the board in a terminal with `uv run --script jira_rex/__main__.py`. Coding agents (`i`) need Rex.
+
+## Contributing
+
+Contributions are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) says how to set up, check a change and open a pull request, and [AGENTS.md](AGENTS.md) describes how the code is organised. To report a security problem, see [SECURITY.md](SECURITY.md).
+
+## License
+
+[MIT](LICENSE)
