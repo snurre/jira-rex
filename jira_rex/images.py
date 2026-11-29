@@ -4,6 +4,7 @@ import base64
 import hashlib
 import os
 import select
+import shutil
 import struct
 import subprocess
 import sys
@@ -146,7 +147,7 @@ def fetch_avatar(person):
         # sips turns any avatar (Gravatar serves JPEG) into a BMP, which the standard library can read to cut the circle.
         bmp = path + ".bmp"
         sips = ["sips", "-s", "format", "bmp", "-Z", "64", raw, "--out", bmp]  # macOS; elsewhere an avatar stays square
-        if system.is_mac() and not subprocess.run(sips, capture_output=True).returncode:
+        if system.is_mac() and shutil.which("sips") and not subprocess.run(sips, capture_output=True).returncode:
             try:
                 with open(bmp, "rb") as f:
                     width, height, pixels = read_bmp(f.read())

@@ -70,6 +70,9 @@ REAL_API_TOKEN = jb.api_token
 jb.rest = jb.acli = jb.api_token = no_jira  # no test reads the real Keychain either
 jb.installed = lambda tool: True  # every tool is there, whatever this machine has; a test of a missing one patches this
 jb.open_page = lambda url: True  # no test opens a browser; a test that checks what opens patches this
+importlib.import_module(
+    "jira_rex.system"
+).PLATFORM = "darwin"  # the tests are of macOS, wherever they run; a test of another platform patches this
 jb.background = lambda work: work()  # background loads finish at once, so a test sees their result on the next frame
 os.environ["XDG_CACHE_HOME"] = tempfile.mkdtemp(prefix="jira-rex-tests-")  # never the real cache, also outside isolated()
 
@@ -2798,7 +2801,7 @@ def test_only_web_links_reach_open():
     def broken(*a, **k):
         raise OSError("no pbcopy")
 
-    with mock.patch.object(jb.subprocess, "run", broken), mock.patch.object(jb, "open_page", lambda url: False):
+    with mock.patch.object(jb, "copy_text", broken), mock.patch.object(jb, "open_page", lambda url: False):
         jb.copy(b, "A-1")
         assert "Could not copy" in b.msg
         jb.open_url(b, "https://x.io")
