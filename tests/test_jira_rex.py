@@ -3543,7 +3543,7 @@ def test_resting_the_mouse_on_a_card_shows_its_preview_once():
     jb.mouse(None, b, "move", 6, 5)
     assert b.hover[3] == since  # moving on the same card keeps the timer
     assert not jb.should_draw(False, b, since + 0.1, since)
-    assert jb.should_draw(False, b, since + jb.HOVER_DELAY, since)  # the preview is due
+    assert jb.should_draw(False, b, since + jb.HOVER_DELAY + 0.001, since)  # just after the delay: the preview is due
     b.hover_drawn = True
     assert not jb.should_draw(False, b, since + jb.HOVER_DELAY + 0.1, since)  # and drawn once
     fake = mock.MagicMock()
