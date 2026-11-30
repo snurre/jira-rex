@@ -4250,6 +4250,15 @@ def test_only_one_board_runs_and_a_second_one_learns_where_it_is():
         jb._lock.pop().close()
 
 
+def test_a_saved_first_column_past_the_last_page_is_moved_back():
+    layout = [(name, [name]) for name in "ABCDEF"]
+    b = board([card(f"X-{n}", name) for n, name in enumerate("ABCDEF")], layout)
+    b.ci, b.h0 = 4, 4  # a view saved when fewer columns fit
+    with mock.patch.object(jb, "curses", mock.MagicMock()), mock.patch.object(jb, "VISIBLE", 3):
+        jb.draw(screen(), b)
+    assert b.h0 == 3 and b.ci == 4  # the last three columns show, and the selected one is among them
+
+
 def test_drawing_marked_and_changed_cards_does_not_fail():
     b = keys_board()
     b.marked, b.changed, b.agents = {"A-1"}, {"A-2"}, {"A-2": "working", "A-3": "blocked"}

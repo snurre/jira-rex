@@ -373,7 +373,8 @@ def draw(screen: curses.window, board: "workboard.Board", flush: bool = True) ->
     board.ci = min(board.ci, len(cols) - 1)
     nvis = visible_columns(len(cols), w, conf.VISIBLE)
     cw = w // nvis
-    board.h0 = min(max(board.h0, board.ci - nvis + 1), board.ci)
+    # A saved view's first column can be past the last page when fewer columns fit now.
+    board.h0 = max(min(max(board.h0, board.ci - nvis + 1), board.ci, len(cols) - nvis), 0)
     if len(cols) > nvis:
         span = f"◀ {board.h0 + 1}-{board.h0 + nvis} of {len(cols)} ▶ "
         put(screen, 0, max(w - len(span), 0), span, curses.A_DIM)
