@@ -68,6 +68,7 @@ def card(
 
 
 CARDS = [card(*ticket) for ticket in TICKETS]
+CARDS[5]["flagged"] = True  # SHOP-9 is stuck on the bank
 
 
 def fake_fetch_all(me: str, query: str, *args: object, **kwargs: object) -> dict[str, Any]:
@@ -94,6 +95,7 @@ def fake_issue(key: str, email: str = "") -> dict[str, Any]:
     return {
         "key": key,
         "id": "1",
+        "flagged": bool(c.get("flagged")),
         "fields": {
             "summary": c["summary"],
             "status": {"name": c["status"], "statusCategory": {"key": c["category"]}},

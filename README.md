@@ -11,7 +11,7 @@ Jira in a floating [Rex](https://www.superlogical.com/rex/docs/installation) win
 <details open>
 <summary><b>Dark mode</b></summary>
 
-![The board in dark mode, with a preview of a card](docs/board-dark.png)
+![The board in dark mode, with a flagged ticket and a preview of a card](docs/board-dark.png)
 
 ![Ticket details in dark mode, with a preview of a pull request](docs/details-dark.png)
 
@@ -20,7 +20,7 @@ Jira in a floating [Rex](https://www.superlogical.com/rex/docs/installation) win
 <details>
 <summary><b>Light mode</b></summary>
 
-![The board in light mode, with a preview of a card](docs/board-light.png)
+![The board in light mode, with a flagged ticket and a preview of a card](docs/board-light.png)
 
 ![Ticket details in light mode, with a preview of a pull request](docs/details-light.png)
 
