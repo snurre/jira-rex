@@ -10,7 +10,7 @@ A Jira client in a curses UI: a board, a backlog, ticket details with previews, 
 | --- | --- |
 | `jira_rex/` | The client, a package of topic modules (see [Modules](#modules)). `jira_rex/__main__.py` starts it: the plugin runs it with `uv run --script`, and `python -m jira_rex` works too. |
 | `rex/lua/jira-rex/init.lua` | The Rex plugin. It turns `opts` into `JIRA_BOARD_*` environment variables, shows, hides and closes the floating window, and adds the palette actions. |
-| `tests/test_jira_rex.py` | Unit tests. They need no Jira, network or terminal. |
+| `tests/` | Unit tests, one `test_*.py` file per area, with the helpers they share in `support.py`. `run.py` runs them all. They need no Jira, network or terminal. |
 | `scripts/agent-postedit-check.sh` | The Claude Code hook that formats and lints after each edit. |
 | `scripts/demo.py` | Runs the board on made-up tickets, without Jira. Use it to try a change and for screenshots. |
 | `scripts/screenshot.py` | Turns a Rex pane into a PNG, in a dark or a light theme (`docs/*-dark.png`, `docs/*-light.png`). |
@@ -20,7 +20,7 @@ The board is made for macOS, where it is tested. Linux and Windows support is un
 ## Commands
 
 ```sh
-uv run --no-project python tests/test_jira_rex.py   # tests
+uv run --no-project python tests/run.py   # tests (or one file, such as tests/test_auth.py)
 uvx ruff@0.17.6 check . && uvx ruff@0.17.6 format --check .  # lint and format (the version of the pre-commit hook)
 uv run ty check                                        # types (version pinned in pyproject.toml)
 ```
@@ -161,11 +161,13 @@ A module uses another module's names as `module.name`, never with `from .module 
 
 ## Tests
 
-- Tests are plain functions named `test_*` that use `assert`. The `__main__` block runs them. Do not add pytest or fixtures.
-- `jb` in the tests is a `Package`: `jb.X` reads X from the module that defines it, and replacing `jb.X` (for example with `mock.patch.object(jb, "acli", ...)`) replaces it in every module that has it.
-- The test module replaces `jb.rest`, `jb.acli` and `jb.api_token` with `no_jira`, which raises, and makes `jb.installed` say that every tool is there. A test of a missing tool patches `installed`. A test that needs Jira data patches them with a fake, for example `fake_rest(answers)`. Never let a test reach the real Jira.
+- Tests are plain functions named `test_*` that use `assert`. The `__main__` block of each file calls `support.run(globals())`, and `tests/run.py` runs every file. Do not add pytest or fixtures.
+- Put a test in the file of its area: `test_auth`, `test_jira` (reads and writes without a screen), `test_actions` (the keys that change a ticket), `test_details`, `test_workboard`, `test_navigate`, `test_popups`, `test_paint`, `test_cache`, `test_adf`, `test_rex`, `test_mainloop`, `test_images`, `test_agents`, `test_conf` and `test_structure`. A helper that only one file uses lives in that file. A helper that more than one file uses goes in `support.py`.
+- Every test must pass alone, in any order. `run()` gives each test a fresh state (`fresh_state()`: no login found yet, one empty project). A test that needs a login, an account ID or a flag field sets it itself, for example `isolated(_email=["me@example.com"])`.
+- `jb` in the tests is a `Package`: `jb.X` reads X from the module that defines it, and replacing `jb.X` (for example with `mock.patch.object(jb, "acli", ...)`) replaces it in every module that has it. It refuses a function that two modules define differently, so give such functions different names (the `N` key is `actions.new_ticket`, the Jira call is `jira.create_ticket`).
+- `support.py` replaces `jb.rest`, `jb.acli` and `jb.api_token` with `no_jira`, which raises, and makes `jb.installed` say that every tool is there. A test of a missing tool patches `installed`. A test that needs Jira data patches them with a fake, for example `fake_rest(answers)`. Never let a test reach the real Jira.
 - Use `isolated(**patched)` for a test that touches the cache or module globals. It gives the test a temporary cache directory and restores the patched attributes afterwards.
-- The test module also makes `jb.background` run its work at once, and points `XDG_CACHE_HOME` at a temporary folder, so background work finishes before the next line of a test and no test touches the real cache. To test work that is still running, patch `jb.background` to keep the work, as `test_a_moved_card_moves_at_once_and_goes_back_when_jira_refuses` does.
+- `support.py` also makes `jb.background` run its work at once, and points `XDG_CACHE_HOME` at a temporary folder, so background work finishes before the next line of a test and no test touches the real cache. To test work that is still running, patch `jb.background` to keep the work, as `test_a_moved_card_moves_at_once_and_goes_back_when_jira_refuses` does.
 - To test curses code, patch `jb.curses` with `mock.MagicMock()` and pass a fake screen. See `screen()` and `test_pick_person_returns_none_on_enter_when_nothing_matches`.
 - For a bug fix, add a test that fails without the fix.
 
