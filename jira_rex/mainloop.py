@@ -22,7 +22,7 @@ KEYS = [
     ("b", "switch between the board and its backlog"),
     ("p", "projects: a board, my work or a saved filter"),
     ("Tab / S-Tab", "next / previous project"),
-    ("x", "mark a card; M A P T S H L then change all"),
+    ("x", "mark a card; M A P T S ! H L then change all"),
     ("Esc", "clear the marks, then the search"),
     ("y", "copy: key, URL, branch name, Markdown link"),
     ("u", "copy the URL"),
@@ -38,6 +38,7 @@ KEYS = [
     ("M", "move to any status"),
     ("A", "assign, or unassign"),
     ("P", "set the priority"),
+    ("!", "flag as an impediment / remove the flag"),
     ("C", "comment"),
     ("E", "edit the summary"),
     ("D", "edit the description in $EDITOR"),
@@ -99,8 +100,8 @@ def mouse(screen: curses.window, board: "workboard.Board", kind: str, x: int, y:
 SHIFT_LEFT, SHIFT_RIGHT = curses.KEY_SLEFT, curses.KEY_SRIGHT
 SHIFT_UP, SHIFT_DOWN = curses.KEY_SR, curses.KEY_SF
 # The keys of `ticket_action`, which work on the board and in the details view; CHANGING_KEYS are the ones that change Jira.
-CHANGING_KEYS = {ord(ch) for ch in "HLMAPTSCEDWX"} | {SHIFT_LEFT, SHIFT_RIGHT}
-MANY_KEYS = {ord(ch) for ch in "HLMAPTS"} | {SHIFT_LEFT, SHIFT_RIGHT}  # the keys that change every marked card
+CHANGING_KEYS = {ord(ch) for ch in "HLMAPTSCEDWX!"} | {SHIFT_LEFT, SHIFT_RIGHT}
+MANY_KEYS = {ord(ch) for ch in "HLMAPTS!"} | {SHIFT_LEFT, SHIFT_RIGHT}  # the keys that change every marked card
 TICKET_KEYS = CHANGING_KEYS | {ord(ch) for ch in "yuoi"}
 # Keys that work while the board has no columns: refresh, filter, search, new ticket, undo, help, backlog, projects, Tab,
 # quit and Esc.
@@ -200,6 +201,9 @@ def ticket_action(screen: curses.window, board: "workboard.Board", card: conf.Ca
             board.marked.clear()
     elif keypress == ord("P"):
         actions.set_priority(screen, board, many)
+        board.marked.clear()
+    elif keypress == ord("!"):
+        actions.toggle_flag(board, many)
         board.marked.clear()
     elif keypress == ord("T"):
         actions.edit_labels(screen, board, many)

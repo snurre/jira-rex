@@ -24,13 +24,14 @@ LANES = ["", "epic", "assignee"]  # what `s` cycles through: no swimlanes, by ep
 
 
 def card_signature(card: conf.Card) -> tuple[Any, ...]:
-    """What a refresh compares to tell that a card changed: its status, assignee, summary, priority, labels and epic."""
+    """What a refresh compares to tell that a card changed: its status, assignee, summary, priority, labels, flag and epic."""
     return (
         card["status"],
         (card["assignee"] or {}).get("accountId"),
         card["summary"],
         card["priority"],
         tuple(card.get("labels") or []),
+        bool(card.get("flagged")),
         str(card.get("parent")),
     )
 

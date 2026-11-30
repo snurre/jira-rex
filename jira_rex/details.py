@@ -32,6 +32,7 @@ DETAIL_KEYS = [
     ("M", "move to any status"),
     ("A", "assign, or unassign"),
     ("P", "set the priority"),
+    ("!", "flag as an impediment / remove the flag"),
     ("C", "comment"),
     ("E / D", "edit the summary / the description"),
     ("T", "add or remove a label"),
@@ -72,6 +73,8 @@ def detail_lines(issue: dict[str, Any], width: int) -> list["adf.Line"]:
     if priority:
         symbol, prio_color = paint.PRIORITIES.get(priority, ("", 0))
         head += [("  ", ""), (f"{symbol} {priority}".strip(), paint.COLOR_NAMES[prio_color])]
+    if issue.get("flagged"):
+        head += [("  ", ""), (f"{paint.FLAG} Flagged", "bold red")]
     lines = [head, [], *adf.wrap_spans(adf.linked_spans(f.get("summary") or "", "bold"), width), []]
 
     parent = f.get("parent") or {}
@@ -181,7 +184,7 @@ def card_for(board: "workboard.Board", key: str, issue: dict[str, Any] | None) -
     """The card of ticket `key` for the keys of the details view: the board's own card when the board shows the ticket,
     so a change shows on the board too, else a card made from the loaded issue."""
     return next((c for c in board.cards if c["key"] == key), None) or jira.to_card(
-        {"key": key, "fields": (issue or {}).get("fields") or {}}
+        {"key": key, "flagged": (issue or {}).get("flagged"), "fields": (issue or {}).get("fields") or {}}
     )
 
 

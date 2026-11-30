@@ -717,6 +717,37 @@ def choose_priority(screen: curses.window, board: "workboard.Board", title: str,
     return popups.pick(screen, title, [(f"{name}  (current)" if name == current else name, name) for name in board.priorities])
 
 
+def each_key(keys: list[str], change: Callable[[str], object]) -> None:
+    """Runs `change` for each key. Raises one RuntimeError that names every key that failed, after trying all of them."""
+    failed = []
+    for key in keys:
+        try:
+            change(key)
+        except RuntimeError as e:
+            failed.append(f"{key}: {e}" if len(keys) > 1 else str(e))
+    if failed:
+        raise RuntimeError("; ".join(failed))
+
+
+def toggle_flag(board: "workboard.Board", cards: list[conf.Card]) -> None:
+    """`!`: flags the tickets as an impediment, or removes the flag when all of them have it. Needs the API token."""
+    flag = not all(c.get("flagged") for c in cards)
+    todo = [c for c in cards if bool(c.get("flagged")) != flag]
+    email, keys = board.me or jira.my_email(), [c["key"] for c in todo]
+    work = lambda: each_key(keys, lambda key: jira.set_flagged(email, key, flag))  # noqa: E731
+    who = keys[0] if len(keys) == 1 else f"{len(keys)} tickets"
+    # When some tickets fail, the refresh shows which ones Jira did change.
+    change_in_background(
+        board,
+        todo,
+        {k: {"flagged": flag} for k in keys},
+        work,
+        f"{who} {'flagged' if flag else 'unflagged'}",
+        f"{who} flag",
+        refresh="on error",
+    )
+
+
 def set_priority(screen: curses.window, board: "workboard.Board", cards: list[conf.Card]) -> None:
     """Asks for a priority and sets it on `cards` through the Jira API, which acli cannot do."""
     title = f"{cards[0]['key']} priority" if len(cards) == 1 else f"Priority of {len(cards)} tickets"
@@ -729,14 +760,7 @@ def set_priority(screen: curses.window, board: "workboard.Board", cards: list[co
     email, keys = board.me or jira.my_email(), [c["key"] for c in todo]
 
     def work() -> None:
-        failed = []
-        for key in keys:
-            try:
-                jira.rest(email, "PUT", f"/rest/api/3/issue/{key}", {"fields": {"priority": {"name": chosen}}})
-            except RuntimeError as e:
-                failed.append(f"{key}: {e}" if len(keys) > 1 else str(e))
-        if failed:
-            raise RuntimeError("; ".join(failed))
+        each_key(keys, lambda key: jira.rest(email, "PUT", f"/rest/api/3/issue/{key}", {"fields": {"priority": {"name": chosen}}}))
 
     who = keys[0] if len(keys) == 1 else f"{len(keys)} tickets"
     done = f"{who} priority is {chosen}" if len(keys) == 1 else f"Priority {chosen} on {who}"

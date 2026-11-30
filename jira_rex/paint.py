@@ -26,6 +26,7 @@ TYPES = {
     "Task": ("", 5),
     "Tech debt": ("", 1),
 }
+FLAG = "⚑"  # marks a ticket that Jira shows as flagged
 PRIORITIES = {"Highest": ("▲▲", 2), "High": ("▲", 2), "Low": ("▼", 6), "Lowest": ("▼▼", 6)}
 # 1002 reports drags (text selection), 1003 also moves without a button (previews on hover).
 MOUSE_ON = b"\033[?1000h\033[?1002h\033[?1003h\033[?1006h"
@@ -126,11 +127,14 @@ def draw_list(screen: curses.window, board: "workboard.Board", column: "workboar
         put(screen, y, 1, glyph, attr | curses.color_pair(type_color) | curses.A_BOLD)
         put(screen, y, 3, card["key"][:key_width], attr | curses.A_BOLD)
         room = max(w - text_x - 1 - right - 3, 10)
-        summary = measure.clip(card["summary"], room)
-        put(screen, y, text_x, summary, attr)
-        if conf.SHOW_LABELS and card.get("labels") and room - measure.text_width(summary) > 6:
-            lx = text_x + measure.text_width(summary) + 2
-            for text, style in label_spans(card["labels"], room - measure.text_width(summary) - 2):
+        flag_width = 2 if card.get("flagged") else 0
+        if flag_width:
+            put(screen, y, text_x, FLAG, attr | curses.color_pair(2) | curses.A_BOLD)
+        summary = measure.clip(card["summary"], room - flag_width)
+        put(screen, y, text_x + flag_width, summary, attr)
+        if conf.SHOW_LABELS and card.get("labels") and room - flag_width - measure.text_width(summary) > 6:
+            lx = text_x + flag_width + measure.text_width(summary) + 2
+            for text, style in label_spans(card["labels"], room - flag_width - measure.text_width(summary) - 2):
                 put(screen, y, lx, text, attr | style_attr(style))
                 lx += measure.text_width(text)
         if symbol:
@@ -180,10 +184,14 @@ def draw_card(
     mark, mark_color = agents.agent_mark(agent, time.monotonic())
     put(screen, y, x + 1, " " * width, attr)
     put(screen, y, x + 1, glyph, attr | curses.color_pair(type_color) | curses.A_BOLD)
-    room = width - 2 - (len(symbol) + 1 if symbol else 0) - (2 if changed else 0) - (2 if mark else 0)
+    flagged = bool(card.get("flagged"))
+    room = width - 2 - (len(symbol) + 1 if symbol else 0) - (2 if changed else 0) - (2 if mark else 0) - (2 if flagged else 0)
     head = measure.clip(card["key"] + tag, room)
     put(screen, y, x + 3, head, attr | curses.A_BOLD)
     after = x + 4 + measure.text_width(head)
+    if flagged:
+        put(screen, y, after, FLAG, attr | curses.color_pair(2) | curses.A_BOLD)
+        after += 2
     if mark:
         put(screen, y, after, mark, attr | curses.color_pair(mark_color) | curses.A_BOLD)
         after += 2

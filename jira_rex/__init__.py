@@ -8,8 +8,9 @@ Keys: lowercase keys leave Jira unchanged, uppercase keys change it.
   Tab/Shift-Tab project, x mark a card, y copy menu, u copy URL, o open in the browser, i agent session, r refresh,
   ? list keys, q quit, Esc clears marks and then the search.
   H/L or Shift-Left/Right move to the previous/next status, J/K or Shift-Down/Up re-rank, M move to any status,
-  A assign, P priority, C comment, E edit summary, D edit description, T labels, S sprint, W watch, X link, N new ticket,
-  U undo the last move or assignment. M, A, P, T, S, H and L change every marked card. Every change runs in the
+  A assign, P priority, ! flag or unflag as an impediment (a red ⚑ shows on flagged cards), C comment, E edit summary,
+  D edit description, T labels, S sprint, W watch, X link, N new ticket,
+  U undo the last move or assignment. M, A, P, T, S, !, H and L change every marked card. Every change runs in the
   background: the card changes at once and shows a spinner (after its key, or in place of its assignee) until Jira
   confirms. If Jira refuses, the card goes back.
 Every key means the same in every view: in the details view the ticket keys act on the ticket on show, and ? lists the
@@ -60,7 +61,7 @@ at a time (board.lock in the cache): a second one offers to go to the session of
 `jira_rex/__main__.py clear-cache` removes everything the board saved (the Rex action jira_clear_cache runs it).
 `jira_rex/__main__.py my-tickets` prints the user's open tickets as JSON (the action jira_my_tickets uses it).
 
-Some features call the Jira REST API, because acli cannot do them: re-ranking, priority, sprints, watchers, the board
+Some features call the Jira REST API, because acli cannot do them: re-ranking, priority, flags, sprints, watchers, the board
 settings, epics, the development panel, web links and Confluence previews. Store an API token once with `jira_rex/__main__.py login`
 (https://id.atlassian.com/manage-profile/security/api-tokens); it lives in the system's secret store as service rex-jira.
 Previews of GitHub pull requests use `gh`.

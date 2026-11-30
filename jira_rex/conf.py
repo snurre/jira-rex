@@ -25,6 +25,7 @@ class Card(TypedDict):
     subtask: bool
     priority: str | None
     labels: list[str]
+    flagged: bool
     parent: dict[str, str] | None
     group: NotRequired[str]
 
@@ -143,7 +144,7 @@ CATEGORY_ORDER = {"new": 0, "indeterminate": 1, "done": 2}
 MIN_COL, MIN_WIDTH = 24, 12
 DOUBLE_CLICK = 0.4
 POLL_MS = 150
-CACHE_VERSION = 2
+CACHE_VERSION = 3
 HOVER_DELAY = 0.15  # seconds the mouse rests on a ticket link before its preview shows
 
 

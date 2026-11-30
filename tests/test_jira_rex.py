@@ -1370,6 +1370,65 @@ def test_fetch_parents_pages_through_the_search_and_fills_the_cards():
         assert len(jb.fetch_all("me@example.com", "q", True, "")["cards"]) == 2
 
 
+def test_fetch_all_marks_the_flagged_cards_and_survives_a_missing_token():
+    cards = [
+        jb.to_card({"key": k, "fields": {"summary": "s", "status": {"name": "To Do"}, "issuetype": {"name": "Task"}}})
+        for k in ("A-1", "A-2")
+    ]
+    paths = []
+
+    def rest(email, method, path, body=None):
+        paths.append(path)
+        return json.dumps({"issues": [{"key": "A-2"}]})
+
+    with mock.patch.object(jb, "fetch", lambda q: cards), mock.patch.object(jb, "fetch_parents", lambda e, q: {}):
+        with mock.patch.object(jb, "rest", rest):
+            assert [c["flagged"] for c in jb.fetch_all("me@example.com", "q", True, "")["cards"]] == [False, True]
+        assert "key%20in%20%28A-1%2CA-2%29%20AND%20Flagged%20is%20not%20EMPTY" in paths[0]
+        with mock.patch.object(jb, "fetch_flagged", mock.Mock(side_effect=RuntimeError("no API token"))):
+            assert len(jb.fetch_all("me@example.com", "q", True, "")["cards"]) == 2
+
+
+def test_the_flag_key_flags_every_marked_card_and_unflags_when_all_are_flagged():
+    calls = []
+    answers = {
+        ("GET", "/rest/api/3/field"): [{"id": "customfield_1", "name": "Other"}, {"id": "customfield_10024", "name": "Flagged"}],
+        ("PUT", "/rest/api/3/issue/A-1"): {},
+        ("PUT", "/rest/api/3/issue/A-2"): {},
+    }
+    one, two = card("A-1", "In Dev"), card("A-2", "In Dev")
+    two["flagged"] = True
+    b = board([one, two])
+    b.ci = 1
+    b.marked.update({"A-1", "A-2"})
+    with isolated(rest=fake_rest(answers, calls)):
+        jb.handle_key(None, b, {}, ord("!"))
+        assert [c["flagged"] for c in (one, two)] == [True, True] and b.msg == "A-1 flagged" and not b.marked
+        puts = [c for c in calls if c[0] == "PUT"]
+        assert puts == [("PUT", "/rest/api/3/issue/A-1", {"fields": {"customfield_10024": [{"value": "Impediment"}]}})]
+        b.marked.update({"A-1", "A-2"})
+        jb.handle_key(None, b, {}, ord("!"))
+        assert [c["flagged"] for c in (one, two)] == [False, False] and b.msg == "2 tickets unflagged"
+        assert calls[-1] == ("PUT", "/rest/api/3/issue/A-2", {"fields": {"customfield_10024": []}})
+        assert sum(c == ("GET", "/rest/api/3/field", None) for c in calls) == 1
+
+
+def test_a_refused_flag_goes_back_and_a_flagged_card_shows_the_flag():
+    def refuse(email, method, path, body=None):
+        raise RuntimeError("HTTP 400")
+
+    c = card("A-1", "In Dev")
+    b = board([c])
+    b.ci = 1
+    with isolated(rest=refuse, _flag_field=["customfield_10024"]):
+        jb.handle_key(None, b, {}, ord("!"))
+        assert not c.get("flagged") and "HTTP 400" in b.msg
+    flagged = {**c, "flagged": True}
+    assert jb.card_signature(flagged) != jb.card_signature(c)
+    lines = jb.detail_lines({"key": "A-1", "flagged": True, "fields": {"summary": "s"}}, 60)
+    assert any("Flagged" in text for line in lines[:1] for text, _ in line)
+
+
 def test_fetch_all_brings_the_limits_and_sprints_of_a_board():
     with (
         mock.patch.object(jb, "fetch", lambda q: []),

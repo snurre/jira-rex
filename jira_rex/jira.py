@@ -74,6 +74,49 @@ def fetch_parents(email: str, query: str) -> dict[str, dict[str, str]]:
             return parents
 
 
+FLAG_BATCH = 200  # keys per search in fetch_flagged
+FLAG_VALUE = "Impediment"  # the one option of the "Flagged" field
+
+
+def fetch_flagged(email: str, keys: list[str]) -> set[str]:
+    """The keys among `keys` that carry Jira's flag. Needs the API token, because `acli` cannot read custom fields."""
+    flagged: set[str] = set()
+    for start in range(0, len(keys), FLAG_BATCH):
+        query = f"key in ({','.join(keys[start : start + FLAG_BATCH])}) AND Flagged is not EMPTY"
+        data = json.loads(rest(email, "GET", f"/rest/api/3/search/jql?jql={urllib.parse.quote(query)}&fields=key&maxResults={FLAG_BATCH}"))
+        flagged |= {issue["key"] for issue in data.get("issues") or []}
+    return flagged
+
+
+def mark_flagged(email: str, cards: list[conf.Card]) -> None:
+    """Sets `flagged` on each card. Without the API token, no card shows as flagged."""
+    with contextlib.suppress(RuntimeError, ValueError, KeyError):
+        flagged = fetch_flagged(email, [card["key"] for card in cards])
+        for card in cards:
+            card["flagged"] = card["key"] in flagged
+
+
+_flag_field: list[str] = []  # the id of the site's "Flagged" field, found once per run
+
+
+def flag_field(email: str) -> str:
+    """The id of the "Flagged" field, which differs between sites. Found once per run. Needs the API token."""
+    if not _flag_field:
+        for field in json.loads(rest(email, "GET", "/rest/api/3/field")):
+            if field.get("name") == "Flagged" and str(field.get("id", "")).startswith("customfield_"):
+                _flag_field.append(field["id"])
+                break
+        else:
+            raise RuntimeError("this site has no Flagged field")
+    return _flag_field[0]
+
+
+def set_flagged(email: str, key: str, flagged: bool) -> None:
+    """Flags a ticket as an impediment, or removes its flag. Needs the API token."""
+    value = [{"value": FLAG_VALUE}] if flagged else []
+    rest(email, "PUT", f"/rest/api/3/issue/{key}", {"fields": {flag_field(email): value}})
+
+
 def to_card(issue: dict[str, Any], group: str = "") -> conf.Card:
     fields = issue["fields"]
     parent = fields.get("parent")
@@ -87,6 +130,7 @@ def to_card(issue: dict[str, Any], group: str = "") -> conf.Card:
         "subtask": bool(fields["issuetype"].get("subtask")),
         "priority": (fields.get("priority") or {}).get("name"),
         "labels": fields.get("labels") or [],
+        "flagged": bool(issue.get("flagged")),
         "parent": {"key": parent["key"], "summary": (parent.get("fields") or {}).get("summary", "")} if parent else None,
     }
     if group:
@@ -141,7 +185,7 @@ def my_email() -> str:
 def reset_login() -> None:
     """Forgets what the board found about the login: the email, the site, the account ID and the API token. After a
     login, the next call finds them again, so a login to another site or account takes effect at once."""
-    for found in (_email, _site, _account, GH_LOGIN):
+    for found in (_email, _site, _account, _flag_field, GH_LOGIN):
         found.clear()
     _token.clear()
     _no_token.clear()
@@ -192,6 +236,7 @@ def fetch_all(me: str, query: str, own_columns: bool, board: str, backlog: str =
     if backlog:
         try:
             result["cards"] = fetch_backlog(result["me"], backlog)
+            mark_flagged(result["me"], result["cards"])
             return result
         except (RuntimeError, ValueError, KeyError) as e:
             result["note"] = f"Jira's backlog is unavailable ({e}); showing the issues the board leaves out"
@@ -202,6 +247,7 @@ def fetch_all(me: str, query: str, own_columns: bool, board: str, backlog: str =
             card["parent"] = parents.get(card["key"])
     except (RuntimeError, ValueError, KeyError):
         pass  # without the API token, cards have no epic: epic filters and lanes then put every card under "no epic"
+    mark_flagged(result["me"], result["cards"])
     if board:
         try:
             layout, result["limits"] = board_columns(result["me"], board)
@@ -268,6 +314,8 @@ def load_issue(key: str, email: str = "") -> dict[str, Any]:
     issue = json.loads(acli("jira", "workitem", "view", key, "--fields", DETAIL_FIELDS, "--json"))
     with contextlib.suppress(RuntimeError, ValueError, KeyError):
         issue["development"] = fetch_development(email or my_email(), issue["id"])
+    with contextlib.suppress(RuntimeError, ValueError, KeyError):
+        issue["flagged"] = key in fetch_flagged(email or my_email(), [key])
     return issue
 
 
