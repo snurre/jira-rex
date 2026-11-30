@@ -50,10 +50,12 @@ def take_board_lock() -> tuple[bool, str]:
 CACHE_DAYS = 30  # days a saved ticket, avatar, board file, view or board setting stays in the cache without use
 
 
-def prune_cache(now: float | None = None, days: int = CACHE_DAYS, tickets: int = 500, avatars: int = 500, attachments: int = 50) -> int:
-    """Removes what the cache no longer needs: saved tickets, avatars, attachments and board files not used for `days`,
-    the oldest tickets, avatars and attachments beyond their counts, and the temporary files of writes that a crash cut
-    short.
+def prune_cache(
+    now: float | None = None, days: int = CACHE_DAYS, tickets: int = 500, avatars: int = 500, attachments: int = 50, previews: int = 200
+) -> int:
+    """Removes what the cache no longer needs: saved tickets, avatars, attachments, web previews and board files not used
+    for `days`, the oldest tickets, avatars, attachments and previews beyond their counts, and the temporary files of
+    writes that a crash cut short.
     Only inside cache_dir(). Returns how many files it removed. The JSON files prune their own entries when they are
     written (save_view, cached_board_settings), so this thread never writes a file that the board writes too."""
     now = time.time() if now is None else now
@@ -74,7 +76,9 @@ def prune_cache(now: float | None = None, days: int = CACHE_DAYS, tickets: int =
     gone += [path for at, path in files(cache_dir(), r"[0-9a-f]{12}\.json") if at < old]
     downloads = files(os.path.join(cache_dir(), "attachments"), r"\d+\.(bin|png)")
     gone += [path for at, path in downloads if at < old] + [path for _, path in downloads[: max(len(downloads) - attachments, 0)]]
-    for folder in [cache_dir(), *(os.path.join(cache_dir(), name) for name in ("tickets", "avatars", "attachments"))]:
+    pages = files(os.path.join(cache_dir(), "previews"), r"[0-9a-f]{16}\.json")
+    gone += [path for at, path in pages if at < old] + [path for _, path in pages[: max(len(pages) - previews, 0)]]
+    for folder in [cache_dir(), *(os.path.join(cache_dir(), name) for name in ("tickets", "avatars", "attachments", "previews"))]:
         # A write in progress has a fresh temporary file, so only day-old ones are left over from a crash.
         gone += [path for at, path in files(folder, r".+\.(tmp|part|bmp)") if at < now - 86400]
     for path in dict.fromkeys(gone):
@@ -263,3 +267,30 @@ def take_request() -> dict[str, Any] | None:
     except (OSError, ValueError):
         return None
     return request if isinstance(request, dict) else None
+
+
+def preview_file(url: str) -> str:
+    """Where the details view saves the web preview of `url`: one file per link, named by a hash of the link."""
+    return os.path.join(cache_dir(), "previews", hashlib.sha1(url.encode(), usedforsecurity=False).hexdigest()[:16] + ".json")
+
+
+def read_preview(url: str) -> dict[str, Any] | None:
+    """The web preview of `url` that the details view saved (see previews.load_preview), or None."""
+    try:
+        with open(preview_file(url)) as f:
+            data = json.load(f)
+        return data["preview"] if data.get("v") == conf.CACHE_VERSION and data.get("url") == url else None
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return None
+
+
+def write_preview(url: str, preview: dict[str, Any]) -> None:
+    """Saves the web preview of `url`, so it shows at once the next time the mouse rests on the link."""
+    path = preview_file(url)
+    try:
+        private_dir(os.path.dirname(path))
+        with open(path + ".tmp", "w") as f:
+            json.dump({"v": conf.CACHE_VERSION, "url": url, "preview": preview}, f)
+        os.replace(path + ".tmp", path)
+    except OSError:
+        pass

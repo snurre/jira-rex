@@ -4049,6 +4049,51 @@ def test_old_cache_files_are_removed_and_only_inside_the_cache():
         assert left == ["AB-2.json", "AB-3.json", "AB-4.json", "notes.txt"] and os.path.exists(os.path.join(base, "views.json"))
 
 
+def test_a_web_preview_seen_before_shows_from_the_cache_while_it_loads_again():
+    url = "https://github.com/acme/web/pull/12"
+    old, new = {"name": "acme/web#12", "title": "old"}, {"name": "acme/web#12", "title": "new"}
+    with isolated():
+        jb.write_preview(url, old)
+        assert jb.read_preview(url) == old and jb.read_preview(url + "x") is None
+        queued = []
+        tickets = jb.Tickets("me@example.com")
+        with mock.patch.object(jb, "background", queued.append), mock.patch.object(jb, "load_preview", lambda email, link: new):
+            tickets.open_preview(url)
+            assert tickets.previews[url] == old and len(queued) == 1
+            queued.pop()()
+        assert tickets.apply() == [] and tickets.previews[url] == new and jb.read_preview(url) == new
+        tickets.open_preview(url)  # loaded once per popup
+        assert not tickets.preview_loading
+
+
+def test_a_failed_preview_load_keeps_the_saved_copy_without_an_error():
+    url = "https://github.com/acme/web/pull/12"
+    with isolated():
+        jb.write_preview(url, {"name": "acme/web#12"})
+        tickets = jb.Tickets("me@example.com")
+        with mock.patch.object(jb, "load_preview", mock.Mock(side_effect=RuntimeError("no gh"))):
+            tickets.open_preview(url)
+        tickets.apply()
+        assert tickets.previews[url] == {"name": "acme/web#12"} and not tickets.preview_errors
+
+
+def test_web_previews_are_pruned_like_the_rest_of_the_cache():
+    with isolated():
+        jb.write_preview("https://a.example/1", {})
+        folder = os.path.dirname(jb.preview_file("x"))
+        now = 2_000_000_000.0
+        for n in range(4):
+            path = jb.preview_file(f"https://a.example/{n + 10}")
+            open(path, "w").write("{}")
+            os.utime(path, (now - n * 86400, now - n * 86400))
+        old = os.path.join(folder, f"{0:016x}.json")
+        open(old, "w").write("{}")
+        os.utime(old, (now - 40 * 86400, now - 40 * 86400))
+        os.utime(jb.preview_file("https://a.example/1"), (now - 50 * 86400, now - 50 * 86400))
+        jb.prune_cache(now, previews=3)
+        assert len(os.listdir(folder)) == 3 and not os.path.exists(old)
+
+
 def test_the_cache_keeps_a_limited_number_of_avatars_and_removes_old_temporary_files():
     with isolated():
         base = jb.cache_dir()

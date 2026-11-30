@@ -4,7 +4,7 @@ Jira in a floating [Rex](https://www.superlogical.com/rex/docs/installation) win
 
 - **A board and a backlog** for your projects, Jira boards and saved filters, with search, filters and swimlanes.
 - **Change tickets from the keyboard or the mouse:** move, rank, assign, comment, edit and create. Changes show at once and run in the background.
-- **Ticket details** with links between tickets, the web links of the ticket (they load after the ticket shows), and previews of tickets, Confluence pages and GitHub pull requests when you rest the mouse on a link. Image and Markdown attachments open in the board.
+- **Ticket details** with links between tickets, the web links of the ticket (they load after the ticket shows), and previews of tickets, Confluence pages and GitHub pull requests when you rest the mouse on a link. A preview you saw before shows at once and updates a moment later. Image and Markdown attachments open in the board.
 - **Coding agents:** press `i` to start Claude Code, Codex, Gemini CLI, OpenCode or your own agent on a ticket, and see on the card when it works or waits for you.
 - **Rex palette actions:** open a ticket by key, the ticket of your current git branch, or one of your open tickets.
 

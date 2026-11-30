@@ -262,20 +262,27 @@ class Tickets:
         self.arrived = {}
         self.links_loading = set()  # tickets whose web links are still loading; the ticket itself shows before they arrive
         self.links_arrived = {}  # key: its web links, or None when they could not load
-        self.previews = {}  # url: the data of its web preview (see load_preview); kept for this popup only
+        self.previews = {}  # url: the data of its web preview (see load_preview); the saved copy shows until the load ends
+        self.previews_loaded = set()  # loaded during this popup, so not loaded again
         self.preview_errors = {}
         self.preview_loading = set()
         self.previews_arrived = {}
 
     def open_preview(self, url: str) -> None:
-        """Loads the web preview of `url` in the background, once per popup."""
-        if url in self.previews or url in self.preview_loading or url in self.preview_errors:
+        """Shows the saved web preview of `url` at once, and loads it in the background, once per popup."""
+        if url not in self.previews:
+            saved = cache.read_preview(url)
+            if saved:
+                self.previews[url] = saved
+        if url in self.previews_loaded or url in self.preview_loading or url in self.preview_errors:
             return
         self.preview_loading.add(url)
 
         def work() -> None:
             try:
-                self.previews_arrived[url] = ("ok", previews.load_preview(self.email or jira.my_email(), url))
+                preview = previews.load_preview(self.email or jira.my_email(), url)
+                cache.write_preview(url, preview)
+                self.previews_arrived[url] = ("ok", preview)
             except Exception as e:
                 self.previews_arrived[url] = ("err", str(e))
 
@@ -327,6 +334,9 @@ class Tickets:
             self.preview_loading.discard(url)
             if kind == "ok":
                 self.previews[url] = value
+                self.previews_loaded.add(url)
+            elif url in self.previews:  # the saved copy stays on show
+                self.previews_loaded.add(url)
             else:
                 self.preview_errors[url] = value
         failed = []
