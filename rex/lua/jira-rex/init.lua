@@ -45,7 +45,7 @@
 ---@field repo? string Directory of the agent session that `i` starts. Default "~".
 ---@field agent? string The coding agent that `i` starts: "auto" (default; the installed one, or a choice when there are several), "claude", "codex", "gemini", "opencode", "cursor-agent", or a command, where {prompt} marks the prompt.
 ---@field agent_layout? "session"|"tab" Where `i` opens the agent: its own Rex session (default) or a tab in the current session.
----@field prompt? string Prompt for that session, with {key}, {summary} and {branch} (such as abc-12-fix-the-login).
+---@field prompt? string Prompt for that session, with {key}, {summary}, {branch} (such as abc-12-fix-the-login) and {url} (the ticket on the Jira site).
 ---@field icons? "nerd"|"ascii" Ticket type icons: Nerd Font glyphs (default) or type initials.
 ---@field labels? boolean Show each ticket's labels on its card and in the backlog list. Default false.
 ---@field script? string Path to jira_rex/__main__.py when it cannot be found next to this module.

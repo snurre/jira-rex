@@ -48,11 +48,14 @@ def board_status(board: "workboard.Board") -> tuple[str, str, str]:
     if board.worker and board.worker.is_alive():  # a refresh that ended behind a popup waits there, but is not working
         return "working", f"Refreshing {board.name}", ""
     if board.error:
-        return (
-            ("blocked", "Log in to Jira: acli is logged out", "auth")
-            if jira.auth_kind(board.error) == "acli"
-            else ("error", board.error, "")
-        )
+        needed = jira.auth_kind(board.error)
+        if needed:
+            return (
+                "blocked",
+                f"Log in to Jira: {'acli is logged out' if needed == 'acli' else 'the API token is missing or rejected'}",
+                "auth",
+            )
+        return "error", board.error, ""
     return "idle", "", ""
 
 

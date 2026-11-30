@@ -4049,75 +4049,6 @@ def test_palette_requests_select_open_or_create_a_ticket():
         assert created == [True] and opened == ["AB-9"] and "Not a ticket key" in b.msg
 
 
-def test_the_auth_option_stops_every_acli_call_even_in_a_fallback():
-    ran = []
-    with (
-        mock.patch.object(jb.subprocess, "run", lambda cmd, **k: ran.append(cmd)),
-        mock.patch.dict(os.environ, {"JIRA_BOARD_AUTH": "token"}),
-    ):
-        try:
-            REAL_ACLI("jira", "auth", "status")
-            raise AssertionError("acli must not run")
-        except RuntimeError as e:
-            assert "turned off" in str(e) and ran == []
-
-
-def test_a_login_to_another_site_clears_the_cache_by_the_site_it_recorded():
-    cleared = []
-    with (
-        isolated(_site=[], _email=[]),
-        mock.patch.object(jb, "clear_cache", lambda: cleared.append(True) or 0),
-        mock.patch.dict(os.environ, {"JIRA_BOARD_SITE": "https://new.atlassian.net"}),
-    ):
-        jb.remember_site()
-        assert jb.cached_site() == "https://new.atlassian.net"
-        with mock.patch.dict(os.environ, {"JIRA_BOARD_SITE": "https://other.atlassian.net"}):
-            jb.remember_site()
-            assert jb.cached_site() == "https://new.atlassian.net"  # a record is not replaced at start
-            jb.reset_login()
-            jb.switch_login()  # the login is to another site than the one the cache holds, though this run never saw the old one
-            assert cleared == [True] and jb.cached_site() == "https://other.atlassian.net"
-            jb.switch_login()
-            assert cleared == [True]  # the same site again: the cache stays
-
-
-def test_logout_removes_the_token_the_stored_login_and_the_saved_data():
-    removed, cleared = [], []
-    with (
-        isolated(_email=[], _site=[]),
-        mock.patch.object(jb, "delete_secret", lambda service, account: removed.append((service, account)) or ""),
-        mock.patch.object(jb, "clear_cache", lambda: cleared.append(True) or 0),
-        mock.patch("builtins.print", lambda *a, **k: None),
-    ):
-        assert jb.logout() == 0 and removed == []  # nothing is stored
-        jb.store_login("me@example.com", "https://acme.atlassian.net")
-        assert jb.logout() == 0
-        assert removed == [("rex-jira", "me@example.com")] and cleared == [True] and not os.path.exists(jb.login_file())
-        assert jb.stored_login() == {}
-    with (
-        isolated(_email=[], _site=[]),
-        mock.patch.object(jb, "delete_secret", lambda service, account: "denied"),
-        mock.patch("builtins.print", lambda *a, **k: None),
-    ):
-        jb.store_login("me@example.com", "https://acme.atlassian.net")
-        assert jb.logout() == 1 and os.path.exists(jb.login_file())  # a token that stays keeps the login that finds it
-
-
-def test_delete_secret_treats_a_missing_secret_as_done_and_reports_a_refusal():
-    system = importlib.import_module("jira_rex.system")
-    answers = iter(
-        [
-            subprocess.CompletedProcess([], 44, "", ""),
-            subprocess.CompletedProcess([], 0, "", ""),
-            subprocess.CompletedProcess([], 1, "", "denied"),
-        ]
-    )
-    with mock.patch.object(jb.subprocess, "run", lambda *a, **k: next(answers)):
-        assert system.delete_secret("rex-jira", "me@example.com") == ""
-        assert system.delete_secret("rex-jira", "me@example.com") == ""
-        assert system.delete_secret("rex-jira", "me@example.com") == "denied"
-
-
 def test_the_board_list_the_filters_and_my_tickets_come_from_rest_without_acli():
     boards = {
         "values": [{"id": 7, "name": "Seven", "type": "kanban", "location": {"displayName": "Abc (ABC)", "projectKey": "ABC"}}],
@@ -4243,6 +4174,19 @@ def test_a_ticket_is_created_through_rest_without_acli_and_through_acli_with_it(
             assert jira_api.create_ticket("AB", "Task", "Fix it", draft) == "AB-10" and ran[0][:3] == ("jira", "workitem", "create")
 
 
+def test_the_auth_option_stops_every_acli_call_even_in_a_fallback():
+    ran = []
+    with (
+        mock.patch.object(jb.subprocess, "run", lambda cmd, **k: ran.append(cmd)),
+        mock.patch.dict(os.environ, {"JIRA_BOARD_AUTH": "token"}),
+    ):
+        try:
+            REAL_ACLI("jira", "auth", "status")
+            raise AssertionError("acli must not run")
+        except RuntimeError as e:
+            assert "turned off" in str(e) and ran == []
+
+
 def test_a_token_only_user_lists_the_boards_and_creates_a_ticket_from_the_board():
     answers = {
         ("GET", "/rest/agile/1.0/board"): {
@@ -4282,6 +4226,83 @@ def test_a_token_only_user_lists_the_boards_and_creates_a_ticket_from_the_board(
         ):
             jb.create_ticket(None, b)
         assert calls[-1][:2] == ("POST", "/rest/api/3/issue") and calls[-1][2]["fields"]["summary"] == "Fix it" and b.msg == "Created A-11"
+
+
+def test_the_default_prompt_says_how_to_read_the_ticket_and_fills_in_its_address():
+    ticket = card("AB-1", "To Do")
+    with isolated(_site=["https://acme.atlassian.net"], PROMPT=""):
+        assert "`acli jira workitem view AB-1`" in jb.agent_prompt(ticket)
+        with mock.patch.dict(os.environ, {"JIRA_BOARD_AUTH": "token"}):
+            text = jb.agent_prompt(ticket)
+            assert "acli" not in text and "https://acme.atlassian.net/browse/AB-1" in text
+        with mock.patch.object(jb, "PROMPT", "See {url}"):
+            assert jb.agent_prompt(ticket) == "See https://acme.atlassian.net/browse/AB-1"
+    with isolated(_site=[], PROMPT="See {url}"), mock.patch.dict(os.environ, {"JIRA_BOARD_AUTH": "token"}):
+        assert jb.agent_prompt(ticket) == "See "  # no acli and no stored login: the address is unknown, and the prompt still works
+
+
+def test_a_rejected_token_blocks_the_board_in_rex_like_a_logged_out_acli():
+    b = board([card("A-1", "In Dev")])
+    b.error = "Refresh failed: HTTP 401 Unauthorized"
+    assert jb.board_status(b) == ("blocked", "Log in to Jira: the API token is missing or rejected", "auth")
+    b.error = "Refresh failed: no API token: press p and choose Store a Jira API token"
+    assert jb.board_status(b)[2] == "auth"
+
+
+def test_a_login_to_another_site_clears_the_cache_by_the_site_it_recorded():
+    cleared = []
+    with (
+        isolated(_site=[], _email=[]),
+        mock.patch.object(jb, "clear_cache", lambda: cleared.append(True) or 0),
+        mock.patch.dict(os.environ, {"JIRA_BOARD_SITE": "https://new.atlassian.net"}),
+    ):
+        jb.remember_site()
+        assert jb.cached_site() == "https://new.atlassian.net"
+        with mock.patch.dict(os.environ, {"JIRA_BOARD_SITE": "https://other.atlassian.net"}):
+            jb.remember_site()
+            assert jb.cached_site() == "https://new.atlassian.net"  # a record is not replaced at start
+            jb.reset_login()
+            jb.switch_login()  # the login is to another site than the one the cache holds, though this run never saw the old one
+            assert cleared == [True] and jb.cached_site() == "https://other.atlassian.net"
+            jb.switch_login()
+            assert cleared == [True]  # the same site again: the cache stays
+
+
+def test_logout_removes_the_token_the_stored_login_and_the_saved_data():
+    removed, cleared = [], []
+    with (
+        isolated(_email=[], _site=[]),
+        mock.patch.object(jb, "delete_secret", lambda service, account: removed.append((service, account)) or ""),
+        mock.patch.object(jb, "clear_cache", lambda: cleared.append(True) or 0),
+        mock.patch("builtins.print", lambda *a, **k: None),
+    ):
+        assert jb.logout() == 0 and removed == []  # nothing is stored
+        jb.store_login("me@example.com", "https://acme.atlassian.net")
+        assert jb.logout() == 0
+        assert removed == [("rex-jira", "me@example.com")] and cleared == [True] and not os.path.exists(jb.login_file())
+        assert jb.stored_login() == {}
+    with (
+        isolated(_email=[], _site=[]),
+        mock.patch.object(jb, "delete_secret", lambda service, account: "denied"),
+        mock.patch("builtins.print", lambda *a, **k: None),
+    ):
+        jb.store_login("me@example.com", "https://acme.atlassian.net")
+        assert jb.logout() == 1 and os.path.exists(jb.login_file())  # a token that stays keeps the login that finds it
+
+
+def test_delete_secret_treats_a_missing_secret_as_done_and_reports_a_refusal():
+    system = importlib.import_module("jira_rex.system")
+    answers = iter(
+        [
+            subprocess.CompletedProcess([], 44, "", ""),
+            subprocess.CompletedProcess([], 0, "", ""),
+            subprocess.CompletedProcess([], 1, "", "denied"),
+        ]
+    )
+    with mock.patch.object(jb.subprocess, "run", lambda *a, **k: next(answers)):
+        assert system.delete_secret("rex-jira", "me@example.com") == ""
+        assert system.delete_secret("rex-jira", "me@example.com") == ""
+        assert system.delete_secret("rex-jira", "me@example.com") == "denied"
 
 
 def test_a_read_falls_back_to_rest_when_acli_fails_and_there_is_a_token_but_not_without_one():

@@ -201,7 +201,7 @@ opts = {
 | `agent` | `"auto"` | The agent that `i` starts: `"auto"` (the installed one, or a choice), `"claude"`, `"codex"`, `"gemini"`, `"opencode"`, `"cursor-agent"`, or a command such as `"claude --model opus"`. `{prompt}` in a command marks where the prompt goes. |
 | `agent_layout` | `"session"` | Where `i` opens the agent: `"session"` (its own Rex session) or `"tab"`. |
 | `repo` | `"~"` | Working directory of the agent. |
-| `prompt` | implement the ticket | Prompt for the agent, with `{key}`, `{summary}` and `{branch}`. |
+| `prompt` | implement the ticket | Prompt for the agent, with `{key}`, `{summary}`, `{branch}` and `{url}` (the ticket on the Jira site). The default tells the agent to read the ticket with `acli`, or, without `acli`, at its address. |
 | `uv`, `script` | `"uv"`, next to the module | Change how the board starts. You do not usually need these. |
 
 </details>
