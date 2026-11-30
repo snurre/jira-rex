@@ -87,7 +87,7 @@ columns = [["Backlog", ["Backlog", "Triage"]], "To Do", "In Dev", "Done"]
 # repo = "~/code/web-service"
 ```
 
-The board reads the file only when no `JIRA_BOARD_*` variable is set, so in Rex the plugin's `opts` win. An error in the file stops the board with a message. Without Rex, there are no palette actions, `q` quits the board, and `i` runs the agent in the board's terminal.
+The board reads the file only when no `JIRA_BOARD_*` variable is set, so in Rex the plugin's `opts` win. An error in the file stops the board with a message. Without Rex, there are no palette actions, `q` and `Q` quit the board, and `i` runs the agent in the board's terminal.
 
 ## First run
 
@@ -123,6 +123,8 @@ There is one rule for the keys: **lowercase keys never change Jira, and uppercas
 | `A` `C` `N` | Assign, comment, create a ticket |
 | `!` | Flag a ticket as an impediment, or remove the flag. A red `⚑` shows on flagged tickets. Needs the API token. |
 | `i` | Start a coding agent on the ticket |
+| `q` or `Esc` | Hide the board. It keeps running, so it opens again at once, as it was. `Esc` first clears the marks and then the search. Without Rex, `q` quits, and `Esc` does nothing more. |
+| `Q` | Quit the board |
 | `?` | All keys of this view |
 
 With the API token, `M`, `H`, `L` and a drag offer only the statuses that the ticket's workflow allows from its status now. The board asks Jira once per ticket and status. Without the token, they offer every status, and Jira refuses a move that its workflow does not allow.

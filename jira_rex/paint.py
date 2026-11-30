@@ -19,7 +19,7 @@ def visible_columns(total: int, width: int, wanted: int) -> int:
     return max(1, min(total, wanted or fit, fit))
 
 
-HELP = " ? keys · v details · g key · / search · f filter · s lanes · b backlog · i agent · M move · A assign · C comment · N new · q quit"
+HELP = " ? keys · v details · g key · / search · f filter · s lanes · b backlog · i agent · M move · A assign · C comment · N new"
 # Colour pairs: 1 yellow, 2 red, 3 magenta, 4 green, 5 cyan, 6 blue. Glyphs are Nerd Font (Font Awesome) icons.
 TYPES = {
     "Bug": ("", 2),
@@ -348,11 +348,17 @@ def show(*windows: curses.window) -> None:
             os.write(1, SYNC_OFF)
 
 
+def key_help() -> str:
+    """The keys of the bottom line. In Rex, q hides the window and Q ends the board; without Rex, q quits."""
+    return HELP + (" · q hide · Q quit" if os.environ.get("REX_BLOCK") else " · q quit")
+
+
 def help_line(w: int, updated: str = "") -> str:
     """The bottom line, `w` cells wide: the key help, cut after the last whole entry that fits, and `updated` (how old
     the data is) at the right, at least two spaces away."""
     room = w - 1 - (len(updated) + 2 if updated else 0)
-    keys = HELP if len(HELP) <= room else HELP[: max(HELP.rfind(" · ", 0, room - 2), 0)] + " …"
+    help_text = key_help()
+    keys = help_text if len(help_text) <= room else help_text[: max(help_text.rfind(" · ", 0, room - 2), 0)] + " …"
     return (keys.ljust(room) + ("  " + updated if updated else ""))[: max(w - 1, 0)]
 
 

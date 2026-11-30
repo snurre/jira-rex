@@ -24,14 +24,15 @@ KEYS = [
     ("p", "projects: a board, my work or a saved filter"),
     ("Tab / S-Tab", "next / previous project"),
     ("x", "mark a card; M A P T S ! H L then change all"),
-    ("Esc", "clear the marks, then the search"),
+    ("Esc", "clear the marks, then the search, then hide the board"),
     ("y", "copy: key, URL, branch name, Markdown link"),
     ("u", "copy the URL"),
     ("o", "open in the browser"),
     ("i", "start a coding agent on the ticket"),
     ("r", f"refresh (also every {conf.REFRESH} s by itself)" if conf.REFRESH else "refresh"),
     ("rest on a card", "preview the ticket"),
-    ("q", "quit"),
+    ("q", "hide the board, which keeps running (without Rex: quit)"),
+    ("Q", "quit the board"),
     ("", ""),
     ("", "Actions"),
     ("H L  S-← →", "move to the previous / next status (or drag)"),
@@ -105,8 +106,8 @@ CHANGING_KEYS = {ord(ch) for ch in "HLMAPTSCEDWX!"} | {SHIFT_LEFT, SHIFT_RIGHT}
 MANY_KEYS = {ord(ch) for ch in "HLMAPTS!"} | {SHIFT_LEFT, SHIFT_RIGHT}  # the keys that change every marked card
 TICKET_KEYS = CHANGING_KEYS | {ord(ch) for ch in "yuoi"}
 # Keys that work while the board has no columns: refresh, filter, search, new ticket, undo, help, backlog, projects, Tab,
-# quit and Esc.
-EMPTY_BOARD_KEYS = {ord(ch) for ch in "rf/gNU?bpq"} | {9, curses.KEY_BTAB, 27}
+# hide, quit and Esc.
+EMPTY_BOARD_KEYS = {ord(ch) for ch in "rf/gNU?bpqQ"} | {9, curses.KEY_BTAB, 27}
 
 
 def handle_request(
@@ -241,6 +242,14 @@ def go_to_ticket(screen: curses.window, board: "workboard.Board") -> None:
         board.msg = f"Not a ticket key: {answer[:30]}"
 
 
+def hide_window(board: "workboard.Board") -> None:
+    """Hides the board's window in Rex. The board keeps running. It says so on the status line when Rex cannot hide it."""
+    try:
+        rexio.hide_board()
+    except RuntimeError as e:
+        board.msg = f"Could not hide the board: {e}"
+
+
 def handle_key(screen: curses.window, board: "workboard.Board", boards: "navigate.OpenBoards", keypress: int) -> "workboard.Board | None":
     """Applies `keypress` (a key code from getch) to `board`, drawn on the curses `screen`. `boards` holds the boards
     made so far, by project index (and (index, "backlog") for a backlog). Returns the board on show, which the keys
@@ -252,8 +261,13 @@ def handle_key(screen: curses.window, board: "workboard.Board", boards: "navigat
     card = board.current()
     many = workboard.targets(board, card) if card else []
     # Lowercase keys: select, filter and views. Nothing here changes Jira.
-    if keypress == ord("q"):
+    if keypress == ord("Q"):
         return None
+    if keypress == ord("q"):
+        if not os.environ.get("REX_BLOCK"):
+            return None  # without Rex there is no window to hide
+        hide_window(board)
+        return board
     if keypress == 27:
         event = popups.read_mouse(screen)
         if event is not None:
@@ -263,6 +277,8 @@ def handle_key(screen: curses.window, board: "workboard.Board", boards: "navigat
             board.msg = "Marks cleared"
         elif board.search:
             board.search = ""
+        elif os.environ.get("REX_BLOCK"):
+            hide_window(board)
     elif keypress == ord("/"):
         actions.search_board(screen, board)
     elif keypress in (ord("l"), curses.KEY_RIGHT):

@@ -1,5 +1,6 @@
 """The main loop: mouse reports, keys, idle work and crashes."""
 
+import os
 from unittest import mock
 
 from support import board, isolated, jb, keys_board, run, screen
@@ -45,9 +46,50 @@ def test_handle_key_moves_the_selection_and_quits():
     assert jb.handle_key(None, b, {}, ord("j")) is b and b.current()["key"] == "A-2"
     jb.handle_key(None, b, {}, ord("h"))
     assert b.ci == 0 and b.current()["key"] == "A-3"
-    assert jb.handle_key(None, b, {}, ord("q")) is None
+    assert jb.handle_key(None, b, {}, ord("q")) is None  # without Rex there is no window to hide
+    assert jb.handle_key(None, b, {}, ord("Q")) is None
     empty = board([], layout=None)
     assert jb.handle_key(None, empty, {}, ord("j")) is empty and jb.handle_key(None, empty, {}, ord("q")) is None
+    assert jb.handle_key(None, empty, {}, ord("Q")) is None
+
+
+def test_in_rex_q_and_esc_hide_the_window_and_only_big_q_quits():
+    calls = []
+
+    def fake_rex(*args):
+        calls.append(args)
+        return ""
+
+    b = keys_board()
+    with mock.patch.object(jb, "rex", fake_rex), mock.patch.dict(os.environ, {"REX_BLOCK": "board-block"}):
+        assert jb.handle_key(None, b, {}, ord("q")) is b and calls == [("do", "jira_hide")]  # it hides, and the board keeps running
+        assert jb.handle_key(None, b, {}, ord("Q")) is None and len(calls) == 1  # Q ends the board without asking Rex
+        calls.clear()
+        with mock.patch.object(jb, "read_mouse", lambda screen: None):
+            b.marked, b.search = {"A-1"}, "x"
+            assert jb.handle_key(None, b, {}, 27) is b and not b.marked and b.search == "x" and calls == []  # the marks first
+            assert jb.handle_key(None, b, {}, 27) is b and b.search == "" and calls == []  # then the search
+            assert jb.handle_key(None, b, {}, 27) is b and calls == [("do", "jira_hide")]  # then the window
+            empty = board([], layout=None)
+            calls.clear()
+            assert jb.handle_key(None, empty, {}, 27) is empty and calls == [("do", "jira_hide")]  # also with no columns
+
+
+def test_without_rex_esc_keeps_the_board_open_and_a_failed_hide_says_why():
+    b = keys_board()
+    with mock.patch.object(jb, "read_mouse", lambda screen: None):
+        assert jb.handle_key(None, b, {}, 27) is b  # nothing to hide, and Esc never ends the board
+    with (
+        mock.patch.object(jb, "rex", mock.Mock(side_effect=RuntimeError("no action jira_hide"))),
+        mock.patch.dict(os.environ, {"REX_BLOCK": "board-block"}),
+    ):
+        assert jb.handle_key(None, b, {}, ord("q")) is b and "Could not hide the board: no action jira_hide" in b.msg
+
+
+def test_the_bottom_line_names_the_key_that_hides_in_rex_and_the_one_that_quits():
+    with mock.patch.dict(os.environ, {"REX_BLOCK": "board-block"}):
+        assert jb.key_help().endswith("N new · q hide · Q quit")
+    assert jb.key_help().endswith("N new · q quit")
 
 
 def test_g_opens_the_ticket_named_by_the_key_even_on_an_empty_board():

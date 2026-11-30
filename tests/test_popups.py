@@ -133,8 +133,8 @@ def test_the_bottom_line_cuts_the_key_help_after_a_whole_entry_and_keeps_the_age
     line = jb.help_line(80, "updated 1s ago ")
     assert len(line) == 79 and line.endswith("  updated 1s ago ") and " … " in line
     keys = line.split("  updated")[0].rstrip()
-    assert jb.HELP.startswith(keys[:-2]) and keys[:-2].endswith(("details", "search", "filter", "lanes", "backlog", "agent"))
-    assert jb.help_line(500) == jb.HELP.ljust(499)  # it fits: all of it
+    assert jb.key_help().startswith(keys[:-2]) and keys[:-2].endswith(("details", "search", "filter", "lanes", "backlog", "agent"))
+    assert jb.help_line(500) == jb.key_help().ljust(499)  # it fits: all of it
 
 
 def test_a_popup_in_a_tiny_pane_is_cut_to_fit_and_never_starts_off_the_screen():

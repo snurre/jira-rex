@@ -70,13 +70,14 @@ def no_jira(*args, **kwargs):
 REAL_ACLI = jb.acli
 REAL_REST = jb.rest  # for the test of rest() itself, which fakes the network below it
 REAL_API_TOKEN = jb.api_token
-jb.rest = jb.acli = jb.api_token = no_jira  # no test reads the real Keychain either
+jb.rest = jb.acli = jb.api_token = jb.rex = no_jira  # no test reads the real Keychain, or drives the real Rex, either
 jb.installed = lambda tool: True  # every tool is there, whatever this machine has; a test of a missing one patches this
 jb.open_page = lambda url: True  # no test opens a browser; a test that checks what opens patches this
 importlib.import_module(
     "jira_rex.system"
 ).PLATFORM = "darwin"  # the tests are of macOS, wherever they run; a test of another platform patches this
 jb.background = lambda work: work()  # background loads finish at once, so a test sees their result on the next frame
+os.environ.pop("REX_BLOCK", None)  # a test of Rex sets it itself, as the board runs in Rex only when it is set
 os.environ["XDG_CACHE_HOME"] = tempfile.mkdtemp(prefix="jira-rex-tests-")  # never the real cache, also outside isolated()
 os.environ["XDG_CONFIG_HOME"] = tempfile.mkdtemp(prefix="jira-rex-tests-config-")  # nor the real stored login
 

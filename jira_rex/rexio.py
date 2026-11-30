@@ -72,6 +72,12 @@ def rex(*args: str) -> str:
     return jira.run_tool(rex_binary(), *args)
 
 
+def hide_board() -> None:
+    """Hides the board's floating window through the plugin's jira_hide action. The board keeps running, so it opens again
+    at once, as it was. Raises RuntimeError when Rex cannot."""
+    rex("do", "jira_hide")
+
+
 def select_session(session_id: str) -> None:
     """Shows Rex session `session_id` in the Rex app. Raises RuntimeError, KeyError or ValueError when Rex cannot."""
     scope = ["-s", os.environ["REX_BLOCK"]] if "REX_BLOCK" in os.environ else []

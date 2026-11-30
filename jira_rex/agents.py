@@ -154,7 +154,7 @@ def start_agent(screen: curses.window, board: "workboard.Board", card: conf.Card
             chosen = ask_agent(screen, board, card)
             if chosen is None:
                 return
-            rexio.rex("do", "jira_hide")
+            rexio.hide_board()
             hidden = True
             agent, argv = chosen
             if in_tab:
@@ -166,7 +166,7 @@ def start_agent(screen: curses.window, board: "workboard.Board", card: conf.Card
             ]
             board.msg = f"Started {agent_label(agent)} in session {label}"
         else:
-            rexio.rex("do", "jira_hide")
+            rexio.hide_board()
             hidden = True
             target = existing
             board.msg = f"{'Tab' if in_tab else 'Session'} {label} already exists"

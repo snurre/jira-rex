@@ -68,7 +68,7 @@ To add an option, change all of these:
 
 ### Keys
 
-Keep the key rule: a lowercase key never changes Jira, and an uppercase key (or Shift with an arrow) does. Do not give the upper and lower case of one letter unrelated actions, and do not make `Esc` close the board. The one exception, chosen by the owner, is `p` (projects) and `P` (priority).
+Keep the key rule: a lowercase key never changes Jira, and an uppercase key (or Shift with an arrow) does. Do not give the upper and lower case of one letter unrelated actions, and do not make `Esc` end the board. In Rex, `q` and `Esc` (after the marks and the search are cleared) hide the window through the plugin's `jira_hide` action (`rexio.hide_board()`), and `Q` ends the board; without Rex, `q` and `Q` end it and `Esc` does nothing more. The exception, chosen by the owner, is `p` (projects) and `P` (priority).
 
 To add or change a key, change all of these:
 
@@ -82,7 +82,7 @@ If the key works on an empty board, add it to `EMPTY_BOARD_KEYS`.
 ### Rex integration
 
 - The board also runs without Rex. Check `REX_BLOCK` before any use of Rex, and give it a fallback: outside Rex the status reports and agent states are off, the picker is the board's own list, and `i` runs the agent in the board's terminal (`run_agent_here()`). Hand the terminal to another program with `paint.outside_curses()`.
-- The key hides the board (`session.set_layer_state` to `minimized`) instead of closing it, so the board process keeps running. `show()` in the Lua plugin has the modes toggle, open, hide and close. Code must not assume that the board starts fresh each time it is shown.
+- The key hides the board (`session.set_layer_state` to `minimized`) instead of closing it, so the board process keeps running. The board hides itself in the same way, with `rexio.hide_board()`, for `q` and `Esc` and when it starts an agent. `show()` in the Lua plugin has the modes toggle, open, hide and close. Code must not assume that the board starts fresh each time it is shown.
 - Only one board runs. `find_board()` in the plugin looks in the current session, then in every other one (`rex session inspect`, because a plugin can only view its own session), and the key goes to that session (`select_session()`) instead of starting a second board. Methods on another session go through `rex api call` (`call()`).
 - Palette actions reach a running board through `request.json` in the cache: the Lua plugin writes it, and the board reads and removes it (`take_request()`, `handle_request()`) at start and while it is idle. Add a new request kind there, not a new way to talk to the board.
 - The board reports its state to Rex with OSC 7501 (`report_status()`, `board_status()`), only when the state changes and only inside Rex. It reads the state of each ticket's agent session the same way (`look_at_agents()`), in the background, every `AGENTS_EVERY` seconds.
