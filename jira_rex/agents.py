@@ -94,9 +94,7 @@ def start_agent(screen: curses.window, board: "workboard.Board", card: conf.Card
     in_tab = conf.env("AGENT_LAYOUT", "session") == "tab"
     try:
         if in_tab:
-            existing = next(
-                (x["block_id"] for x in json.loads(rexio.rex("block", "ls", "--json"))["blocks"] if x.get("label") == label), None
-            )
+            existing = next((x["block_id"] for x in rexio.own_blocks() if x.get("label") == label), None)
         else:
             existing = next((x["session_id"] for x in json.loads(rexio.rex("ls", "--json"))["sessions"] if x.get("label") == label), None)
         if existing is None:

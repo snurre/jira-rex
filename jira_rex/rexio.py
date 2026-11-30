@@ -122,14 +122,23 @@ def agent_state(records: list[dict[str, Any]]) -> str:
     return max(states, key=STATE_RANK.__getitem__) if states else "open"
 
 
+def own_blocks() -> list[dict[str, Any]]:
+    """The blocks (panes and tabs) of the Rex session the board runs in. `rex block ls --json` needs a session, and the
+    board's own block (REX_BLOCK) stands for the session that holds it."""
+    block = os.environ.get("REX_BLOCK")
+    if not block:
+        raise RuntimeError("the board does not run in a Rex terminal")
+    return json.loads(rex("block", "ls", "-s", block, "--json"))["blocks"]
+
+
 def look_at_agents(keys: Iterable[str]) -> dict[str, str]:
     """The agent sessions of the tickets `keys`, as {key: state}: Rex sessions and tabs labelled with the ticket key in
     lower case, and the state their programs report to Rex (Program Status Protocol)."""
     wanted = {k.lower(): k for k in keys}
     found = {}
-    sessions, blocks = conf.side_by_side(lambda args: json.loads(rex(*args)), [("ls", "--json"), ("block", "ls", "--json")])
-    places = [(x["session_id"], x["label"], None) for x in sessions["sessions"] if x.get("label") in wanted]
-    places += [(None, x["label"], x["block_id"]) for x in blocks["blocks"] if x.get("label") in wanted]
+    sessions, blocks = conf.side_by_side(lambda load: load(), [lambda: json.loads(rex("ls", "--json"))["sessions"], own_blocks])
+    places = [(x["session_id"], x["label"], None) for x in sessions if x.get("label") in wanted]
+    places += [(None, x["label"], x["block_id"]) for x in blocks if x.get("label") in wanted]
 
     def place_state(place: tuple[str | None, str, str | None]) -> str:
         session, _, block = place

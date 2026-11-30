@@ -13,6 +13,7 @@ All notable changes are listed here. The project uses [semantic versioning](http
 - The backlog, the board settings and the saved filters load their parts side by side.
 - The ticket details load the development panel and the web links while the ticket loads.
 - The board looks at its agent sessions side by side.
+- Agent tabs work again: cards show the state of an agent in a tab, and `i` finds a tab that is open already. Rex needs a session to list tabs, and the board now names its own.
 
 ## 0.1.0
 

@@ -1002,9 +1002,13 @@ def test_with_agent_layout_tab_the_agent_opens_in_a_tab_and_the_board_steps_asid
 
     def fake_rex(*args):
         calls.append(args)
-        return json.dumps({"blocks": [{"block_id": "blk-a1", "label": "a-1"}]}) if args[:2] == ("block", "ls") else ""
+        if args[:2] == ("block", "ls"):
+            if args[2:4] != ("-s", "board-block"):
+                raise RuntimeError("Error: rex block ls --json requires one session. Pass -s SESSION")  # as Rex answers
+            return json.dumps({"blocks": [{"block_id": "blk-a1", "label": "a-1"}]})
+        return ""
 
-    env = {"JIRA_BOARD_AGENT": "claude", "JIRA_BOARD_AGENT_LAYOUT": "tab"}
+    env = {"JIRA_BOARD_AGENT": "claude", "JIRA_BOARD_AGENT_LAYOUT": "tab", "REX_BLOCK": "board-block"}
     with (
         isolated(),
         mock.patch.object(jb, "rex", fake_rex),
@@ -3804,13 +3808,15 @@ def test_cards_learn_the_state_of_their_agent_sessions_from_rex():
         if args[0] == "ls":
             return json.dumps({"sessions": [{"session_id": "s1", "label": "ab-1"}, {"session_id": "s2", "label": "other"}]})
         if args[:2] == ("block", "ls") and "-s" not in args:
+            raise RuntimeError("Error: rex block ls --json requires one session. Pass -s SESSION")  # as Rex answers
+        if args[:4] == ("block", "ls", "-s", "board-block"):
             return json.dumps({"blocks": [{"block_id": "tab-2", "label": "ab-2"}]})  # a tab in the board's own session
         if args[:2] == ("block", "ls"):
             return json.dumps({"blocks": [{"block_id": "b1"}, {"block_id": "b2"}]})
         block = json.loads(args[-1])["block_id"]
         return json.dumps({"records": {"b1": [{"state": "done"}], "b2": [{"state": "working"}], "tab-2": []}[block]})
 
-    with mock.patch.object(jb, "rex", fake_rex):
+    with mock.patch.object(jb, "rex", fake_rex), mock.patch.dict(os.environ, {"REX_BLOCK": "board-block"}):
         assert jb.look_at_agents(["AB-1", "AB-2", "AB-3"]) == {"AB-1": "working", "AB-2": "open"}
     b = board([card("AB-1", "In Dev")])
     with mock.patch.dict(os.environ, {"REX_BLOCK": "blk"}), mock.patch.object(jb, "look_at_agents", lambda keys: {"AB-1": "blocked"}):
