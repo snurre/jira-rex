@@ -145,7 +145,7 @@ The plugin adds these actions to the Rex command palette. Bind any of them to a 
 
 ### Coding agents
 
-`i` starts a coding agent on the selected ticket, in a Rex session named after the ticket. Without Rex, it runs in the board's terminal until it ends. By default the agent implements the ticket in a new git worktree, in the folder you set with `repo`. The `agent` option chooses the agent, and `prompt` changes what it is asked to do.
+`i` starts a coding agent on the selected ticket, in a Rex session named after the ticket. Without Rex, it runs in the board's terminal until it ends. By default the agent implements the ticket in a new git worktree, in the folder you set with `repo`. In Rex, the board hides as soon as it knows what to start, so it is out of the way while the session or tab loads. If the agent does not start, the board shows again with the reason. The `agent` option chooses the agent, and `prompt` changes what it is asked to do.
 
 The agent reads the ticket, and anyone who can edit the ticket can write in it. So treat a ticket from someone you do not trust like any other untrusted input to an agent with access to your code. Do not give the agent flags that skip its permission checks for such tickets.
 

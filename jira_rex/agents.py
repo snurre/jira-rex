@@ -1,5 +1,6 @@
 """Coding agents that `i` starts on a ticket."""
 
+import contextlib
 import curses
 import json
 import os
@@ -134,12 +135,16 @@ def run_agent_here(screen: curses.window, board: "workboard.Board", card: conf.C
 
 def start_agent(screen: curses.window, board: "workboard.Board", card: conf.Card) -> None:
     """`i`: switches to the agent session of the ticket, a Rex session (or, with agent_layout "tab", a tab) named after
-    it. Starts it first when there is none (see ask_agent). Outside Rex, runs the agent in this terminal instead."""
+    it. Starts it first when there is none (see ask_agent). Outside Rex, runs the agent in this terminal instead.
+
+    The board hides as soon as it is settled what to start, before the session or tab loads, so it does not stay on
+    screen while the agent starts. When starting fails, the board shows again with the reason."""
     if not os.environ.get("REX_BLOCK"):
         run_agent_here(screen, board, card)
         return
     label = card["key"].lower()
     in_tab = conf.env("AGENT_LAYOUT", "session") == "tab"
+    hidden = False
     try:
         if in_tab:
             existing = next((x["block_id"] for x in rexio.own_blocks() if x.get("label") == label), None)
@@ -149,25 +154,31 @@ def start_agent(screen: curses.window, board: "workboard.Board", card: conf.Card
             chosen = ask_agent(screen, board, card)
             if chosen is None:
                 return
+            rexio.rex("do", "jira_hide")
+            hidden = True
             agent, argv = chosen
             if in_tab:
                 rexio.rex("run", "--label", label, "-c", conf.REPO, "--", *argv)
-                rexio.rex("do", "jira_hide")  # the board floats over the new tab otherwise
                 board.msg = f"Started {agent_label(agent)} in a tab, {label}"
                 return
-            existing = json.loads(rexio.rex("new", label, "-c", conf.REPO, "--window", agent_label(agent), "--json", "--", *argv))[
+            target = json.loads(rexio.rex("new", label, "-c", conf.REPO, "--window", agent_label(agent), "--json", "--", *argv))[
                 "session_id"
             ]
             board.msg = f"Started {agent_label(agent)} in session {label}"
         else:
+            rexio.rex("do", "jira_hide")
+            hidden = True
+            target = existing
             board.msg = f"{'Tab' if in_tab else 'Session'} {label} already exists"
         if in_tab:
-            rexio.rex("focus", existing)
-            rexio.rex("do", "jira_hide")
+            rexio.rex("focus", target)
             return
-        rexio.select_session(existing)
+        rexio.select_session(target)
     except (RuntimeError, KeyError, ValueError) as e:
         board.msg = f"Agent session for {card['key']} failed: {e}"
+        if hidden:
+            with contextlib.suppress(RuntimeError):
+                rexio.rex("do", "jira_open")
 
 
 def branch_name(card: conf.Card) -> str:

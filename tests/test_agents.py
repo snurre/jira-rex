@@ -123,6 +123,40 @@ def test_with_agent_layout_tab_the_agent_opens_in_a_tab_and_the_board_steps_asid
         assert ("focus", "blk-a1") in calls and not any(c[0] == "run" for c in calls)
 
 
+def test_the_board_hides_before_the_agent_session_or_tab_loads_and_shows_again_when_it_fails():
+    calls = []
+
+    def fake_rex(*args):
+        calls.append(args)
+        if args[0] == "ls":
+            return json.dumps({"sessions": [{"label": "a-1", "session_id": "s1"}]})
+        if args[0] == "new":
+            return json.dumps({"session_id": "s2"})
+        if args[0] == "run" and failing:
+            raise RuntimeError("rex run failed")
+        return json.dumps({"clients": []})
+
+    failing = False
+    env = {"JIRA_BOARD_AGENT": "claude", "REX_BLOCK": "board-block"}
+    with isolated(), mock.patch.object(jb, "rex", fake_rex), mock.patch.object(jb, "ask", lambda *a, **k: ""):
+        b = board([])
+        with mock.patch.dict(os.environ, env):
+            jb.start_agent(None, b, card("A-2", "In Dev"))  # a new session: hidden before it is made
+            assert [c[:2] for c in calls if c[0] in ("do", "new")] == [("do", "jira_hide"), ("new", "a-2")]
+            calls.clear()
+            jb.start_agent(None, b, card("A-1", "In Dev"))  # an existing one: hidden before the Rex app moves to it
+            assert calls.index(("do", "jira_hide")) < next(i for i, c in enumerate(calls) if c[:2] == ("client", "ls"))
+            calls.clear()
+        with mock.patch.dict(os.environ, {**env, "JIRA_BOARD_AGENT_LAYOUT": "tab"}), mock.patch.object(jb, "own_blocks", list):
+            jb.start_agent(None, b, card("A-3", "In Dev"))
+            assert [c[0] for c in calls if c[0] in ("do", "run")] == ["do", "run"]
+            calls.clear()
+            failing = True
+            jb.start_agent(None, b, card("A-4", "In Dev"))  # it fails after the board hid: the board shows the reason
+            assert [c for c in calls if c[0] == "do"] == [("do", "jira_hide"), ("do", "jira_open")]
+            assert "failed" in b.msg and "rex run failed" in b.msg
+
+
 def test_the_default_prompt_says_how_to_read_the_ticket_and_fills_in_its_address():
     ticket = card("AB-1", "To Do")
     with isolated(_site=["https://acme.atlassian.net"], PROMPT=""):
