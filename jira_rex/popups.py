@@ -345,7 +345,7 @@ def help_columns(width: int, keys: list[tuple[str, str]] | None = None) -> list[
 def show_help(screen: curses.window, keys: list[tuple[str, str]] | None = None) -> None:
     """The `?` popup for the view it opens from: the board's KEYS, or another list such as DETAIL_KEYS. It shows
     navigation and actions side by side when they fit, and scrolls with j/k when they are taller than the window. Any
-    other key closes it."""
+    other key or click closes it. Mouse moves and the wheel do not, because the details view reports every move."""
     keys = mainloop.KEYS if keys is None else keys
     top = 0
     screen.timeout(-1)
@@ -378,7 +378,10 @@ def show_help(screen: curses.window, keys: list[tuple[str, str]] | None = None) 
             top += 1 if keypress in (ord("j"), curses.KEY_DOWN) else -1
             continue
         if keypress == 27:
-            read_mouse(screen)
+            mouse = read_mouse(screen)
+            if mouse and mouse[0] in ("move", "drag", "release", "up", "down", "left", "right"):
+                top = max(0, top + {"up": -1, "down": 1}.get(mouse[0], 0))
+                continue
         return
 
 

@@ -3189,6 +3189,19 @@ def test_the_help_scrolls_in_a_short_window_without_failing():
         jb.show_help(s, jb.DETAIL_KEYS)
 
 
+def test_the_help_stays_open_when_the_mouse_moves_and_closes_on_a_click_or_esc():
+    events = [("move", 5, 5), ("drag", 6, 6), ("press", 7, 7)]
+    s = screen()
+    s.getmaxyx.return_value = (12, 60)
+    s.getch.side_effect = [27, 27, 27]
+    with mock.patch.object(jb, "curses", mock.MagicMock()), mock.patch.object(jb, "read_mouse", lambda scr: events.pop(0)):
+        jb.show_help(s)
+    assert not events
+    s.getch.side_effect = [27]
+    with mock.patch.object(jb, "curses", mock.MagicMock()), mock.patch.object(jb, "read_mouse", lambda scr: None):
+        jb.show_help(s)
+
+
 def test_a_missing_tool_is_an_error_message_not_a_crash():
     try:
         jb.run_tool("/no/such/tool-here", "x")
