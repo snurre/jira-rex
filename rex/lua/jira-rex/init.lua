@@ -227,11 +227,17 @@ end
 --   "close"   ends it
 -- The key hides the board instead of closing it, so a second press brings it back in a moment, with its popups, marks
 -- and moves in flight.
-local function show(label, command, bounds, mode)
+-- `on_show(board)` runs when the board is being shown, not when it hides: before the board starts (with nil, so that what
+-- it sets is there when the board reads it), and after an open board is on screen (`board` is how it was before, so
+-- `board.layer.state` says whether it was hidden). Hiding does nothing else, so the key hides at once.
+local function show(label, command, bounds, mode, on_show)
     local board = find_board(label)
     if not board then
         if mode == "hide" or mode == "close" then
             return
+        end
+        if on_show then
+            on_show(nil)
         end
         local _, err = rex.session.new_layer {
             bounds = bounds,
@@ -256,6 +262,9 @@ local function show(label, command, bounds, mode)
         log_error(label, set_state(board, "minimized"))
     else
         log_error(label, set_state(board, "normal", true))
+        if on_show then
+            on_show(board)
+        end
     end
 end
 
@@ -288,7 +297,7 @@ local function current_ticket()
     if not dir or dir == "" then
         return nil
     end
-    local result = rex.exec({ "git", "-C", dir, "rev-parse", "--abbrev-ref", "HEAD" }, { timeout = 3 })
+    local result = rex.exec({ "git", "-C", dir, "rev-parse", "--abbrev-ref", "HEAD" }, { timeout = 1 }) -- a key press waits for this
     if not (result and result.ok) then
         return nil
     end
@@ -420,17 +429,16 @@ function M.setup(opts)
     local label = opts.label or "Jira"
     local bounds = opts.bounds or DEFAULT_BOUNDS
     -- Opening the board from a terminal whose git branch names a ticket selects that ticket's card.
+    -- It looks for the ticket only when it shows the board, after it is on screen, so hiding costs no git call.
     local function open_board(mode)
-        local key = current_ticket()
-        if key and not find_board(label) then
-            send_request({ select = key })
-        elseif key and mode ~= "hide" and mode ~= "close" then
-            local board = find_board(label)
-            if board and board.layer.state == "minimized" then
-                send_request({ select = key })
+        show(label, board_command(), bounds, mode, function(board)
+            if not board or board.layer.state == "minimized" then
+                local key = current_ticket()
+                if key then
+                    send_request({ select = key })
+                end
             end
-        end
-        show(label, board_command(), bounds, mode)
+        end)
     end
     rex.action {
         name = "jira_toggle",
