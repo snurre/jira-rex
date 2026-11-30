@@ -4,7 +4,7 @@ Jira in a floating [Rex](https://www.superlogical.com/rex/docs/installation) win
 
 - **A board and a backlog** for your projects, Jira boards and saved filters, with search, filters and swimlanes.
 - **Change tickets from the keyboard or the mouse:** move, rank, assign, comment, edit and create. Changes show at once and run in the background.
-- **Ticket details** with links between tickets, and previews of tickets, Confluence pages and GitHub pull requests when you rest the mouse on a link. Image and Markdown attachments open in the board.
+- **Ticket details** with links between tickets, the web links of the ticket (they load after the ticket shows), and previews of tickets, Confluence pages and GitHub pull requests when you rest the mouse on a link. Image and Markdown attachments open in the board.
 - **Coding agents:** press `i` to start Claude Code, Codex, Gemini CLI, OpenCode or your own agent on a ticket, and see on the card when it works or waits for you.
 - **Rex palette actions:** open a ticket by key, the ticket of your current git branch, or one of your open tickets.
 
@@ -78,7 +78,7 @@ Then the board lists your projects, the Jira boards you can see and your saved f
 
 Two more steps are optional. The board offers them at the end of its board list (`p`), and asks at once when a feature needs one:
 
-- **Store a Jira API token.** Some features call the Jira REST API, which needs a token: ranking cards, moves that offer only the statuses the workflow allows, priorities, sprints, watching, the columns and WIP limits of a Jira board, epics, the development panel and Confluence previews. The step opens the token page in your browser. Click **Create API token** (not the one "with scopes"), and paste the token in the board. It is stored in the macOS Keychain (on Linux, the Secret Service; on Windows, the Credential Manager).
+- **Store a Jira API token.** Some features call the Jira REST API, which needs a token: ranking cards, moves that offer only the statuses the workflow allows, priorities, sprints, watching, the columns and WIP limits of a Jira board, epics, the development panel, web links and Confluence previews. The step opens the token page in your browser. Click **Create API token** (not the one "with scopes"), and paste the token in the board. It is stored in the macOS Keychain (on Linux, the Secret Service; on Windows, the Credential Manager).
 - **Install gh**, GitHub's command-line tool, for previews of pull requests.
 
 For the ticket type icons, use a [Nerd Font](https://www.nerdfonts.com), for example `brew install --cask font-jetbrains-mono-nerd-font`, or set `icons = "ascii"`.

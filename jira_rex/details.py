@@ -132,6 +132,12 @@ def detail_lines(issue: dict[str, Any], width: int) -> list["adf.Line"]:
                 [*spans, paint.status_lozenge(of.get("status"))] if of.get("status") else spans, width, rest=[("  ", "")]
             )
 
+    web_links = issue.get("remotelinks") or []
+    if web_links:
+        lines += section(f"Web links ({len(web_links)})", width)
+        for web in web_links:
+            lines += adf.wrap_spans([adf.url_span(web["title"], web["url"])], width, rest=[("  ", "")])
+
     development = issue.get("development") or {}
     if development.get("pulls") or development.get("branches"):
         lines += section("Development", width)
@@ -250,6 +256,8 @@ class Tickets:
         self.loading = set()
         self.loaded = set()  # loaded during this popup, so not loaded again
         self.arrived = {}
+        self.links_loading = set()  # tickets whose web links are still loading; the ticket itself shows before they arrive
+        self.links_arrived = {}  # key: its web links, or None when they could not load
         self.previews = {}  # url: the data of its web preview (see load_preview); kept for this popup only
         self.preview_errors = {}
         self.preview_loading = set()
@@ -277,6 +285,7 @@ class Tickets:
                 self.issues[key], self.fetched[key] = saved
         if key not in self.loading and key not in self.loaded:
             self.loading.add(key)
+            self.links_loading.add(key)
             self.errors.pop(key, None)
 
             def work() -> None:
@@ -284,9 +293,17 @@ class Tickets:
                     issue = jira.load_issue(key, self.email)
                 except Exception as e:
                     self.arrived[key] = ("err", str(e))
+                    self.links_arrived[key] = None
                     return
                 cache.write_ticket(key, issue)  # here, not in apply: a popup closed before the load ends still caches it
                 self.arrived[key] = ("ok", issue)
+                try:
+                    links = jira.fetch_remote_links(self.email or jira.my_email(), key)
+                except Exception:  # no API token, or Jira refused: the ticket stays as it is
+                    self.links_arrived[key] = None
+                    return
+                cache.write_ticket(key, {**issue, "remotelinks": links})
+                self.links_arrived[key] = links
 
             conf.background(work)
 
@@ -310,10 +327,17 @@ class Tickets:
             self.loading.discard(key)
             self.loaded.add(key)
             if kind == "ok":
-                self.issues[key], self.fetched[key] = value, time.time()
+                saved_links = (self.issues.get(key) or {}).get("remotelinks")  # kept until the new ones arrive
+                self.issues[key] = value if saved_links is None else {**value, "remotelinks": saved_links}
+                self.fetched[key] = time.time()
             else:
                 self.errors[key] = value
                 failed.append(key)
+        for key in list(self.links_arrived):
+            links = self.links_arrived.pop(key)
+            self.links_loading.discard(key)
+            if links is not None and key in self.issues:
+                self.issues[key] = {**self.issues[key], "remotelinks": links}
         return failed
 
     def status(self, key: str) -> str:
@@ -417,7 +441,7 @@ def show_details(screen: curses.window, board: "workboard.Board", ticket_key: st
         win = popups.popup(h, w, ph, pw, y0, x0)
         win.box()
         position = f" {at + 1}/{len(history)}" if len(history) > 1 else ""
-        busy = f" {paint.spinner(time.monotonic())}" if key in tickets.loading and issue else ""
+        busy = f" {paint.spinner(time.monotonic())}" if (key in tickets.loading or key in tickets.links_loading) and issue else ""
         paint.put(win, 0, 2, popups.frame_title(f"{key}{position}{busy}", pw), curses.A_BOLD)
         selected = links[focus] if focus is not None else None
         hits = []
@@ -448,7 +472,8 @@ def show_details(screen: curses.window, board: "workboard.Board", ticket_key: st
         if hover is not None and not resting:  # wake up when the preview is due
             screen.timeout(max(1, min(conf.POLL_MS, int((conf.HOVER_DELAY - (time.monotonic() - hover[3])) * 1000) + 1)))
         else:
-            screen.timeout(conf.POLL_MS if tickets.loading or tickets.preview_loading or board.busy else popups.IDLE_MS)
+            loading = tickets.loading or tickets.links_loading or tickets.preview_loading
+            screen.timeout(conf.POLL_MS if loading or board.busy else popups.IDLE_MS)
         keypress = screen.getch()
         if keypress == -1:
             popups.idle_work(board)  # the board goes on refreshing and reporting to Rex behind the details view

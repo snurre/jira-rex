@@ -2314,6 +2314,38 @@ def test_the_development_panel_lists_pull_requests_and_branches():
     }
 
 
+def test_web_links_load_after_the_ticket_and_show_in_their_own_section():
+    answer = [
+        {"object": {"url": "https://acme.atlassian.net/wiki/pages/viewpage.action?pageId=5", "title": "Load test report"}},
+        {"object": {"url": "https://example.com/doc"}},
+        {"object": {}},
+    ]
+    with mock.patch.object(jb, "rest", fake_rest({("GET", "/rest/api/3/issue/AB-1/remotelink"): answer})):
+        links = jb.fetch_remote_links("me@example.com", "AB-1")
+    assert links == [
+        {"title": "Load test report", "url": "https://acme.atlassian.net/wiki/pages/viewpage.action?pageId=5"},
+        {"title": "https://example.com/doc", "url": "https://example.com/doc"},
+    ]
+    text = texts(jb.detail_lines({**ISSUE, "remotelinks": links}, 80))
+    assert any(t.startswith("Web links (2) ─") for t in text) and "Load test report" in text
+    assert not any(t.startswith("Web links") for t in texts(jb.detail_lines(ISSUE, 80)))
+    with isolated():
+        queued = []
+        tickets = jb.Tickets("me@example.com")
+        with mock.patch.object(jb, "background", queued.append):
+            tickets.open("AB-1")
+        answers = {("GET", "/rest/api/3/issue/AB-1/remotelink"): answer}
+        with mock.patch.object(jb, "acli", lambda *a: json.dumps(ISSUE)), mock.patch.object(jb, "rest", fake_rest(answers)):
+            queued.pop()()
+        assert tickets.apply() == [] and tickets.issues["AB-1"]["remotelinks"] == links and not tickets.links_loading
+        assert jb.read_ticket("AB-1")[0]["remotelinks"] == links
+        with mock.patch.object(jb, "background", queued.append):
+            tickets.reload("AB-1")  # a refresh keeps the links on show until the new ones arrive
+        with mock.patch.object(jb, "acli", lambda *a: json.dumps(ISSUE)):
+            queued.pop()()  # no API token: the links fail and the saved ones stay
+        assert tickets.apply() == [] and tickets.issues["AB-1"]["remotelinks"] == links and not tickets.links_loading
+
+
 def test_the_viewer_knows_which_attachments_it_can_show():
     assert jb.kind_of({"mimeType": "image/png", "filename": "a.png"}) == "image"
     assert jb.kind_of({"mimeType": "image/jpeg; charset=binary", "filename": "a.jpg"}) == "image"

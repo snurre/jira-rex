@@ -249,6 +249,14 @@ def fetch_development(email: str, issue_id: str) -> dict[str, list[Any]]:
     return {"pulls": pulls, "branches": branches}
 
 
+def fetch_remote_links(email: str, key: str) -> list[dict[str, str]]:
+    """The web links of a ticket, from the Links panel of its Jira page (a Confluence page, a pull request or any
+    address), as [{"title", "url"}] in Jira's order. Needs the API token."""
+    links = json.loads(rest(email, "GET", f"/rest/api/3/issue/{key}/remotelink"))
+    found = [link.get("object") or {} for link in links]
+    return [{"title": obj.get("title") or obj["url"], "url": obj["url"]} for obj in found if obj.get("url")]
+
+
 DETAIL_FIELDS = (
     "summary,status,issuetype,priority,assignee,reporter,labels,parent,subtasks,issuelinks,description,comment,created,updated,attachment"
 )
