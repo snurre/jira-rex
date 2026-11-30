@@ -466,8 +466,10 @@ LOZENGE_COLORS = {"neutral": "", "purple": "magenta", "blue": "blue", "red": "re
 PANEL_COLORS = {"info": "blue", "note": "magenta", "success": "green", "tip": "green", "warning": "yellow", "error": "red"}
 
 
+@functools.cache
 def style_attr(style: str) -> int:
-    """The curses attribute of a style such as "bold red". Needs curses to be started, for the colours."""
+    """The curses attribute of a style such as "bold red". Needs curses to be started, for the colours, and is kept per
+    style, so `run()` forgets the kept ones after it sets the colours."""
     attrs = {
         "bold": curses.A_BOLD,
         "dim": curses.A_DIM,

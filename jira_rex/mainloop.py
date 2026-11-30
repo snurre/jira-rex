@@ -325,6 +325,7 @@ def run(screen: curses.window) -> None:
         for n, color in enumerate(paint.LABEL_PALETTE):
             curses.init_pair(paint.LABEL_PAIR + n, color, -1)
         paint.LABEL_COLORS[:] = [paint.LABEL_PAIR + n for n in range(len(paint.LABEL_PALETTE))]
+    paint.style_attr.cache_clear()
     boards: navigate.OpenBoards = {}
     configured = [dict(cfg) for cfg in conf.PROJECTS]
     first_run = not os.path.exists(os.path.join(cache.cache_dir(), "last-project"))
