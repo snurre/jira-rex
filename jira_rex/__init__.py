@@ -56,7 +56,8 @@ Tab switch between them; the settings of the project on show win over the plain 
                       command with {prompt}
   JIRA_BOARD_AGENT_LAYOUT  where `i` opens it: session (default) or tab
   JIRA_BOARD_PROMPT   prompt template with {key}, {summary}, {branch} and {url}
-  JIRA_BOARD_REFRESH  seconds between automatic refreshes; default 120, 0 turns them off
+  JIRA_BOARD_REFRESH  seconds between automatic refreshes; default 1800, 0 turns them off. A board that is shown again
+                      refreshes when its data is more than 5 minutes old (also not with 0)
   JIRA_BOARD_ICONS    nerd (Nerd Font glyphs, default) or ascii (type initials)
   JIRA_BOARD_LABELS   true shows the labels on the cards and in the backlog list; default false
 

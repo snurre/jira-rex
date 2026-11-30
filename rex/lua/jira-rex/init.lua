@@ -39,7 +39,7 @@
 ---@field columns? (string|{ [1]: string, [2]: string[] })[] Columns in order: a status name, or { title, { status, ... } }.
 ---@field board? number Board id whose columns to use when `columns` is unset. Needs an API token (the board's Store a Jira API token step).
 ---@field done_days? number With the default query, also load issues resolved in the last N days, for a Done column. Default none.
----@field refresh? number Seconds between automatic refreshes while the board is open. Default 120; 0 turns them off.
+---@field refresh? number Seconds between automatic refreshes while the board is open. Default 1800 (30 minutes); 0 turns them off. A board that was hidden also refreshes when it is shown and its data is more than 5 minutes old.
 ---@field visible? number Columns shown at once; the rest scroll sideways. Default 5. 0 shows as many as fit.
 ---@field done? string[] Finished statuses. Their cards are hidden unless a column holds them. Default { "Done" }.
 ---@field repo? string Directory of the agent session that `i` starts. Default "~".
@@ -220,6 +220,41 @@ local function set_state(board, state, focus)
     })
 end
 
+-- The board reads requests from palette actions from this file: it checks for one while it is idle, and when it starts.
+local function request_path()
+    local base = os.getenv("XDG_CACHE_HOME")
+    if not base or base == "" then
+        base = (os.getenv("HOME") or "") .. "/.cache"
+    end
+    return base .. "/jira-rex/request.json"
+end
+
+-- Adds `request` to the one the board has not read yet, so that a palette action's request and the "shown" one that
+-- show() sends are both there when the board reads them.
+local function send_request(request)
+    local path = request_path()
+    rex.exec({ "mkdir", "-m", "700", "-p", (path:gsub("/[^/]*$", "")) })
+    local pending = {}
+    local old = io.open(path, "r")
+    if old then
+        local ok, decoded = pcall(rex.json.decode, old:read("*a"))
+        old:close()
+        if ok and type(decoded) == "table" then
+            pending = decoded
+        end
+    end
+    for name, value in pairs(request) do
+        pending[name] = value
+    end
+    local file = io.open(path, "w")
+    if not file then
+        return false
+    end
+    file:write(rex.json.encode(pending))
+    file:close()
+    return true
+end
+
 -- Shows the board in `mode`:
 --   "toggle"  hides the board when it has focus, else shows and focuses it, starting it when it is not running
 --   "open"    shows and focuses it, starting it when it is not running
@@ -262,31 +297,13 @@ local function show(label, command, bounds, mode, on_show)
         log_error(label, set_state(board, "minimized"))
     else
         log_error(label, set_state(board, "normal", true))
+        if hidden then
+            send_request({ shown = true }) -- the board refreshes when its data is old
+        end
         if on_show then
             on_show(board)
         end
     end
-end
-
--- The board reads requests from palette actions from this file: it checks for one while it is idle, and when it starts.
-local function request_path()
-    local base = os.getenv("XDG_CACHE_HOME")
-    if not base or base == "" then
-        base = (os.getenv("HOME") or "") .. "/.cache"
-    end
-    return base .. "/jira-rex/request.json"
-end
-
-local function send_request(request)
-    local path = request_path()
-    rex.exec({ "mkdir", "-m", "700", "-p", (path:gsub("/[^/]*$", "")) })
-    local file = io.open(path, "w")
-    if not file then
-        return false
-    end
-    file:write(rex.json.encode(request))
-    file:close()
-    return true
 end
 
 -- The ticket key in the branch of the focused terminal's repository, such as ABC-123 in feat/x/ABC-123/y or

@@ -319,7 +319,32 @@ def test_refresh_runs_by_itself_after_the_interval_and_not_while_one_runs():
     with mock.patch.object(jb, "REFRESH", 0):
         b.worker = None
         assert not jb.due_for_refresh(b, 400.0)
-    assert jb.parse_refresh("30") == 30 and jb.parse_refresh("") == 120 and jb.parse_refresh("0") == 0
+    assert jb.parse_refresh("30") == 30 and jb.parse_refresh("") == 1800 and jb.parse_refresh("0") == 0  # 30 minutes by default
+
+
+def test_a_board_that_is_shown_again_refreshes_when_its_data_is_more_than_five_minutes_old():
+    started = []
+    b = board([])
+    b.query, b.fetched, b.tried = "q", 1000.0, 1000.0
+    with mock.patch.object(jb, "REFRESH", 1800), mock.patch.object(b, "start_fetch", lambda note="", keep=False: started.append(keep)):
+        with mock.patch.object(jb.time, "time", lambda: 1000.0 + 299):
+            jb.handle_request(None, b, {}, {"shown": True})
+            assert started == []  # still fresh
+        with mock.patch.object(jb.time, "time", lambda: 1000.0 + 301):
+            jb.handle_request(None, b, {}, {"select": "A-1"})
+            assert started == []  # a request that is not "shown" does not refresh
+            jb.handle_request(None, b, {}, {"shown": True})
+            assert started == [True]  # old: refreshes, and keeps the message that is on the status line
+            b.worker = object()
+            jb.handle_request(None, b, {}, {"shown": True})
+            assert started == [True]  # one is running already
+            b.worker, b.tried = None, 1000.0 + 300
+            jb.handle_request(None, b, {}, {"shown": True})
+            assert started == [True]  # a try just now counts, so a failing refresh is not hammered
+        with mock.patch.object(jb, "REFRESH", 0), mock.patch.object(jb.time, "time", lambda: 1000.0 + 4000):
+            b.tried = 1000.0
+            jb.handle_request(None, b, {}, {"shown": True})
+            assert started == [True]  # refresh 0 turns every automatic refresh off
 
 
 def test_a_refresh_marks_new_and_changed_cards_until_they_are_selected():

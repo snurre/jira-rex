@@ -172,11 +172,12 @@ VISIBLE = parse_visible(env("VISIBLE"))
 
 
 def parse_refresh(text: str) -> int:
-    """Seconds between automatic refreshes: a number, where 0 turns them off. Default 120."""
-    return int(text) if text.isdigit() else 120
+    """Seconds between automatic refreshes: a number, where 0 turns them off. Default 1800 (30 minutes)."""
+    return int(text) if text.isdigit() else 1800
 
 
 REFRESH = parse_refresh(env("REFRESH"))
+OPEN_REFRESH = 300  # a board that is shown again refreshes when its data is older than this many seconds (unless REFRESH is 0)
 
 
 def jql() -> str:

@@ -113,9 +113,12 @@ EMPTY_BOARD_KEYS = {ord(ch) for ch in "rf/gNU?bpqQ"} | {9, curses.KEY_BTAB, 27}
 def handle_request(
     screen: curses.window, board: "workboard.Board", boards: "navigate.OpenBoards", request: dict[str, Any]
 ) -> "workboard.Board":
-    """Acts on a palette request: "select" selects a card (after the first refresh, when it is not loaded yet), "open"
-    opens a ticket in the details view, also one that is not on the board, and "new" starts a new ticket. Returns the
-    board on show."""
+    """Acts on a request of the Rex plugin: "shown" says the board was hidden and is shown again, so it refreshes when its
+    data is older than OPEN_REFRESH seconds; "select" selects a card (after the first refresh, when it is not loaded yet),
+    "open" opens a ticket in the details view, also one that is not on the board, and "new" starts a new ticket. Returns
+    the board on show."""
+    if request.get("shown") and due_for_refresh(board, time.time(), conf.OPEN_REFRESH):
+        board.start_fetch(board.msg, keep=True)
     key = str(request.get("open") or request.get("select") or "").upper()
     if key and not adf.TICKET_KEY.fullmatch(key):
         board.msg = f"Not a ticket key: {key[:30]}"
@@ -142,10 +145,12 @@ def should_draw(dirty: bool, board: "workboard.Board", now: float, drawn_at: flo
     return dirty or animating(board) or now - drawn_at >= 1.0 or (paint.hover_resting(board, now) and not board.hover_drawn)
 
 
-def due_for_refresh(board: "workboard.Board", now: float) -> bool:
-    """Whether the board on show should refresh by itself: REFRESH seconds after its last refresh or try."""
+def due_for_refresh(board: "workboard.Board", now: float, after: int | None = None) -> bool:
+    """Whether the board on show should refresh by itself: `after` seconds (REFRESH by default) after its last refresh or
+    try. Never when REFRESH is 0."""
+    wait = conf.REFRESH if after is None else after
     return bool(
-        conf.REFRESH and board.query and board.fetched and not board.worker and now - max(board.fetched, board.tried) >= conf.REFRESH
+        conf.REFRESH and wait and board.query and board.fetched and not board.worker and now - max(board.fetched, board.tried) >= wait
     )
 
 
