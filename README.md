@@ -91,6 +91,7 @@ There is one rule for the keys: **lowercase keys never change Jira, and uppercas
 | --- | --- |
 | Arrow keys or `h` `j` `k` `l` | Select a card |
 | `Enter` | Open the ticket details |
+| `g` | Go to a ticket by its key, such as `ABC-123`. A bare number uses the project on show. |
 | `/` and `f` | Search and filter |
 | `p` | Go to another project, board or saved filter |
 | `H` `L` | Move the ticket to the previous or next status |

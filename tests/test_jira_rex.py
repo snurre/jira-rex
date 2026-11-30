@@ -2810,6 +2810,22 @@ def test_n_in_the_details_view_creates_a_subtask_and_reloads_the_ticket():
     assert created[0][9:11] == ("--parent", "A-1") and b.msg == "Created A-10"
 
 
+def test_g_opens_the_ticket_named_by_the_key_even_on_an_empty_board():
+    opened = []
+    with isolated(PROJECT="AB"):
+        b = board([])
+        for answer, expected in [("ab-12", ["AB-12"]), ("7", ["AB-7"]), ("nonsense", []), (None, [])]:
+            opened.clear()
+            b.msg = ""
+            with (
+                mock.patch.object(jb, "ask", lambda *a, answer=answer, **k: answer),
+                mock.patch.object(jb, "show_details", lambda s, board, key: opened.append(key)),
+            ):
+                assert jb.handle_key(screen(), b, {}, ord("g")) is b
+            assert opened == expected
+        assert b.msg == "" and jb.handle_key(screen(), b, {}, ord("z")) is b
+
+
 def test_new_tickets_take_every_field_from_the_menu():
     assert jb.ticket_types({"issueTypes": [{"name": "Task"}, {"name": "Sub-task", "subtask": True}]}, "Task", subtasks=True) == ["Sub-task"]
     assert jb.ticket_types({"issueTypes": [{"name": "Task"}]}, "Task", subtasks=True) == []
@@ -3060,7 +3076,6 @@ def test_p_opens_the_project_list():
     b = keys_board()
     with mock.patch.object(jb, "browse_boards", lambda s, b, boards: "the list"):
         assert jb.handle_key(None, b, {}, ord("p")) == "the list"
-        assert jb.handle_key(None, b, {}, ord("g")) is b  # g no longer does anything
 
 
 def test_enter_and_a_double_click_open_the_details_and_o_opens_the_browser():

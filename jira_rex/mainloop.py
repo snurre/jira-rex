@@ -16,6 +16,7 @@ KEYS = [
     ("", "Navigation"),
     ("arrows h j k l", "select a column / card"),
     ("enter v space", "ticket details (also a double-click)"),
+    ("g", "go to a ticket by its key, such as ABC-123"),
     ("/", "search the key, summary and assignee; Esc clears"),
     ("f", "filter: assignee, type, priority, label, epic"),
     ("s", "swimlanes: none / by epic / by assignee"),
@@ -105,7 +106,7 @@ MANY_KEYS = {ord(ch) for ch in "HLMAPTS!"} | {SHIFT_LEFT, SHIFT_RIGHT}  # the ke
 TICKET_KEYS = CHANGING_KEYS | {ord(ch) for ch in "yuoi"}
 # Keys that work while the board has no columns: refresh, filter, search, new ticket, undo, help, backlog, projects, Tab,
 # quit and Esc.
-EMPTY_BOARD_KEYS = {ord(ch) for ch in "rf/NU?bpq"} | {9, curses.KEY_BTAB, 27}
+EMPTY_BOARD_KEYS = {ord(ch) for ch in "rf/gNU?bpq"} | {9, curses.KEY_BTAB, 27}
 
 
 def handle_request(
@@ -226,6 +227,20 @@ def ticket_action(screen: curses.window, board: "workboard.Board", card: conf.Ca
     return True
 
 
+def go_to_ticket(screen: curses.window, board: "workboard.Board") -> None:
+    """Asks for a ticket key and opens the ticket in the details view. A bare number takes the project on show."""
+    answer = popups.ask(screen, "Go to ticket")
+    if not answer:
+        return
+    key = answer.strip().upper()
+    if key.isdigit() and conf.PROJECT:
+        key = f"{conf.PROJECT}-{key}"
+    if adf.TICKET_KEY.fullmatch(key):
+        details.show_details(screen, board, key)
+    else:
+        board.msg = f"Not a ticket key: {answer[:30]}"
+
+
 def handle_key(screen: curses.window, board: "workboard.Board", boards: "navigate.OpenBoards", keypress: int) -> "workboard.Board | None":
     """Applies `keypress` (a key code from getch) to `board`, drawn on the curses `screen`. `boards` holds the boards
     made so far, by project index (and (index, "backlog") for a backlog). Returns the board on show, which the keys
@@ -280,6 +295,8 @@ def handle_key(screen: curses.window, board: "workboard.Board", boards: "navigat
         popups.show_help(screen)
     elif keypress == ord("r"):
         board.start_fetch()
+    elif keypress == ord("g"):
+        go_to_ticket(screen, board)
     elif keypress == ord("N"):
         actions.create_ticket(screen, board)
     elif keypress == ord("U"):  # needs no selected card: the moved cards may have left the column on show

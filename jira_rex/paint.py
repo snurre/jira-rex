@@ -18,7 +18,7 @@ def visible_columns(total: int, width: int, wanted: int) -> int:
     return max(1, min(total, wanted or fit, fit))
 
 
-HELP = " ? keys · v details · / search · f filter · s lanes · b backlog · i agent · M move · A assign · C comment · N new · q quit"
+HELP = " ? keys · v details · g key · / search · f filter · s lanes · b backlog · i agent · M move · A assign · C comment · N new · q quit"
 # Colour pairs: 1 yellow, 2 red, 3 magenta, 4 green, 5 cyan, 6 blue. Glyphs are Nerd Font (Font Awesome) icons.
 TYPES = {
     "Bug": ("", 2),
