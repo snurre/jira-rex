@@ -1,0 +1,154 @@
+"""Rex: the board's status, palette requests, agent states on cards and the plugin's start step."""
+
+import json
+import os
+import re
+import subprocess
+import tempfile
+from unittest import mock
+
+from support import board, card, isolated, jb, run
+
+
+def start_script():
+    """START_SCRIPT from the Rex plugin: the shell step that starts the board."""
+    lua = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "rex", "lua", "jira-rex", "init.lua")).read()
+    found = re.search(r"local START_SCRIPT = \[\[\n(.*?)\]\]", lua, re.DOTALL)
+    assert found, "START_SCRIPT is missing from init.lua"
+    return found.group(1)
+
+
+def test_the_board_reports_its_state_to_rex_only_when_it_changes():
+    report = jb.status_report("blocked", "Log in\nnow", "auth")
+    assert report.startswith(b"\x1b]7501;state=blocked:app=jira-rex:kind=auth:msg=") and report.endswith(b"\x1b\\")
+    assert jb.base64.b64decode(report.split(b"msg=")[1][:-2]).decode() == "Log in now"  # no control characters
+    assert jb.status_report("idle") == b"\x1b]7501;state=idle:app=jira-rex\x1b\\"
+    written = []
+    with (
+        mock.patch.object(jb, "STATUS", True),
+        mock.patch.object(jb, "_status", [None]),
+        mock.patch.object(jb.os, "write", lambda fd, data: written.append(data)),
+    ):
+        jb.report_status("working", "Refreshing")
+        jb.report_status("working", "Refreshing")
+        jb.report_status("idle")
+    assert len(written) == 2
+    b = board([card("A-1", "In Dev")])
+    assert jb.board_status(b) == ("idle", "", "")
+    b.busy = {"A-1": "move"}
+    assert jb.board_status(b)[0] == "working" and "A-1" in jb.board_status(b)[1]
+    b.busy, b.error = {}, "Refresh failed: ✗ Error: unauthorized: use 'acli jira auth login' to authenticate"
+    assert jb.board_status(b) == ("blocked", "Log in to Jira: acli is logged out", "auth")
+    b.error = "Refresh failed: HTTP 500"
+    assert jb.board_status(b)[0] == "error"
+
+
+def test_the_plugin_finds_the_board_script_next_to_it():
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    lua = open(os.path.join(root, "rex", "lua", "jira-rex", "init.lua")).read()
+    pattern = re.search(r'match\("\^\(\.\*\)(/rex/lua/[^"]+)\$"\)', lua)
+    assert pattern, "plugin_script() has no path pattern"
+    folder = pattern.group(1).replace("%-", "-").replace("%.", ".")  # a Lua pattern escapes - and . with %
+    assert os.path.exists(root + folder), f"the pattern {folder} does not match the plugin's own path"
+    assert '"/jira_rex/__main__.py"' in lua and os.path.exists(os.path.join(root, "jira_rex", "__main__.py"))
+
+
+def test_the_start_step_passes_a_subcommand_to_the_board_and_never_installs_without_a_terminal():
+    folder = tempfile.mkdtemp(prefix="jira-rex-start-")
+    uv = os.path.join(folder, "uv")
+    with open(uv, "w") as f:
+        f.write('#!/bin/sh\necho "uv $*"\n')
+    os.chmod(uv, 0o755)
+    run = lambda *args, path: subprocess.run(  # noqa: E731
+        ["/bin/sh", "-c", start_script(), "jira-rex", *args], capture_output=True, text=True, stdin=subprocess.DEVNULL, env={"PATH": path}
+    )
+    out = run("uv", "/x/jira_rex.py", "my-tickets", path=f"{folder}:/usr/bin:/bin")
+    assert out.stdout == "uv run --quiet --script /x/jira_rex.py my-tickets\n" and out.returncode == 0  # Jira: My Tickets reaches the board
+    out = run("uv", "/x/jira_rex.py", "clear-cache", path="/usr/bin:/bin")  # no uv, and no terminal, as for a palette action
+    assert out.returncode == 1 and "Open the board to install it" in out.stderr and "brew" not in out.stdout
+
+
+def test_the_state_that_matters_most_wins_for_an_agent_session():
+    assert jb.agent_state([]) == "open"
+    assert jb.agent_state([{"state": "working"}, {"state": "blocked"}, {"state": "done"}]) == "blocked"
+    assert jb.agent_state([{"state": "idle"}, {"state": "mystery"}]) == "idle"
+    assert jb.agent_mark("blocked", 0) == ("?", 1) and jb.agent_mark("", 0) == ("", 0)
+    assert jb.agent_mark("working", 0)[0] in jb.SPINNER
+
+
+def test_cards_learn_the_state_of_their_agent_sessions_from_rex():
+    def fake_rex(*args):
+        if args[0] == "ls":
+            return json.dumps({"sessions": [{"session_id": "s1", "label": "ab-1"}, {"session_id": "s2", "label": "other"}]})
+        if args[:2] == ("block", "ls") and "-s" not in args:
+            raise RuntimeError("Error: rex block ls --json requires one session. Pass -s SESSION")  # as Rex answers
+        if args[:4] == ("block", "ls", "-s", "board-block"):
+            return json.dumps({"blocks": [{"block_id": "tab-2", "label": "ab-2"}]})  # a tab in the board's own session
+        if args[:2] == ("block", "ls"):
+            return json.dumps({"blocks": [{"block_id": "b1"}, {"block_id": "b2"}]})
+        block = json.loads(args[-1])["block_id"]
+        return json.dumps({"records": {"b1": [{"state": "done"}], "b2": [{"state": "working"}], "tab-2": []}[block]})
+
+    with mock.patch.object(jb, "rex", fake_rex), mock.patch.dict(os.environ, {"REX_BLOCK": "board-block"}):
+        assert jb.look_at_agents(["AB-1", "AB-2", "AB-3"]) == {"AB-1": "working", "AB-2": "open"}
+    b = board([card("AB-1", "In Dev")])
+    with mock.patch.dict(os.environ, {"REX_BLOCK": "blk"}), mock.patch.object(jb, "look_at_agents", lambda keys: {"AB-1": "blocked"}):
+        jb.start_agent_look(b, 100.0)
+        assert b.poll() and b.agents == {"AB-1": "blocked"}
+        b.agents_pending = None
+        jb.start_agent_look(b, 100.0 + jb.AGENTS_EVERY - 1)  # too soon: no new look
+        assert b.agents_pending is None
+    with mock.patch.dict(os.environ, {"REX_BLOCK": ""}):
+        b.agents_at = 0
+        jb.start_agent_look(b, 1000.0)  # outside Rex: never
+        assert b.agents_pending is None
+
+
+def test_palette_requests_select_open_or_create_a_ticket():
+    opened, created = [], []
+    with isolated():
+        assert jb.take_request() is None
+        os.makedirs(jb.cache_dir(), exist_ok=True)
+        open(jb.request_file(), "w").write(json.dumps({"open": "ab-7"}))
+        request = jb.take_request()
+        assert request == {"open": "ab-7"} and not os.path.exists(jb.request_file())  # reading it removes it
+        open(jb.request_file(), "w").write("not json")
+        assert jb.take_request() is None
+        b = board([card("AB-1", "In Dev"), card("AB-2", "Triage")])
+        with (
+            mock.patch.object(jb, "show_details", lambda s, b, ticket_key: opened.append(ticket_key)),
+            mock.patch.object(jb, "new_ticket", lambda s, b: created.append(True)),
+        ):
+            jb.handle_request(None, b, {}, {"select": "AB-2"})
+            assert b.current()["key"] == "AB-2"
+            jb.handle_request(None, b, {}, {"open": "ab-9"})  # not on the board: still opens, and waits to select it
+            assert opened == ["AB-9"] and b.wanted == "AB-9"
+            jb.handle_request(None, b, {}, {"new": True})
+            jb.handle_request(None, b, {}, {"open": "../../etc"})
+        assert created == [True] and opened == ["AB-9"] and "Not a ticket key" in b.msg
+
+
+def test_a_rejected_token_blocks_the_board_in_rex_like_a_logged_out_acli():
+    b = board([card("A-1", "In Dev")])
+    b.error = "Refresh failed: HTTP 401 Unauthorized"
+    assert jb.board_status(b) == ("blocked", "Log in to Jira: the API token is missing or rejected", "auth")
+    b.error = "Refresh failed: no API token: press p and choose Store a Jira API token"
+    assert jb.board_status(b)[2] == "auth"
+
+
+def test_only_one_board_runs_and_a_second_one_learns_where_it_is():
+    with isolated(), mock.patch.object(jb, "_lock", []):
+        with (
+            mock.patch.dict(os.environ, {"REX_BLOCK": "blk"}),
+            mock.patch.object(jb, "rex", lambda *a: json.dumps({"session_id": "session:s1"})),
+        ):
+            assert jb.take_board_lock() == (True, "")
+            assert jb.take_board_lock() == (False, "session:s1")  # a second board (another open file) cannot lock
+        assert jb.clear_cache() == 0 and os.path.exists(os.path.join(jb.cache_dir(), "board.lock"))  # clearing keeps the lock
+        jb._lock.pop().close()
+        assert jb.take_board_lock()[0]  # the first board ended: the lock is free
+        jb._lock.pop().close()
+
+
+if __name__ == "__main__":
+    run(globals())

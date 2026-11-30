@@ -33,7 +33,7 @@ jobs:
         run: |
           # On a failure, the end of the output also goes to an annotation, which anyone can read without the log.
           set -o pipefail
-          if ! uv run --no-project python tests/test_jira_rex.py 2>&1 | tee tests.log; then
+          if ! uv run --no-project python tests/run.py 2>&1 | tee tests.log; then
             echo "::error title=Tests failed::$(tail -25 tests.log | sed 's/%/%25/g' | tr '\n' '\r' | sed 's/\r/%0A/g')"
             exit 1
           fi

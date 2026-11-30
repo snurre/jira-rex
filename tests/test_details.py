@@ -1,0 +1,782 @@
+"""The ticket details view, the previews, the attachments and the mouse."""
+
+import contextlib
+import json
+from unittest import mock
+
+from support import ISSUE, ME, NB, OTHER, board, card, fake_rest, isolated, jb, keys_board, run, screen, styles_of, texts
+
+
+def details_with(keys, b, issue, extra=()):
+    """Runs the details popup of `issue` with `keys`, as the board's card when it is on board `b`."""
+    s = screen()
+    s.getch.side_effect = keys
+    with contextlib.ExitStack() as stack:
+        stack.enter_context(isolated())
+        stack.enter_context(mock.patch.object(jb, "curses", mock.MagicMock()))
+        stack.enter_context(mock.patch.object(jb, "acli", lambda *a: json.dumps(issue) if a[2] == "view" else ""))
+        for patch in extra:
+            stack.enter_context(patch)
+        jb.show_details(s, b, issue["key"])
+
+
+def test_detail_lines_show_fields_description_subtasks_links_and_comments():
+    jb.ICONS = "ascii"
+    lines = jb.detail_lines(ISSUE, 60)
+    text = texts(lines)
+    assert text[0] == f"B A-1  Bug  {NB}IN{NB}DEV{NB}  ▲ High"
+    assert styles_of(lines, f"{NB}IN{NB}DEV{NB}") == {"lozenge blue"} and styles_of(lines, "▲ High") == {"red"}
+    assert "Fix the login page" in text
+    for row in ("Assignee  Me", "Labels    web  auth", "Parent    A-9  Login epic", "Created   2026-11-20   updated 2026-11-22"):
+        assert row in text
+    assert "Reporter" not in " ".join(text)
+    assert styles_of(lines, "web") == {jb.label_style("web")}
+    assert any(t.startswith("Description ─") for t in text) and "• two" in text
+    assert f"✓ A-2  Write tests  {NB}DONE{NB}" in text and styles_of(lines, "✓ ") == {"green"}
+    assert "blocks A-3  Release" in text
+    assert "Other  2026-11-21" in text and "│ Looks good" in text
+    assert text[-1] == "2 older comments are only in the browser"
+    empty = texts(jb.detail_lines({"key": "A-4", "fields": {"summary": "x"}}, 60))
+    assert "No description." in empty and "No comments." in empty and "Assignee  Unassigned" in empty
+
+
+def test_detail_lines_wrap_to_the_width():
+    issue = {"key": "A-1", "fields": {"summary": "word " * 40, "description": "text " * 50, "labels": ["label"] * 20}}
+    assert all(len(jb.plain(line)) <= 30 for line in jb.detail_lines(issue, 30))
+
+
+def test_show_details_loads_the_ticket_and_closes_on_q():
+    calls = []
+
+    def fake_acli(*args):
+        calls.append(args)
+        return json.dumps(ISSUE)
+
+    b = board([card("A-1", "In Dev")])
+    with mock.patch.object(jb, "curses", mock.MagicMock()), mock.patch.object(jb, "acli", fake_acli):
+        s = screen()
+        s.getch.side_effect = [ord("j"), ord(" "), ord("k"), ord("q")]
+        jb.show_details(s, b, b.cards[0]["key"])
+    assert calls[0][:4] == ("jira", "workitem", "view", "A-1") and b.msg == ""
+
+    def failing_acli(*args):
+        raise RuntimeError("unauthorized")
+
+    with isolated(), mock.patch.object(jb, "curses", mock.MagicMock()), mock.patch.object(jb, "acli", failing_acli):
+        s = screen()
+        s.getch.side_effect = [ord("q")]  # the popup opens at once and shows the error inside it
+        jb.show_details(s, b, b.cards[0]["key"])
+    assert "unauthorized" in b.msg
+
+
+def test_a_preview_shows_the_facts_a_short_summary_and_the_assignee():
+    c = {**card("A-1", "In Dev", ME), "summary": "word " * 60, "priority": "High"}
+    lines = jb.preview_lines(c, 30)
+    assert lines[0] == ("Task · In Dev · High", "dim") and lines[-1] == ("Me", "dim")
+    assert len(lines) == 5 and lines[3][0].endswith("…") and all(jb.text_width(t) <= 30 for t, _ in lines)
+    assert jb.preview_lines(None, 30, "loading…") == [("loading…", "dim")]
+
+
+def test_resting_the_mouse_on_a_ticket_link_previews_that_ticket():
+    views, titles = [], []
+
+    def fake_acli(*args):
+        views.append(args[3])
+        return json.dumps({**ISSUE, "key": args[3]})
+
+    jb.ICONS = "ascii"
+    parent_row = next(n for n, line in enumerate(jb.detail_lines(ISSUE, 94)) if jb.plain(line).startswith("Parent"))
+    events = [("move", 1 + 2 + 10, 1 + 1 + parent_row)]
+    b = board([card("A-1", "In Dev")])
+    s = screen()
+    s.getch.side_effect = [27, -1, ord("q")]
+    fake = mock.MagicMock()
+    fake.newwin.return_value.addstr.side_effect = lambda y, x, text, attr=0: titles.append(text)
+    with (
+        mock.patch.object(jb, "curses", fake),
+        mock.patch.object(jb, "acli", fake_acli),
+        mock.patch.object(jb, "read_mouse", lambda s: events.pop(0)),
+        mock.patch.object(jb, "HOVER_DELAY", 0),
+    ):
+        jb.show_details(s, b, b.cards[0]["key"])
+    assert views == ["A-1", "A-9"]  # the hovered parent loads, without opening it
+    assert " A-9 " in titles and "Fix the login page" in titles
+
+
+def test_the_key_line_and_summary_are_pinned_rows():
+    lines = jb.detail_lines(ISSUE, 94)
+    pin = jb.pinned_rows(lines, 35)
+    assert jb.plain(lines[pin - 2]) == "Fix the login page" and lines[pin - 1] == []
+    assert jb.pinned_rows(lines, 4) == 0  # a short pane pins nothing
+    assert jb.view_rows(100, 4, 10, 20) == [0, 1, 2, 3, *range(14, 30)]
+    assert jb.view_rows(100, 4, 0, 20) == list(range(20))
+
+
+def test_the_summary_stays_on_top_while_the_details_scroll():
+    issue = json.loads(json.dumps(ISSUE))
+    issue["fields"]["description"] = "\n".join(f"line {n}" for n in range(200))
+    drawn = []
+    fake = mock.MagicMock()
+    fake.newwin.return_value.addstr.side_effect = lambda y, x, text, attr=0: drawn.append((y, text))
+    b = board([card("A-1", "In Dev")])
+    s = screen()
+    s.getch.side_effect = [ord("j")] * 10 + [ord("q")]
+    with mock.patch.object(jb, "curses", fake), mock.patch.object(jb, "acli", lambda *a: json.dumps(issue)):
+        jb.show_details(s, b, b.cards[0]["key"])
+    summary_rows = [y for y, text in drawn if text == "login"]  # a word of the summary
+    assert len(summary_rows) == 11 and set(summary_rows) == {3}  # every frame, on the same row
+    assert any(set(text) == {"─"} for _, text in drawn)  # the rule under the pinned title
+
+
+def test_confluence_page_links_and_their_previews():
+    with isolated(_site=["https://acme.atlassian.net"]):
+        assert jb.page_id("https://acme.atlassian.net/wiki/spaces/ENG/pages/123/Asset+APIs") == "123"
+        assert jb.page_id("https://acme.atlassian.net/wiki/spaces/ENG/pages/123") == "123"
+        assert jb.page_id("https://other.atlassian.net/wiki/spaces/ENG/pages/123") is None
+        assert jb.page_id("https://acme.atlassian.net/wiki/spaces/ENG/overview") is None
+        assert jb.page_id("https://acme.atlassian.net/wiki/spaces/ENG/pages/edit-v2/123") == "123"
+        assert jb.page_id("https://acme.atlassian.net/wiki/x/kIINxQ") == "3305996944"
+        assert jb.page_id("https://acme.atlassian.net/wiki/x/kIINxQ?atlOrigin=abc") == "3305996944"
+        assert jb.page_id("https://acme.atlassian.net/wiki/pages/viewpage.action?pageId=123") == "123"
+        assert jb.page_id("https://acme.atlassian.net/wiki/pages/viewpage.action?pageId=123&x=1") == "123"
+    page = {"title": "Release notes", "space": "Engineering", "updated": "2026-11-04", "body": "Use these APIs.\nThey are fast."}
+    rows = jb.page_preview_lines(page, 40)
+    assert rows[:2] == [("Engineering · updated 2026-11-04", "dim"), ("Release notes", "bold")] and ("Use these APIs.", "") in rows
+    assert jb.page_preview_lines(None, 40, "loading…") == [("loading…", "dim")]
+
+
+def test_resting_on_a_confluence_link_previews_the_page():
+    url = "https://acme.atlassian.net/wiki/spaces/ENG/pages/77/Plan"
+    issue = json.loads(json.dumps(ISSUE))
+    issue["fields"]["description"] = f"See {url}"
+    width = 94
+    row, column = next((n, x) for n, x, _, target in jb.line_links(jb.detail_lines(issue, width)) if target == f"url:{url}")
+    events = [("move", 1 + 2 + column, 1 + 1 + row)]
+    loaded, drawn = [], []
+    fake = mock.MagicMock()
+    fake.newwin.return_value.addstr.side_effect = lambda y, x, text, attr=0: drawn.append(text)
+    b = board([card("A-1", "In Dev")])
+    s = screen()
+    s.getch.side_effect = [27, -1, ord("q")]
+    page = {"title": "The plan", "space": "Engineering", "updated": "2026-11-01", "body": ""}
+    with (
+        isolated(_site=["https://acme.atlassian.net"], HOVER_DELAY=0),
+        mock.patch.object(jb, "curses", fake),
+        mock.patch.object(jb, "acli", lambda *a: json.dumps(issue)),
+        mock.patch.object(jb, "read_mouse", lambda s: events.pop(0)),
+        mock.patch.object(jb, "load_page", lambda email, page_key: loaded.append(page_key) or page),
+    ):
+        jb.show_details(s, b, b.cards[0]["key"])
+    assert loaded == ["77"] and " Confluence " in drawn and "The plan" in drawn
+
+
+def test_pull_request_previews_show_state_review_checks_and_size():
+    assert jb.preview_kind("https://github.com/acme/web/pull/12/files") == "pull"
+    assert jb.preview_kind("https://github.com/acme/web/issues/12") is None
+    assert jb.checks_text([{"conclusion": "SUCCESS"}, {"conclusion": "SKIPPED"}]) == "2 checks passed"
+    assert jb.checks_text([{"conclusion": "FAILURE"}, {"state": "SUCCESS"}]) == "1 of 2 checks failed"
+    assert jb.checks_text([{"status": "IN_PROGRESS"}, {"conclusion": "SUCCESS"}]) == "1 of 2 checks running"
+    pull = {
+        "name": "acme/web#12",
+        "state": "OPEN",
+        "isDraft": True,
+        "reviewDecision": "CHANGES_REQUESTED",
+        "statusCheckRollup": [{"conclusion": "SUCCESS"}],
+        "title": "Fix the login page",
+        "author": {"login": "ada"},
+        "updatedAt": "2026-11-20T10:00:00Z",
+        "additions": 10,
+        "deletions": 2,
+        "headRefName": "fix-login",
+        "baseRefName": "main",
+        "body": "# Why\r\nThe page broke.",
+    }
+    rows = jb.pull_preview_lines(pull, 50)
+    assert jb.plain(rows[0]) == "acme/web#12 \xa0DRAFT\xa0"
+    assert rows[1] == [("changes requested", "red"), ("  ·  ", "dim"), ("1 check passed", "green")]
+    assert ("Fix the login page", "bold") in rows and ("ada · updated 2026-11-20 · +10 −2", "dim") in rows
+    assert ("fix-login → main", "code") in rows and ("Why", "") in rows and ("The page broke.", "") in rows
+
+
+def test_resting_on_a_pull_request_link_previews_it():
+    url = "https://github.com/acme/web/pull/12"
+    issue = json.loads(json.dumps(ISSUE))
+    issue["fields"]["description"] = f"See {url}"
+    row, column = next((n, x) for n, x, _, target in jb.line_links(jb.detail_lines(issue, 94)) if target == f"url:{url}")
+    events = [("move", 1 + 2 + column, 1 + 1 + row)]
+    loaded, drawn = [], []
+    fake = mock.MagicMock()
+    fake.newwin.return_value.addstr.side_effect = lambda y, x, text, attr=0: drawn.append(text)
+    b = board([card("A-1", "In Dev")])
+    s = screen()
+    s.getch.side_effect = [27, -1, ord("q")]
+    pull = {"name": "acme/web#12", "state": "MERGED", "title": "Ship it"}
+    with (
+        isolated(HOVER_DELAY=0),
+        mock.patch.object(jb, "curses", fake),
+        mock.patch.object(jb, "acli", lambda *a: json.dumps(issue)),
+        mock.patch.object(jb, "read_mouse", lambda s: events.pop(0)),
+        mock.patch.object(jb, "load_pull", lambda link: loaded.append(link) or pull),
+    ):
+        jb.show_details(s, b, b.cards[0]["key"])
+    assert loaded == [url] and " GitHub " in drawn and "Ship it" in drawn
+
+
+def test_a_click_after_a_preview_opens_the_link_even_when_the_mouse_moves_a_little():
+    url = "https://github.com/acme/web/pull/12"
+    issue = json.loads(json.dumps(ISSUE))
+    issue["fields"]["description"] = f"See {url}"
+    row, column = next((n, x) for n, x, _, target in jb.line_links(jb.detail_lines(issue, 94)) if target == f"url:{url}")
+    at = (1 + 2 + column, 1 + 1 + row)
+    # The preview shows, then a click whose press and release land on different cells of the link.
+    events = [("move", *at), ("press", *at), ("release", at[0] + 1, at[1])]
+    opened = []
+    b = board([card("A-1", "In Dev")])
+    s = screen()
+    s.getch.side_effect = [27, -1, 27, 27, ord("q")]
+    with (
+        isolated(HOVER_DELAY=0),
+        mock.patch.object(jb, "curses", mock.MagicMock()),
+        mock.patch.object(jb, "acli", lambda *a: json.dumps(issue)),
+        mock.patch.object(jb, "read_mouse", lambda s: events.pop(0)),
+        mock.patch.object(jb, "load_pull", lambda link: {"name": "acme/web#12", "state": "OPEN", "title": "Ship it"}),
+        mock.patch.object(jb, "copy", lambda b, text: opened.append(("copied", text))),
+        mock.patch.object(jb, "open_url", lambda b, link: opened.append(("opened", link))),
+    ):
+        jb.show_details(s, b, b.cards[0]["key"])
+    assert opened == [("opened", url)]  # a click, not a copy of two letters
+
+
+def test_details_open_a_clicked_ticket_and_go_back_and_forward():
+    views, opened = [], []
+
+    def fake_acli(*args):
+        views.append(args[3])
+        return json.dumps({**ISSUE, "key": args[3]})
+
+    jb.ICONS = "ascii"
+    width = 98 - 4  # the popup on a 40 by 100 screen is 98 wide, at row 1 and column 1
+    parent_row = next(n for n, line in enumerate(jb.detail_lines(ISSUE, width)) if jb.plain(line).startswith("Parent"))
+    at = (1 + 2 + 10, 1 + 1 + parent_row)
+    clicks = [("press", *at), ("release", *at), ("press", *at), ("release", *at), ("press", 0, 0)]
+    b = board([card("A-1", "In Dev")])
+    s = screen()
+    s.getch.side_effect = [27, 27, ord("o"), ord("["), ord("o"), ord("]"), ord("o"), 27, 27, 27]
+    with (
+        mock.patch.object(jb, "curses", mock.MagicMock()),
+        mock.patch.object(jb, "acli", fake_acli),
+        mock.patch.object(jb, "read_mouse", lambda s: clicks.pop(0)),
+        mock.patch.object(jb, "site", lambda: "https://acme"),
+        mock.patch.object(jb, "open_page", lambda url: opened.append(url) or True),
+    ):
+        jb.show_details(s, b, b.cards[0]["key"])
+    # A-1 opens, a click on the parent opens A-9, [ goes back, ] goes forward without loading A-9 again, a click outside closes.
+    assert views == ["A-1", "A-9"]
+    assert opened == ["https://acme/browse/A-9", "https://acme/browse/A-1", "https://acme/browse/A-9"]
+
+
+def test_details_stay_on_the_ticket_when_a_clicked_one_fails_to_load():
+    def fake_acli(*args):
+        if args[3] == "A-9":
+            raise RuntimeError("no such ticket")
+        return json.dumps(ISSUE)
+
+    width = 98 - 4
+    parent_row = next(n for n, line in enumerate(jb.detail_lines(ISSUE, width)) if jb.plain(line).startswith("Parent"))
+    clicks = [("press", 13, 2 + parent_row), None]
+    opened = []
+    b = board([card("A-1", "In Dev")])
+    s = screen()
+    s.getch.side_effect = [27, ord("]"), ord("o"), 27]
+    with (
+        mock.patch.object(jb, "curses", mock.MagicMock()),
+        mock.patch.object(jb, "acli", fake_acli),
+        mock.patch.object(jb, "read_mouse", lambda s: clicks.pop(0)),
+        mock.patch.object(jb, "site", lambda: "https://acme"),
+        mock.patch.object(jb, "open_page", lambda url: opened.append(url) or True),
+    ):
+        jb.show_details(s, b, b.cards[0]["key"])
+    assert opened == ["https://acme/browse/A-1"]
+
+
+def test_the_details_view_never_shows_the_board_without_the_popup():
+    fake = mock.MagicMock()
+    b = board([card("A-1", "In Dev")])
+    s = screen()
+    s.getch.side_effect = [ord("j"), ord("j"), ord("k"), ord("q")]
+    with mock.patch.object(jb, "curses", fake), mock.patch.object(jb, "acli", lambda *a: json.dumps(ISSUE)):
+        jb.show_details(s, b, b.cards[0]["key"])
+    # The popup opens at once, without a board-only "Loading…" frame first: one update per frame, each with the popup.
+    assert fake.doupdate.call_count == 4 and not s.refresh.called
+
+
+def test_the_development_panel_lists_pull_requests_and_branches():
+    pr = {"id": "#12", "name": "Fix login", "status": "MERGED", "url": "https://github.com/o/r/pull/12", "repositoryName": "o/r"}
+    branch = {"name": "abc-1-fix", "url": "https://github.com/o/r/tree/abc-1-fix", "repository": {"name": "o/r"}}
+    answers = {
+        ("GET", "/rest/dev-status/latest/issue/summary"): {
+            "summary": {"pullrequest": {"byInstanceType": {"github": {}}}, "branch": {"byInstanceType": {"github": {}}}}
+        },
+        ("GET", "/rest/dev-status/latest/issue/detail"): {"detail": [{"pullRequests": [pr], "branches": [branch]}]},
+    }
+    calls = []
+    with mock.patch.object(jb, "rest", fake_rest(answers, calls)):
+        dev = jb.fetch_development("me@example.com", "100")
+    assert dev == {"pulls": [pr], "branches": [branch]} and len(calls) == 2
+    lines = jb.detail_lines({**ISSUE, "development": dev}, 80)
+    text = texts(lines)
+    assert any(t.startswith("Development ─") for t in text)
+    assert f"{NB}MERGED{NB} #12  Fix login  o/r" in text and "branch abc-1-fix  o/r" in text
+    assert {jb.link_of(st) for line in lines for _, st in line} >= {
+        "url:https://github.com/o/r/pull/12",
+        "url:https://github.com/o/r/tree/abc-1-fix",
+    }
+
+
+def test_web_links_load_after_the_ticket_and_show_in_their_own_section():
+    answer = [
+        {"object": {"url": "https://acme.atlassian.net/wiki/pages/viewpage.action?pageId=5", "title": "Load test report"}},
+        {"object": {"url": "https://example.com/doc"}},
+        {"object": {}},
+    ]
+    with mock.patch.object(jb, "rest", fake_rest({("GET", "/rest/api/3/issue/AB-1/remotelink"): answer})):
+        links = jb.fetch_remote_links("me@example.com", "AB-1")
+    assert links == [
+        {"title": "Load test report", "url": "https://acme.atlassian.net/wiki/pages/viewpage.action?pageId=5"},
+        {"title": "https://example.com/doc", "url": "https://example.com/doc"},
+    ]
+    text = texts(jb.detail_lines({**ISSUE, "remotelinks": links}, 80))
+    assert any(t.startswith("Web links (2) ─") for t in text) and "Load test report" in text
+    assert not any(t.startswith("Web links") for t in texts(jb.detail_lines(ISSUE, 80)))
+    with isolated():
+        queued = []
+        tickets = jb.Tickets("me@example.com")
+        with mock.patch.object(jb, "background", queued.append):
+            tickets.open("AB-1")
+        answers = {("GET", "/rest/api/3/issue/AB-1/remotelink"): answer, ("GET", "/rest/api/3/issue/AB-1"): ISSUE}
+        with mock.patch.object(jb, "rest", fake_rest(answers)):
+            queued.pop()()
+        assert tickets.apply() == [] and tickets.issues["AB-1"]["remotelinks"] == links and not tickets.links_loading
+        assert jb.read_ticket("AB-1")[0]["remotelinks"] == links
+        with mock.patch.object(jb, "background", queued.append):
+            tickets.reload("AB-1")  # a refresh keeps the links on show until the new ones arrive
+        with mock.patch.object(jb, "acli", lambda *a: json.dumps(ISSUE)):
+            queued.pop()()  # no API token: the links fail and the saved ones stay
+        assert tickets.apply() == [] and tickets.issues["AB-1"]["remotelinks"] == links and not tickets.links_loading
+
+
+def test_the_viewer_knows_which_attachments_it_can_show():
+    assert jb.kind_of({"mimeType": "image/png", "filename": "a.png"}) == "image"
+    assert jb.kind_of({"mimeType": "image/jpeg; charset=binary", "filename": "a.jpg"}) == "image"
+    assert jb.kind_of({"mimeType": "application/octet-stream", "filename": "NOTES.md"}) == "text"
+    assert jb.kind_of({"mimeType": "text/plain", "filename": "log"}) == "text"
+    assert jb.kind_of({"mimeType": "application/pdf", "filename": "a.pdf"}) is None
+    try:
+        jb.load("me@example.com", {"id": "1", "mimeType": "image/png", "size": 50_000_000})
+        raise AssertionError("a very large file must open in the browser instead")
+    except RuntimeError as e:
+        assert "open it in the browser" in str(e)
+
+
+def test_markdown_attachments_show_as_styled_lines():
+    text = """# Release plan
+
+The *new* checkout ships in **two** steps,
+after `make release` passes. See [the design](https://example.com/d) and SHOP-7.
+
+- Turn on the flag
+  - for staff first
+1. Watch the errors
+
+> Ask before you merge.
+
+```
+make release
+```
+---
+"""
+    with isolated(PROJECT_KEYS=frozenset({"SHOP"})):
+        lines = jb.markdown_lines(text, 60)
+    plain = [jb.plain(line) for line in lines]
+    assert plain[0] == "Release plan" and lines[0][0][1] == "heading"
+    assert " ".join(plain[2:4]) == "The new checkout ships in two steps, after make release passes. See the design and SHOP-7."
+    styles = {text: style for line in lines for text, style in line}
+    assert styles["new"] == "italic" and styles["two"] == "bold" and styles["make release"] == "code"
+    assert jb.link_of(styles["design"]) == "url:https://example.com/d" and jb.link_of(styles["SHOP-7"]) == "SHOP-7"
+    assert "• Turn on the flag" in plain and "  • for staff first" in plain and "1. Watch the errors" in plain
+    assert "│ Ask before you merge." in plain and "  make release" in plain and plain[-1] == "─" * 60
+    assert jb.markdown_lines("", 40) == [[("This file is empty.", "dim")]]
+
+
+def test_clicking_an_attachment_in_the_details_opens_the_viewer():
+    issue = json.loads(json.dumps(ISSUE))
+    attachment = {
+        "id": "51",
+        "filename": "plan.md",
+        "mimeType": "text/markdown",
+        "size": 10,
+        "self": "https://acme.atlassian.net/rest/api/3/attachment/51",
+    }
+    issue["fields"]["attachment"] = [attachment]
+    row, column = next((n, x) for n, x, _, target in jb.line_links(jb.detail_lines(issue, 94)) if target == "file:51")
+    at = (1 + 2 + column, 1 + 1 + row)
+    events = [("move", *at), ("press", *at), ("release", *at)]
+    shown, loaded = [], []
+    b = board([card("A-1", "In Dev")])
+    s = screen()
+    s.getch.side_effect = [27, -1, 27, 27, ord("q")]
+    with (
+        isolated(HOVER_DELAY=0),
+        mock.patch.object(jb, "curses", mock.MagicMock()),
+        mock.patch.object(jb, "acli", lambda *a: json.dumps(issue)),
+        mock.patch.object(jb, "read_mouse", lambda s: events.pop(0)),
+        mock.patch.object(jb, "show_attachment", lambda screen, b, a: shown.append(a["id"])),
+        mock.patch.object(jb, "load_issue", lambda key, email="", issue_id="": loaded.append(key) or issue),
+    ):
+        jb.show_details(s, b, b.cards[0]["key"])
+    assert shown == ["51"]
+    assert loaded == ["A-1"]  # resting on the attachment gave no ticket preview
+
+
+def test_attachments_are_listed_with_a_link_on_the_site():
+    attachment = {
+        "id": "51",
+        "filename": "plan.md",
+        "size": 13486,
+        "self": "https://acme.atlassian.net/rest/api/3/attachment/51",
+        "author": OTHER,
+        "created": "2026-11-26T10:00:00Z",
+    }
+    issue = json.loads(json.dumps(ISSUE))
+    issue["fields"]["attachment"] = [attachment]
+    lines = jb.detail_lines(issue, 80)
+    assert "plan.md  13.2 KB  Other · 2026-11-26" in texts(lines)
+    assert "file:51" in {jb.link_of(st) for line in lines for _, st in line}  # opens in the board's viewer
+    assert jb.content_url(attachment) == "https://acme.atlassian.net/rest/api/3/attachment/content/51"  # and o in the browser
+    assert jb.size_text(500) == "500 bytes" and jb.size_text(2048) == "2 KB" and jb.size_text(3 * 1024 * 1024) == "3 MB"
+
+
+def test_tab_moves_between_links_and_enter_opens_the_selected_one():
+    lines = jb.detail_lines(ISSUE, 94)
+    links = jb.line_links(lines)
+    assert [target for *_, target in links] == ["A-9", "A-2", "A-3"]
+    views, opened = [], []
+
+    def fake_acli(*args):
+        views.append(args[3])
+        return json.dumps({**ISSUE, "key": args[3]})
+
+    b = board([card("A-1", "In Dev")])
+    s = screen()
+    s.getch.side_effect = [9, 9, 10, ord("o"), ord("q")]  # Tab to A-9, Tab to A-2, Enter opens A-2, o opens it in the browser
+    with (
+        mock.patch.object(jb, "curses", mock.MagicMock()),
+        mock.patch.object(jb, "acli", fake_acli),
+        mock.patch.object(jb, "site", lambda: "https://acme"),
+        mock.patch.object(jb, "open_page", lambda url: opened.append(url) or True),
+    ):
+        jb.show_details(s, b, b.cards[0]["key"])
+    assert views == ["A-1", "A-2"] and opened == ["https://acme/browse/A-2"]
+
+
+def test_the_details_popup_opens_at_once_and_shows_a_spinner_until_the_ticket_loads():
+    queued, frames = [], []
+    b = board([card("A-1", "In Dev")])
+    s = screen()
+    with (
+        isolated(),
+        mock.patch.object(jb, "curses", mock.MagicMock()),
+        mock.patch.object(jb, "background", queued.append),  # the load is still running
+        mock.patch.object(jb, "detail_lines", lambda issue, width: frames.append("ticket") or []),
+        mock.patch.object(jb, "waiting_lines", lambda t, key, now: frames.append("spinner") or []),
+    ):
+
+        def next_key():
+            if len(frames) == 2:  # the load finishes after the second frame
+                queued.pop(0)()  # the first job queued is the load; the idle work may queue more
+            return [-1, -1, ord("q")][len(frames) - 1]
+
+        s.getch.side_effect = next_key
+        with mock.patch.object(jb, "acli", lambda *a: json.dumps(ISSUE)):
+            jb.show_details(s, b, b.cards[0]["key"])
+    assert frames == ["spinner", "spinner", "ticket"]
+
+
+def test_the_details_popup_renders_a_ticket_once_while_nothing_changes():
+    rendered = []
+    b = board([card("AB-1", "In Dev")])
+    s = screen()
+    s.getch.side_effect = [-1, -1, -1, ord("q")]  # idle wake-ups, as after a mouse move or IDLE_MS
+    with (
+        isolated(),
+        mock.patch.object(jb, "curses", mock.MagicMock()),
+        mock.patch.object(jb, "background", lambda work: None),  # the refresh of the ticket never lands
+        mock.patch.object(jb, "detail_lines", lambda issue, width: rendered.append(issue) or []),
+    ):
+        jb.write_ticket("AB-1", ISSUE)
+        jb.show_details(s, b, "AB-1")
+    assert s.getch.call_count == 4 and len(rendered) == 1, (s.getch.call_count, len(rendered))
+
+
+def test_a_ticket_opened_before_shows_from_the_cache_while_it_refreshes():
+    with isolated():
+        old = json.loads(json.dumps(ISSUE))
+        old["fields"]["summary"] = "old summary"
+        jb.write_ticket("AB-1", old)
+        assert jb.read_ticket("AB-1")[0]["fields"]["summary"] == "old summary"
+        assert jb.ticket_file("../etc/passwd") is None and jb.read_ticket("not a key") is None
+        queued = []
+        tickets = jb.Tickets("me@example.com")
+        with mock.patch.object(jb, "background", queued.append):
+            tickets.open("AB-1")
+        assert tickets.issues["AB-1"]["fields"]["summary"] == "old summary" and "refreshing" in tickets.status("AB-1")
+        with mock.patch.object(jb, "acli", lambda *a: json.dumps(ISSUE)):
+            queued.pop()()
+        assert tickets.apply() == [] and tickets.issues["AB-1"]["fields"]["summary"] == "Fix the login page"
+        assert jb.read_ticket("AB-1")[0]["fields"]["summary"] == "Fix the login page" and tickets.status("AB-1") == ""
+        tickets.open("AB-1")  # loaded once per popup
+        assert not tickets.loading
+
+
+def test_enter_and_a_double_click_open_the_details_and_o_opens_the_browser():
+    shown, opened = [], []
+    b = keys_board()
+    with (
+        mock.patch.object(jb, "show_details", lambda s, b, ticket_key: shown.append(ticket_key)),
+        mock.patch.object(jb, "site", lambda: "https://acme"),
+        mock.patch.object(jb, "open_page", lambda url: opened.append(url) or True),
+    ):
+        for key in (10, ord("v"), ord(" ")):
+            jb.handle_key(None, b, {}, key)
+        jb.handle_key(None, b, {}, ord("o"))
+        b.hits = [(0, 20, 4, 9, 1, 0)]
+        jb.mouse(None, b, "press", 5, 5)
+        jb.mouse(None, b, "press", 5, 5)  # the second press within DOUBLE_CLICK
+    assert shown == ["A-1", "A-1", "A-1", "A-1"] and opened == ["https://acme/browse/A-1"]
+
+
+def test_selected_text_spans_lines_in_either_direction():
+    lines = [[("Summary: ", "bold"), ("Fix it", "")], [], [("日本語 text   ", "")]]
+    assert jb.selected_text(lines, ((0, 9), (0, 11))) == "Fix"
+    assert jb.selected_text(lines, ((2, 3), (0, 9))) == "Fix it\n\n日本"  # a wide character takes two columns
+    assert jb.selection_span(lines, ((0, 0), (0, 3)), 2) is None
+
+
+def test_a_drag_in_the_details_view_copies_the_text_and_a_click_opens_a_link():
+    b = board([card("AB-1", "In Dev")])
+    issue = {**ISSUE, "key": "AB-1"}
+    copied, opened = [], []
+    # The popup starts at (1, 1) on a 40x100 screen, so its text starts at screen cell (3, 2).
+    events = iter([("press", 3, 2), ("drag", 6, 3), ("release", 6, 3), ("press", 50, 2), ("release", 50, 2)])
+    extra = (
+        mock.patch.object(jb, "read_mouse", lambda s: next(events)),
+        mock.patch.object(jb, "copy", lambda b, text: copied.append(text) or setattr(b, "msg", f"Copied {text}")),
+        mock.patch.object(jb, "ticket_at", lambda hits, x, y: opened.append((x, y)) and None),
+        mock.patch.object(jb, "draw", lambda *a, **k: None),
+    )
+    details_with([27, 27, 27, 27, 27, ord("q")], b, issue, extra)
+    lines = jb.detail_lines(jb.Tickets(b.me).issues.get("AB-1") or issue, 94)
+    assert copied == [jb.selected_text(lines, ((0, 0), (1, 3)))] and copied[0]
+    assert b.msg == f"Copied {len(copied[0])} characters"
+    assert len(copied) == 1 and opened[-1] == (50, 2)  # the drag copies once, and the click looks for a link
+
+
+def test_the_ticket_keys_work_in_the_details_view_on_the_ticket_on_show():
+    b = board([card("AB-1", "In Dev"), card("AB-2", "Triage")])
+    issue = {**ISSUE, "key": "AB-1"}
+    moved, helps = [], []
+    extra = (
+        mock.patch.object(jb, "pick", lambda s, title, options: "Triage"),
+        mock.patch.object(jb, "show_help", lambda s, keys=None: helps.append(keys)),
+        mock.patch.object(jb, "draw", lambda *a, **k: None),
+    )
+    real_transition = jb.transition
+
+    def spy(s, b, moves, **kw):
+        moved.append([(c["key"], status) for c, status in moves])
+        return real_transition(s, b, moves, **kw)
+
+    with mock.patch.object(jb, "transition", spy):
+        details_with([ord("M"), ord("?"), ord("U"), ord("q")], b, issue, extra)
+    assert moved[0] == [("AB-1", "Triage")]  # the board's own card moved
+    assert b.cards[0]["status"] == "In Dev"  # and U moved it back
+    assert helps == [jb.DETAIL_KEYS]
+
+
+def test_the_details_view_acts_on_a_ticket_that_is_not_on_the_board():
+    b = board([card("AB-2", "Triage")])
+    issue = json.loads(json.dumps(ISSUE))
+    issue["key"], issue["fields"]["status"] = "AB-7", {"name": "In Dev"}
+    assigned = []
+    extra = (
+        mock.patch.object(jb, "choose_assignee", lambda *a: ("@me", ME)),
+        mock.patch.object(jb, "assign", lambda s, b, cards, who, person, **kw: assigned.append((cards[0]["key"], cards[0]["status"], who))),
+        mock.patch.object(jb, "draw", lambda *a, **k: None),
+    )
+    details_with([ord("A"), ord("q")], b, issue, extra)
+    assert assigned == [("AB-7", "In Dev", "@me")] and [c["key"] for c in b.cards] == ["AB-2"]
+
+
+def test_the_details_keys_are_listed_once_and_split_into_two_columns():
+    navigation, actions = jb.help_columns(40, jb.DETAIL_KEYS)
+    assert navigation[0] == ("", "Navigation") and actions[0] == ("", "Actions on this ticket")
+    labels = [k for k, _ in jb.DETAIL_KEYS if k]
+    assert len(labels) == len(set(labels))
+    assert jb.TICKET_KEYS >= jb.CHANGING_KEYS and ord("y") in jb.TICKET_KEYS and ord("y") not in jb.CHANGING_KEYS
+
+
+def test_only_web_links_reach_open():
+    b, opened = board([]), []
+    with mock.patch.object(jb, "open_page", lambda url: opened.append(url) or True):
+        jb.open_url(b, "https://acme.atlassian.net/browse/A-1")
+        for bad in ("file:///Applications/Calculator.app", "x-custom://do", "-a Terminal", "javascript:alert(1)", ""):
+            jb.open_url(b, bad)
+            assert b.msg.startswith("Not opened")
+    assert opened == ["https://acme.atlassian.net/browse/A-1"]
+
+    def broken(*a, **k):
+        raise OSError("no pbcopy")
+
+    with mock.patch.object(jb, "copy_text", broken), mock.patch.object(jb, "open_page", lambda url: False):
+        jb.copy(b, "A-1")
+        assert "Could not copy" in b.msg
+        jb.open_url(b, "https://x.io")
+        assert "Could not open" in b.msg
+
+
+def test_a_pull_request_preview_says_how_to_fix_a_missing_or_logged_out_gh():
+    url = "https://github.com/acme/web/pull/12"
+    with mock.patch.object(jb, "installed", lambda tool: tool != "gh"):
+        try:
+            jb.load_pull(url)
+            raise AssertionError("a missing gh must fail")
+        except RuntimeError as e:
+            assert str(e) == jb.GH_MISSING
+
+    def logged_out(*args):
+        raise RuntimeError("To get started with GitHub CLI, please run:  gh auth login")
+
+    b = board([])
+    b.me = "me@example.com"
+    with mock.patch.object(jb, "GH_LOGIN", []), mock.patch.object(jb, "run_tool", logged_out):
+        try:
+            jb.load_pull(url)
+            raise AssertionError("a logged-out gh must fail")
+        except RuntimeError as e:
+            assert str(e) == jb.GH_LOGGED_OUT
+            assert jb.login_entry("gh")["name"] == "→ Log in to GitHub"
+        with mock.patch.object(jb, "has_token", lambda email: True):
+            assert jb.needed_logins(b) == [("gh", True)]  # installed, but logged out: offered again
+            jb.reset_login()
+            assert jb.needed_logins(b) == []
+
+
+def test_a_preview_that_needs_gh_offers_to_install_it_once_and_loads_again_after():
+    url = "https://github.com/acme/web/pull/12"
+    issue = json.loads(json.dumps(ISSUE))
+    issue["fields"]["description"] = f"See {url}"
+    row, column = next((n, x) for n, x, _, target in jb.line_links(jb.detail_lines(issue, 94)) if target == f"url:{url}")
+    events = [("move", 1 + 2 + column, 1 + 1 + row)]
+    asked, steps, loads = [], [], []
+
+    def load_pull(link):
+        loads.append(link)
+        if not steps:
+            raise RuntimeError(jb.GH_MISSING)
+        return {"name": "acme/web#12", "state": "OPEN", "title": "Ship it"}
+
+    b = board([card("A-1", "In Dev")])
+    s = screen()
+    s.getch.side_effect = [27, -1, -1, -1, ord("q")]
+    with (
+        isolated(HOVER_DELAY=0, OFFERED=set()),
+        mock.patch.object(jb, "curses", mock.MagicMock()),
+        mock.patch.object(jb, "acli", lambda *a: json.dumps(issue)),
+        mock.patch.object(jb, "read_mouse", lambda s: events.pop(0)),
+        mock.patch.object(jb, "load_pull", load_pull),
+        mock.patch.object(jb, "pick", lambda s, title, options: asked.append(title) or "yes"),
+        mock.patch.object(jb, "run_login", lambda s, kind: steps.append(kind) or True),
+        mock.patch.object(jb, "draw", lambda *a, **k: None),
+    ):
+        jb.show_details(s, b, b.cards[0]["key"])
+    assert asked == ["Pull request previews need gh. Install it now?"] and steps == ["gh"]  # at once, not through p
+    assert loads == [url, url]  # the preview loads again after the install
+
+
+def test_not_now_is_not_asked_again_in_the_same_run():
+    tickets = jb.Tickets("me@example.com")
+    asked = []
+    with (
+        isolated(OFFERED=set()),
+        mock.patch.object(jb, "pick", lambda s, t, o: asked.append(t) or "no"),
+        mock.patch.object(jb, "draw", lambda *a, **k: None),
+    ):
+        tickets.preview_errors = {"https://github.com/a/b/pull/1": jb.GH_MISSING}
+        assert not jb.offer_fix(None, board([]), tickets)
+        tickets.preview_errors["https://github.com/a/b/pull/2"] = jb.GH_MISSING
+        assert not jb.offer_fix(None, board([]), tickets)
+    assert len(asked) == 1
+
+
+def test_a_card_preview_adds_labels_the_parent_and_the_saved_description():
+    c = {**card("A-1", "In Dev", ME), "labels": ["web", "auth"], "parent": {"key": "A-9", "summary": "Login epic"}}
+    issue = {"fields": {"description": "\n".join(f"step {n}" for n in range(6))}}
+    rows = [jb.plain(row) if isinstance(row, list) else row[0] for row in jb.board_preview_lines(c, issue, 40)]
+    assert "Labels  web auth" in rows and "Parent  A-9  Login epic" in rows
+    assert rows[-5:] == ["step 0", "step 1", "step 2", "step 3", "…"]
+    assert ("", "") not in jb.board_preview_lines(c, None, 40)  # no description, no gap
+
+
+def test_resting_the_mouse_on_a_card_shows_its_preview_once():
+    b = keys_board()
+    b.hits = [(0, 30, 3, 7, 0, 0)]  # the first card of the first column
+    key = b.columns()[0][2][0]["key"]
+    jb.mouse(None, b, "move", 5, 4)
+    assert b.hover is not None and b.hover[0] == key and b.moved
+    since = b.hover[3]
+    jb.mouse(None, b, "move", 6, 5)
+    assert b.hover[3] == since  # moving on the same card keeps the timer
+    assert not jb.should_draw(False, b, since + 0.1, since)
+    assert jb.should_draw(False, b, since + jb.HOVER_DELAY + 0.001, since)  # just after the delay: the preview is due
+    b.hover_drawn = True
+    assert not jb.should_draw(False, b, since + jb.HOVER_DELAY + 0.1, since)  # and drawn once
+    fake = mock.MagicMock()
+    drawn = []
+    fake.newwin.return_value.addstr.side_effect = lambda y, x, text, attr=0: drawn.append(text)
+    with mock.patch.object(jb, "curses", fake), mock.patch.object(jb.time, "monotonic", lambda: since + 1):
+        tip = jb.board_tip(b, 40, 120)
+    assert tip is not None and f" {key} " in drawn
+    jb.mouse(None, b, "move", 50, 30)
+    assert b.hover is None  # off the cards
+
+
+def test_a_web_preview_seen_before_shows_from_the_cache_while_it_loads_again():
+    url = "https://github.com/acme/web/pull/12"
+    old, new = {"name": "acme/web#12", "title": "old"}, {"name": "acme/web#12", "title": "new"}
+    with isolated():
+        jb.write_preview(url, old)
+        assert jb.read_preview(url) == old and jb.read_preview(url + "x") is None
+        queued = []
+        tickets = jb.Tickets("me@example.com")
+        with mock.patch.object(jb, "background", queued.append), mock.patch.object(jb, "load_preview", lambda email, link: new):
+            tickets.open_preview(url)
+            assert tickets.previews[url] == old and len(queued) == 1
+            queued.pop()()
+        assert tickets.apply() == [] and tickets.previews[url] == new and jb.read_preview(url) == new
+        tickets.open_preview(url)  # loaded once per popup
+        assert not tickets.preview_loading
+
+
+def test_a_failed_preview_load_keeps_the_saved_copy_without_an_error():
+    url = "https://github.com/acme/web/pull/12"
+    with isolated():
+        jb.write_preview(url, {"name": "acme/web#12"})
+        tickets = jb.Tickets("me@example.com")
+        with mock.patch.object(jb, "load_preview", mock.Mock(side_effect=RuntimeError("no gh"))):
+            tickets.open_preview(url)
+        tickets.apply()
+        assert tickets.previews[url] == {"name": "acme/web#12"} and not tickets.preview_errors
+
+
+if __name__ == "__main__":
+    run(globals())

@@ -30,7 +30,7 @@ ignore = ["S603", "S607", "DTZ011", "RUF001"]
 "tests/**" = ["ANN", "S", "SIM115", "N802", "A002", "PLW1510"]
 
 [tool.ty.environment]
-extra-paths = ["."]
+extra-paths = [".", "tests"]
 
 [[tool.ty.overrides]]
 include = ["tests/**", "scripts/demo.py"]

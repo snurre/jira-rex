@@ -60,7 +60,7 @@ repos:
 
           - id: tests
             name: unit tests
-            entry: uv run --no-project python tests/test_jira_rex.py
+            entry: uv run --no-project python tests/run.py
             language: system
             pass_filenames: false
             files: \.(py|lua)$  # the tests also run the plugin's start step

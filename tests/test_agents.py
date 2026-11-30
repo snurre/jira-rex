@@ -1,0 +1,140 @@
+"""The coding agents that `i` starts."""
+
+import json
+import os
+import subprocess
+from unittest import mock
+
+from support import board, card, isolated, jb, run
+
+
+def test_start_agent_asks_for_instructions_only_for_a_new_session():
+    calls, answers = [], []
+
+    def fake_rex(*args):
+        calls.append(args)
+        if args[0] == "ls":
+            return json.dumps({"sessions": [{"label": "a-1", "session_id": "s1"}]})
+        if args[0] == "new":
+            return json.dumps({"session_id": "s2"})
+        return json.dumps({"clients": []})
+
+    def fake_ask(s, title, initial=""):
+        return answers.pop(0)
+
+    with (
+        isolated(),
+        mock.patch.object(jb, "rex", fake_rex),
+        mock.patch.object(jb, "ask", fake_ask),
+        mock.patch.dict(os.environ, {"JIRA_BOARD_AGENT": "claude", "REX_BLOCK": "board-block"}),
+    ):
+        b = board([])
+        jb.start_agent(None, b, card("A-1", "In Dev"))
+        assert "already exists" in b.msg and not any(c[0] == "new" for c in calls)
+
+        answers[:] = [None]
+        jb.start_agent(None, b, card("A-2", "In Dev"))
+        assert not any(c[0] == "new" for c in calls)
+
+        answers[:] = ["add tests"]
+        jb.start_agent(None, b, card("A-2", "In Dev"))
+        new = next(c for c in calls if c[0] == "new")
+        assert new[1] == "a-2" and new[new.index("--") + 1] == "claude" and new[-1].endswith("Additional instructions: add tests")
+        assert "--window" in new and new[new.index("--window") + 1] == "Claude Code"
+
+
+def test_outside_rex_the_agent_runs_in_the_boards_terminal_and_the_board_comes_back():
+    runs = []
+
+    def fake_run(argv, **kwargs):
+        runs.append((argv, kwargs))
+        if len(runs) > 1:
+            raise FileNotFoundError("claude")
+        return subprocess.CompletedProcess(argv, 0)
+
+    def no_rex(*args):
+        raise AssertionError("rex was called outside Rex")
+
+    with (
+        isolated(),
+        mock.patch.object(jb, "curses", mock.MagicMock()),
+        mock.patch.object(jb.os, "write", lambda *a: 0),
+        mock.patch.object(jb.subprocess, "run", fake_run),
+        mock.patch.object(jb, "ask", lambda s, title, initial="": "add tests"),
+        mock.patch.object(jb, "rex", no_rex),
+        mock.patch.dict(os.environ, {"JIRA_BOARD_AGENT": "claude", "REX_BLOCK": ""}),
+    ):
+        b = board([])
+        jb.start_agent(mock.MagicMock(), b, card("A-1", "In Dev"))
+        argv, kwargs = runs[0]
+        assert argv[0] == "claude" and argv[-1].endswith("Additional instructions: add tests") and kwargs["cwd"] == jb.REPO
+        assert b.msg == "Claude Code ended"
+        jb.start_agent(mock.MagicMock(), b, card("A-1", "In Dev"))
+        assert b.msg.startswith("Could not start Claude Code")
+
+
+def test_the_agent_is_a_known_one_a_command_or_chosen_from_the_installed_ones():
+    assert jb.agent_argv("gemini", "do it") == ["gemini", "-i", "do it"]
+    assert jb.agent_argv("opencode", "do it") == ["opencode", "--prompt", "do it"]
+    assert jb.agent_argv("claude --model opus", "do it") == ["claude", "--model", "opus", "do it"]  # the old claude option
+    assert jb.agent_argv("my-agent --task {prompt} --fast", "do it") == ["my-agent", "--task", "do it", "--fast"]
+    assert jb.agent_label("codex") == "Codex" and jb.agent_label("/opt/bin/my-agent --x") == "my-agent"
+    with isolated():
+        with mock.patch.dict(os.environ, {"JIRA_BOARD_AGENT": "claude --model opus"}):
+            assert jb.agent_setting() == "claude --model opus"
+        os.environ.pop("JIRA_BOARD_AGENT", None)
+        b = board([])
+        with mock.patch.object(jb.shutil, "which", lambda name: None):
+            assert jb.choose_agent(None, b) is None and "No coding agent found" in b.msg
+        with mock.patch.object(jb.shutil, "which", lambda name: "/bin/x" if name == "opencode" else None):
+            assert jb.choose_agent(None, b) == "opencode"  # only one: no question
+        shown = []
+        both = lambda name: "/bin/x" if name in ("claude", "opencode") else None  # noqa: E731
+        with mock.patch.object(jb.shutil, "which", both), mock.patch.object(jb, "pick", lambda s, t, o: shown.append(o) or "opencode"):
+            assert jb.choose_agent(None, b) == "opencode" and [v for _, v in shown[0]] == ["claude", "opencode"]
+            assert jb.choose_agent(None, b) == "opencode"
+        assert shown[1][0] == ("OpenCode  (last used)", "opencode")  # the last one used comes first
+
+
+def test_with_agent_layout_tab_the_agent_opens_in_a_tab_and_the_board_steps_aside():
+    calls = []
+
+    def fake_rex(*args):
+        calls.append(args)
+        if args[:2] == ("block", "ls"):
+            if args[2:4] != ("-s", "board-block"):
+                raise RuntimeError("Error: rex block ls --json requires one session. Pass -s SESSION")  # as Rex answers
+            return json.dumps({"blocks": [{"block_id": "blk-a1", "label": "a-1"}]})
+        return ""
+
+    env = {"JIRA_BOARD_AGENT": "claude", "JIRA_BOARD_AGENT_LAYOUT": "tab", "REX_BLOCK": "board-block"}
+    with (
+        isolated(),
+        mock.patch.object(jb, "rex", fake_rex),
+        mock.patch.object(jb, "ask", lambda *a, **k: ""),
+        mock.patch.dict(os.environ, env),
+    ):
+        b = board([])
+        jb.start_agent(None, b, card("A-2", "In Dev"))
+        run = next(c for c in calls if c[0] == "run")
+        assert run[:3] == ("run", "--label", "a-2") and ("do", "jira_hide") in calls
+        calls.clear()
+        jb.start_agent(None, b, card("A-1", "In Dev"))  # its tab exists: focus it
+        assert ("focus", "blk-a1") in calls and not any(c[0] == "run" for c in calls)
+
+
+def test_the_default_prompt_says_how_to_read_the_ticket_and_fills_in_its_address():
+    ticket = card("AB-1", "To Do")
+    with isolated(_site=["https://acme.atlassian.net"], PROMPT=""):
+        assert "`acli jira workitem view AB-1`" in jb.agent_prompt(ticket)
+        with mock.patch.dict(os.environ, {"JIRA_BOARD_AUTH": "token"}):
+            text = jb.agent_prompt(ticket)
+            assert "acli" not in text and "https://acme.atlassian.net/browse/AB-1" in text
+        with mock.patch.object(jb, "PROMPT", "See {url}"):
+            assert jb.agent_prompt(ticket) == "See https://acme.atlassian.net/browse/AB-1"
+    with isolated(_site=[], PROMPT="See {url}"), mock.patch.dict(os.environ, {"JIRA_BOARD_AUTH": "token"}):
+        assert jb.agent_prompt(ticket) == "See "  # no acli and no stored login: the address is unknown, and the prompt still works
+
+
+if __name__ == "__main__":
+    run(globals())

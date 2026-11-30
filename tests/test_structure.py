@@ -1,0 +1,28 @@
+"""The module boundaries: the core imports no view module."""
+
+import ast
+import re
+from pathlib import Path
+
+from support import run
+
+import jira_rex
+
+CORE_MODULES = {"conf", "system", "measure", "jira", "cache", "adf", "rexio", "workboard"}
+
+
+def test_the_core_imports_no_view_module_and_the_view_reaches_jira_only_through_named_operations():
+    for path in Path(jira_rex.__file__).parent.glob("*.py"):
+        if path.stem.startswith("__"):
+            continue
+        source = path.read_text()
+        # Imports under TYPE_CHECKING are for annotations only, so only the module's top-level imports count.
+        imported = {a.name for node in ast.parse(source).body if isinstance(node, ast.ImportFrom) and node.level == 1 for a in node.names}
+        if path.stem in CORE_MODULES:
+            assert imported <= CORE_MODULES, f"{path.stem} imports the view modules {imported - CORE_MODULES}"
+        else:
+            assert not re.search(r"jira\.(rest|acli|get_all|run_tool)\(", source), f"{path.stem} calls Jira directly"
+
+
+if __name__ == "__main__":
+    run(globals())

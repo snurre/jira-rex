@@ -1,0 +1,91 @@
+"""The main loop: mouse reports, keys, idle work and crashes."""
+
+from unittest import mock
+
+from support import board, isolated, jb, keys_board, run, screen
+
+
+class Screen:
+    """Feeds read_mouse the bytes that follow an ESC."""
+
+    def __init__(self, text):
+        self.keys = [ord(ch) for ch in text]
+
+    def timeout(self, ms):
+        pass
+
+    def getch(self):
+        return self.keys.pop(0) if self.keys else -1
+
+
+def test_read_mouse_parses_sgr_reports():
+    assert jb.read_mouse(Screen("[<0;31;6M")) == ("press", 30, 5)
+    assert jb.read_mouse(Screen("[<0;5;6m")) == ("release", 4, 5)
+    assert jb.read_mouse(Screen("[<64;5;6M")) == ("up", 4, 5)
+    assert jb.read_mouse(Screen("[<65;5;6M")) == ("down", 4, 5)
+    assert jb.read_mouse(Screen("[<32;7;6M")) == ("drag", 6, 5)
+    assert jb.read_mouse(Screen("[<35;7;6M")) == ("move", 6, 5)
+    assert jb.read_mouse(Screen("")) is None
+
+
+def test_read_mouse_tells_a_plain_esc_from_other_input():
+    assert jb.read_mouse(Screen("[<2;5;6M")) == ("other", 4, 5)
+    assert jb.read_mouse(Screen("x")) == ("other", 0, 0)
+    assert jb.read_mouse(Screen("[<12")) == ("other", 0, 0)
+    assert jb.read_mouse(Screen("[<a;b;cM")) == ("other", 0, 0)
+
+
+def test_read_mouse_parses_horizontal_wheel_reports():
+    assert jb.read_mouse(Screen("[<66;5;6M")) == ("left", 4, 5)
+    assert jb.read_mouse(Screen("[<67;5;6M")) == ("right", 4, 5)
+
+
+def test_handle_key_moves_the_selection_and_quits():
+    b = keys_board()
+    assert jb.handle_key(None, b, {}, ord("j")) is b and b.current()["key"] == "A-2"
+    jb.handle_key(None, b, {}, ord("h"))
+    assert b.ci == 0 and b.current()["key"] == "A-3"
+    assert jb.handle_key(None, b, {}, ord("q")) is None
+    empty = board([], layout=None)
+    assert jb.handle_key(None, empty, {}, ord("j")) is empty and jb.handle_key(None, empty, {}, ord("q")) is None
+
+
+def test_g_opens_the_ticket_named_by_the_key_even_on_an_empty_board():
+    opened = []
+    with isolated(PROJECT="AB"):
+        b = board([])
+        for answer, expected in [("ab-12", ["AB-12"]), ("7", ["AB-7"]), ("nonsense", []), (None, [])]:
+            opened.clear()
+            b.msg = ""
+            with (
+                mock.patch.object(jb, "ask", lambda *a, answer=answer, **k: answer),
+                mock.patch.object(jb, "show_details", lambda s, board, key: opened.append(key)),
+            ):
+                assert jb.handle_key(screen(), b, {}, ord("g")) is b
+            assert opened == expected
+        assert b.msg == "" and jb.handle_key(screen(), b, {}, ord("z")) is b
+
+
+def test_a_crash_is_written_to_a_log_that_stays_small():
+    with isolated():
+        for _ in range(3):
+            try:
+                raise ValueError("x" * 30_000)
+            except ValueError:
+                path = jb.crash_log()
+        text = open(path).read()
+        assert "ValueError" in text and len(text) < 60_000
+
+
+def test_an_idle_board_redraws_once_a_second_and_at_once_after_a_change():
+    b = keys_board()
+    assert not jb.should_draw(False, b, 10.5, 10.0) and jb.should_draw(False, b, 11.0, 10.0)
+    assert jb.should_draw(True, b, 10.1, 10.0)
+    b.busy = {"A-1": "move"}  # a spinner turns
+    assert jb.should_draw(False, b, 10.1, 10.0)
+    b.busy, b.agents = {}, {"A-2": "working"}
+    assert not jb.should_draw(False, b, 10.1, 10.0) and jb.should_draw(False, b, 11.0, 10.0)  # an agent's spinner: once a second
+
+
+if __name__ == "__main__":
+    run(globals())
