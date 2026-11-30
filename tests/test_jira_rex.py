@@ -2876,6 +2876,22 @@ def test_the_details_popup_opens_at_once_and_shows_a_spinner_until_the_ticket_lo
     assert frames == ["spinner", "spinner", "ticket"]
 
 
+def test_the_details_popup_renders_a_ticket_once_while_nothing_changes():
+    rendered = []
+    b = board([card("AB-1", "In Dev")])
+    s = screen()
+    s.getch.side_effect = [-1, -1, -1, ord("q")]  # idle wake-ups, as after a mouse move or IDLE_MS
+    with (
+        isolated(),
+        mock.patch.object(jb, "curses", mock.MagicMock()),
+        mock.patch.object(jb, "background", lambda work: None),  # the refresh of the ticket never lands
+        mock.patch.object(jb, "detail_lines", lambda issue, width: rendered.append(issue) or []),
+    ):
+        jb.write_ticket("AB-1", ISSUE)
+        jb.show_details(s, b, "AB-1")
+    assert s.getch.call_count == 4 and len(rendered) == 1, (s.getch.call_count, len(rendered))
+
+
 def test_a_ticket_opened_before_shows_from_the_cache_while_it_refreshes():
     with isolated():
         old = json.loads(json.dumps(ISSUE))

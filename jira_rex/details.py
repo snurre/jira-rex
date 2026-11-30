@@ -411,6 +411,9 @@ def show_details(screen: curses.window, board: "workboard.Board", ticket_key: st
     pressed_link = None  # the link under the mouse when the button went down
     hover = None  # (ticket key, x, y, since when) of the ticket link under the mouse
     waiting = set()  # tickets to load again once Jira finished moving or assigning them
+    # The lines of the ticket on show, as (issue, width, lines). Tickets.apply puts a new dict in place of a ticket that
+    # changed, so the lines are rendered again only then, not on every mouse move.
+    rendered: tuple[dict[str, Any] | None, int, list[adf.Line]] = (None, 0, [])
     while True:
         if board.apply_finished():
             for done in [key for key in waiting if key not in board.busy]:
@@ -429,7 +432,9 @@ def show_details(screen: curses.window, board: "workboard.Board", ticket_key: st
         ph, pw = max(h - 2, 5), max(min(w - 2, 100), 20)
         y0, x0 = (h - ph) // 2, (w - pw) // 2
         issue = tickets.issues.get(key)
-        lines = detail_lines(issue, pw - 4) if issue else waiting_lines(tickets, key, time.monotonic())
+        if issue and (rendered[0] is not issue or rendered[1] != pw - 4):
+            rendered = (issue, pw - 4, detail_lines(issue, pw - 4))
+        lines = rendered[2] if issue else waiting_lines(tickets, key, time.monotonic())
         links = line_links(lines)
         page = ph - 3
         pin = pinned_rows(lines, page) if issue else 0
