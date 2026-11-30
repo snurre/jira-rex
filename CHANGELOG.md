@@ -12,6 +12,7 @@ All notable changes are listed here. The project uses [semantic versioning](http
 - Changes to marked cards, and the moves they allow, load four at a time: the allowed moves of 8 tickets take 0.7 s instead of 2.9 s.
 - The backlog, the board settings and the saved filters load their parts side by side.
 - The ticket details load the development panel and the web links while the ticket loads.
+- The board looks at its agent sessions side by side.
 
 ## 0.1.0
 

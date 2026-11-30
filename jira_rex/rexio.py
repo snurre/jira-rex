@@ -127,17 +127,24 @@ def look_at_agents(keys: Iterable[str]) -> dict[str, str]:
     lower case, and the state their programs report to Rex (Program Status Protocol)."""
     wanted = {k.lower(): k for k in keys}
     found = {}
-    places = [(x["session_id"], x["label"], None) for x in json.loads(rex("ls", "--json"))["sessions"] if x.get("label") in wanted]
-    places += [(None, x["label"], x["block_id"]) for x in json.loads(rex("block", "ls", "--json"))["blocks"] if x.get("label") in wanted]
-    for session, label, block in places:
+    sessions, blocks = conf.side_by_side(lambda args: json.loads(rex(*args)), [("ls", "--json"), ("block", "ls", "--json")])
+    places = [(x["session_id"], x["label"], None) for x in sessions["sessions"] if x.get("label") in wanted]
+    places += [(None, x["label"], x["block_id"]) for x in blocks["blocks"] if x.get("label") in wanted]
+
+    def place_state(place: tuple[str | None, str, str | None]) -> str:
+        session, _, block = place
         scope = session or os.environ.get("REX_BLOCK", "")
-        blocks = [block] if block else [x["block_id"] for x in json.loads(rex("block", "ls", "-s", session, "--json"))["blocks"]]
-        records = []
-        for one in blocks:
+        inside = [block] if block else [x["block_id"] for x in json.loads(rex("block", "ls", "-s", session or "", "--json"))["blocks"]]
+
+        def status(one: str) -> list[dict[str, Any]]:
             args = json.dumps({"block_id": one, "method": "program_status", "args": {}})
             with contextlib.suppress(RuntimeError, ValueError):  # a block that is not a terminal has no program status
-                records += json.loads(rex("api", "call", "-s", scope, "block.method", args)).get("records") or []
-        state = agent_state(records)
+                return json.loads(rex("api", "call", "-s", scope, "block.method", args)).get("records") or []
+            return []
+
+        return agent_state([record for records in conf.side_by_side(status, inside) for record in records])
+
+    for (_, label, _), state in zip(places, conf.side_by_side(place_state, places), strict=True):
         key = wanted[label]
         found[key] = max(found.get(key, state), state, key=lambda state: STATE_RANK.get(state, -1))
     return found
