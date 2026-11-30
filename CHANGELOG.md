@@ -2,8 +2,11 @@
 
 All notable changes are listed here. The project uses [semantic versioning](https://semver.org).
 
-## Unreleased
+## 0.2.0
 
+- `g` opens a ticket by its key, such as `ABC-123`. A bare number uses the project on show.
+- With the API token, `M`, `H`, `L` and a drag offer only the statuses that the workflow allows from the ticket's status.
+- The ticket details show the web links of a ticket, and previews cover more Confluence links and web link cards.
 - Flagged tickets show a red `⚑` on the board, in the backlog and in the ticket details. `!` flags a ticket as an impediment, or removes the flag, also for all marked cards.
 - With the API token, the board loads the cards and the ticket details through the Jira REST API, and moves, assigns, comments and edits summaries and labels through it too. These take about a second, where `acli` takes 4 to 72 s. Without the token, the board still uses `acli`.
 - A refresh reads the account, the board's columns and sprints, and the cards side by side.
