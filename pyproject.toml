@@ -13,7 +13,7 @@ Issues = "https://github.com/snurre/jira-rex/issues"
 
 [dependency-groups]
 # Pinned, because ty is pre-1.0 and its rules change between releases.
-dev = ["ty==0.0.113"]
+dev = ["ty==0.0.114"]
 
 [tool.ruff]
 line-length = 140
