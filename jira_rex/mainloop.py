@@ -124,7 +124,7 @@ def handle_request(
     if request.get("open"):
         details.show_details(screen, board, key)
     elif request.get("new"):
-        actions.create_ticket(screen, board)
+        actions.new_ticket(screen, board)
     return board
 
 
@@ -298,7 +298,7 @@ def handle_key(screen: curses.window, board: "workboard.Board", boards: "navigat
     elif keypress == ord("g"):
         go_to_ticket(screen, board)
     elif keypress == ord("N"):
-        actions.create_ticket(screen, board)
+        actions.new_ticket(screen, board)
     elif keypress == ord("U"):  # needs no selected card: the moved cards may have left the column on show
         actions.undo(screen, board)
     elif not card:

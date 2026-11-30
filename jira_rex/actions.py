@@ -502,7 +502,7 @@ def draft_rows(draft: dict[str, Any], board_id: str) -> list[tuple[str, str]]:
     return [*rows, ("Cancel", "cancel")]
 
 
-def create_ticket(screen: curses.window, board: "workboard.Board", parent: str | None = None) -> None:
+def new_ticket(screen: curses.window, board: "workboard.Board", parent: str | None = None) -> None:
     """`N`: asks for the type and the summary, then shows a menu to add a description, assignee, priority, labels, parent,
     sprint and status before it creates the ticket. With `parent`, it creates a subtask of that ticket."""
     if not conf.PROJECT:

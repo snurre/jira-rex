@@ -547,7 +547,7 @@ def show_details(screen: curses.window, board: "workboard.Board", ticket_key: st
                 else:
                     tickets.reload(key)
         elif keypress == ord("N"):
-            actions.create_ticket(screen, board, parent=key)
+            actions.new_ticket(screen, board, parent=key)
             note = board.msg
             tickets.reload(key)
         elif keypress == 27:

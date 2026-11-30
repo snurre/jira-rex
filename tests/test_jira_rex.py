@@ -42,16 +42,24 @@ class Package:
                     continue
                 owners.setdefault(name, []).append(module)
         object.__setattr__(self, "_owners", owners)
+        clashes = {  # functions that two modules define differently: the package could not tell them apart or restore them
+            name
+            for name, found in owners.items()
+            if len(found) > 1 and isinstance(getattr(found[0], name), types.FunctionType) and len({id(getattr(m, name)) for m in found}) > 1
+        }
+        object.__setattr__(self, "_clashes", clashes)
 
     def __getattr__(self, name):
         owners = self._owners.get(name)
         if not owners:
             raise AttributeError(name)
+        if name in self._clashes:
+            raise AttributeError(f"{name} is defined by more than one jira_rex module; give them different names")
         return getattr(owners[0], name)
 
     def __setattr__(self, name, value):
-        if name not in self._owners:
-            raise AttributeError(f"no jira_rex module has {name}")
+        if name not in self._owners or name in self._clashes:
+            raise AttributeError(f"no jira_rex module has {name}, or more than one does")
         for module in self._owners[name]:
             setattr(module, name, value)
 
@@ -1470,6 +1478,8 @@ def test_fetch_all_marks_the_flagged_cards_and_survives_a_missing_token():
         mock.patch.object(jb, "fetch_rest", mock.Mock(side_effect=RuntimeError("no API token"))),
         mock.patch.object(jb, "fetch", lambda q: cards),
         mock.patch.object(jb, "fetch_parents", lambda e, q: {}),
+        mock.patch.object(jb, "_flag_field", ["customfield_9"]),  # known, so the first call is the search for the flags
+        mock.patch.object(jb, "_account", ["a1"]),
     ):
         with mock.patch.object(jb, "rest", rest):
             assert [c["flagged"] for c in jb.fetch_all("me@example.com", "q", True, "")["cards"]] == [False, True]
@@ -1899,7 +1909,11 @@ def test_link_ticket_checks_the_key_and_passes_the_direction():
 
     b = board([card("A-1", "To Do")])
     assert [e["value"] for e in jb.link_entries(["Blocks"], "A-1")] == ["out|Blocks", "in|Blocks"]
-    with mock.patch.object(jb, "acli", fake_acli), mock.patch.object(jb, "draw", lambda s, b: None):
+    with (
+        mock.patch.object(jb, "acli", fake_acli),
+        mock.patch.object(jb, "_email", ["me@example.com"]),  # known, so that choosing the way to write does not ask acli
+        mock.patch.object(jb, "draw", lambda s, b: None),
+    ):
         with mock.patch.object(jb, "pick_person", lambda *a, **k: "in|Blocks"), mock.patch.object(jb, "ask", lambda *a, **k: " bb-2 "):
             jb.link_ticket(None, b, b.cards[0])
         assert calls[-1] == ("jira", "workitem", "link", "create", "--out", "BB-2", "--in", "A-1", "--type", "Blocks")
@@ -2888,7 +2902,7 @@ def test_n_in_the_details_view_creates_a_subtask_and_reloads_the_ticket():
         created.append(args)
         return json.dumps({"key": "A-10"})
 
-    with isolated(PROJECT="A"):
+    with isolated(PROJECT="A", _email=["me@example.com"]):
         b = board([card("A-1", "In Dev")])
         b.project_info = {"issueTypes": [{"name": "Task"}, {"name": "Sub-task", "subtask": True}]}
         s = screen()
@@ -2962,7 +2976,7 @@ def test_new_tickets_take_every_field_from_the_menu():
             mock.patch.object(jb, "draw", lambda *a, **k: None),
             mock.patch.object(b, "start_fetch", lambda note="", keep=False: None),
         ):
-            jb.create_ticket(None, b)
+            jb.new_ticket(None, b)
     create = next(c for c in calls if c[2] == "create")
     assert create == (
         "jira",
@@ -2999,7 +3013,7 @@ def test_cancelling_the_new_ticket_menu_creates_nothing():
             mock.patch.object(jb, "ask", lambda *a, **k: "x"),
             mock.patch.object(jb, "pick", lambda *a: "cancel"),
         ):
-            jb.create_ticket(None, b)
+            jb.new_ticket(None, b)
     assert calls == [] and b.msg == "Ticket not created"
 
 
@@ -4038,7 +4052,7 @@ def test_palette_requests_select_open_or_create_a_ticket():
         b = board([card("AB-1", "In Dev"), card("AB-2", "Triage")])
         with (
             mock.patch.object(jb, "show_details", lambda s, b, ticket_key: opened.append(ticket_key)),
-            mock.patch.object(jb, "create_ticket", lambda s, b: created.append(True)),
+            mock.patch.object(jb, "new_ticket", lambda s, b: created.append(True)),
         ):
             jb.handle_request(None, b, {}, {"select": "AB-2"})
             assert b.current()["key"] == "AB-2"
@@ -4142,12 +4156,11 @@ def test_a_ticket_is_created_through_rest_without_acli_and_through_acli_with_it(
         "sprint": None,
         "status": None,
     }
-    jira_api = importlib.import_module("jira_rex.jira")  # jb.create_ticket is the view function of the same name
     calls, ran = [], []
     answers = {("POST", "/rest/api/3/issue"): {"id": "10", "key": "AB-9"}, ("GET", "/rest/api/3/myself"): {"accountId": "a1"}}
     with isolated(_email=["me@example.com"], _account=[], rest=fake_rest(answers, calls)):
         with mock.patch.dict(os.environ, {"JIRA_BOARD_AUTH": "token"}):
-            assert jira_api.create_ticket("AB", "Task", "Fix it", draft) == "AB-9"
+            assert jb.create_ticket("AB", "Task", "Fix it", draft) == "AB-9"
             fields = calls[0][2]["fields"]
             assert fields == {
                 "project": {"key": "AB"},
@@ -4159,19 +4172,19 @@ def test_a_ticket_is_created_through_rest_without_acli_and_through_acli_with_it(
                 "parent": {"key": "AB-1"},
             }
             mine = {**draft, "assignee": ("@me", "Me"), "description": "", "labels": [], "parent": None}
-            jira_api.create_ticket("AB", "Task", "Mine", mine)
+            jb.create_ticket("AB", "Task", "Mine", mine)
             assert calls[-1][2]["fields"]["assignee"] == {"accountId": "a1"}
             auto = {**mine, "assignee": ("default", "Automatic")}
-            jira_api.create_ticket("AB", "Task", "Auto", auto)
+            jb.create_ticket("AB", "Task", "Auto", auto)
             assert "assignee" not in calls[-1][2]["fields"]
             before = len(calls)
             try:
-                jira_api.create_ticket("AB", "Task", "Mail", {**mine, "assignee": ("other@example.com", "other@example.com")})
+                jb.create_ticket("AB", "Task", "Mail", {**mine, "assignee": ("other@example.com", "other@example.com")})
                 raise AssertionError("an email address needs acli")
             except RuntimeError as e:
                 assert "choose the person from the list" in str(e) and len(calls) == before  # nothing was created
         with mock.patch.object(jb, "acli", lambda *a: ran.append(a) or json.dumps({"key": "AB-10"})):
-            assert jira_api.create_ticket("AB", "Task", "Fix it", draft) == "AB-10" and ran[0][:3] == ("jira", "workitem", "create")
+            assert jb.create_ticket("AB", "Task", "Fix it", draft) == "AB-10" and ran[0][:3] == ("jira", "workitem", "create")
 
 
 def test_the_auth_option_stops_every_acli_call_even_in_a_fallback():
@@ -4224,7 +4237,7 @@ def test_a_token_only_user_lists_the_boards_and_creates_a_ticket_from_the_board(
             mock.patch.object(jb, "draw", lambda *a, **k: None),
             mock.patch.object(b, "start_fetch", lambda note="", keep=False: None),
         ):
-            jb.create_ticket(None, b)
+            jb.new_ticket(None, b)
         assert calls[-1][:2] == ("POST", "/rest/api/3/issue") and calls[-1][2]["fields"]["summary"] == "Fix it" and b.msg == "Created A-11"
 
 
@@ -4306,7 +4319,6 @@ def test_delete_secret_treats_a_missing_secret_as_done_and_reports_a_refusal():
 
 
 def test_a_write_with_both_ways_goes_through_rest_when_a_token_is_stored_even_with_acli():
-    jira_api = importlib.import_module("jira_rex.jira")  # jb.create_ticket is the view function of the same name
     rests, ran = [], []
     answers = {("POST", "/rest/api/3/issueLink"): {}, ("PUT", "/rest/api/3/issue/AB-1"): {}, ("POST", "/rest/api/3/issue"): {"key": "AB-9"}}
     draft = {"description": "", "assignee": None, "priority": None, "labels": [], "parent": None, "sprint": None, "status": None}
@@ -4318,7 +4330,7 @@ def test_a_write_with_both_ways_goes_through_rest_when_a_token_is_stored_even_wi
             assert jb.uses_acli() and jb.write_via_rest()
             jb.link_tickets("AB-1", "AB-2", "Blocks")
             jb.save_description("AB-1", "text")
-            assert jira_api.create_ticket("AB", "Task", "Fix it", draft) == "AB-9"
+            assert jb.create_ticket("AB", "Task", "Fix it", draft) == "AB-9"
             assert [r[:2] for r in rests] == [
                 ("POST", "/rest/api/3/issueLink"),
                 ("PUT", "/rest/api/3/issue/AB-1"),
@@ -4328,7 +4340,7 @@ def test_a_write_with_both_ways_goes_through_rest_when_a_token_is_stored_even_wi
         with mock.patch.object(jb, "has_token", lambda email: False):
             assert not jb.write_via_rest()
             jb.link_tickets("AB-1", "AB-2", "Blocks")
-            assert jira_api.create_ticket("AB", "Task", "Fix it", draft) == "AB-10"
+            assert jb.create_ticket("AB", "Task", "Fix it", draft) == "AB-10"
             assert [a[2] for a in ran] == ["link", "create"] and len(rests) == 3
 
 
@@ -4641,9 +4653,17 @@ def test_drawing_marked_and_changed_cards_does_not_fail():
     assert "?" in drawn  # the agent of A-3 waits for the user
 
 
+def fresh_state():
+    """What a test starts from: nothing found about the login, and the one empty project that the board has at start."""
+    jb.reset_login()
+    jb.PROJECTS, jb.CURRENT = [{}], 0
+    jb.use_project({})
+
+
 if __name__ == "__main__":
     tests = [t for name, t in sorted(globals().items()) if name.startswith("test_")]
     for t in tests:
+        fresh_state()  # what an earlier test left behind must not decide this one
         t()
         print(f"ok  {t.__name__}")
     print(f"{len(tests)} passed")
