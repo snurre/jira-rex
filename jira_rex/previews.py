@@ -1,5 +1,6 @@
 """Previews of tickets, Confluence pages and GitHub pull requests."""
 
+import base64
 import curses
 import json
 import re
@@ -10,15 +11,25 @@ from . import adf, conf, details, jira, measure, onboarding, paint, popups
 if TYPE_CHECKING:
     from . import workboard
 
-PAGE_URL = re.compile(r"https://([^/?#]+)/wiki/spaces/[^/?#]+/pages/(\d+)(?:[/?#].*)?")
+PAGE_URL = re.compile(
+    r"https://([^/?#]+)/wiki/(?:spaces/[^/?#]+/pages/(?:edit-v2/)?(\d+)|x/([\w-]+)|pages/viewpage\.action\?pageId=(\d+))(?:[/?#&].*)?"
+)
 
 
 def page_id(url: str) -> str | None:
-    """The id of a Confluence page that `url` links to on the Atlassian site, such as
-    https://acme.atlassian.net/wiki/spaces/ENG/pages/123/Title, or None. Before the site is known, any atlassian.net
-    site counts."""
+    """The id of a Confluence page that `url` links to on the Atlassian site, or None. It reads the long form
+    (https://acme.atlassian.net/wiki/spaces/ENG/pages/123/Title), the edit form, the short form (/wiki/x/kIINxQ, which
+    encodes the id) and the old viewpage.action?pageId=123 form. Before the site is known, any atlassian.net site
+    counts."""
     match = PAGE_URL.fullmatch(url)
-    return match.group(2) if match and adf.on_site(match.group(1)) else None
+    if not match or not adf.on_site(match.group(1)):
+        return None
+    if match.group(3):
+        try:
+            return str(int.from_bytes(base64.urlsafe_b64decode(match.group(3) + "=" * (-len(match.group(3)) % 4)), "little"))
+        except ValueError:
+            return None
+    return match.group(2) or match.group(4)
 
 
 def load_page(email: str, page: str | None) -> dict[str, Any]:

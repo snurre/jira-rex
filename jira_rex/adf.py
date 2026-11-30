@@ -209,7 +209,7 @@ def adf_inline(node: dict[str, Any] | str, style: str = "") -> list[Span]:
     if kind in ("inlineCard", "blockCard", "embedCard"):
         url = attrs.get("url", "")
         browse = re.search(r"/browse/([A-Z][A-Z0-9_]+-\d+)", url)
-        return [ticket_span(browse.group(1)) if browse else (url, "link")]
+        return [ticket_span(browse.group(1)) if browse else url_span(url, url)]
     if kind == "date":
         return [(time.strftime("%Y-%m-%d", time.gmtime(int(attrs.get("timestamp", 0)) / 1000)), "bold")]
     if kind == "media":

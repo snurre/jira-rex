@@ -1640,7 +1640,9 @@ def test_ticket_keys_become_links_in_text_cards_and_fields():
     assert jb.plain(spans) == "see ABC-12 and X_Y-3, not abc-1" and jb.linked_spans("") == [("", "")]
     card_link = {"type": "inlineCard", "attrs": {"url": "https://acme.atlassian.net/browse/ABC-7"}}
     assert jb.adf_inline(card_link) == [("ABC-7", "link ticket=ABC-7")]
-    assert jb.adf_inline({"type": "inlineCard", "attrs": {"url": "https://example.com"}}) == [("https://example.com", "link")]
+    web_card = jb.adf_inline({"type": "inlineCard", "attrs": {"url": "https://example.com"}})
+    assert web_card == [("https://example.com", "link url=https://example.com")]
+    assert jb.link_of(web_card[0][1]) == "url:https://example.com"
     links = {jb.ticket_of(style) for line in jb.detail_lines(ISSUE, 80) for _, style in line} - {None}
     assert links == {"A-9", "A-2", "A-3"}
     assert jb.ticket_at([(5, 10, 13, "A-9")], 12, 5) == "A-9" and jb.ticket_at([(5, 10, 13, "A-9")], 13, 5) is None
@@ -1711,6 +1713,11 @@ def test_confluence_page_links_and_their_previews():
         assert jb.page_id("https://acme.atlassian.net/wiki/spaces/ENG/pages/123") == "123"
         assert jb.page_id("https://other.atlassian.net/wiki/spaces/ENG/pages/123") is None
         assert jb.page_id("https://acme.atlassian.net/wiki/spaces/ENG/overview") is None
+        assert jb.page_id("https://acme.atlassian.net/wiki/spaces/ENG/pages/edit-v2/123") == "123"
+        assert jb.page_id("https://acme.atlassian.net/wiki/x/kIINxQ") == "3305996944"
+        assert jb.page_id("https://acme.atlassian.net/wiki/x/kIINxQ?atlOrigin=abc") == "3305996944"
+        assert jb.page_id("https://acme.atlassian.net/wiki/pages/viewpage.action?pageId=123") == "123"
+        assert jb.page_id("https://acme.atlassian.net/wiki/pages/viewpage.action?pageId=123&x=1") == "123"
     page = {"title": "Release notes", "space": "Engineering", "updated": "2026-11-04", "body": "Use these APIs.\nThey are fast."}
     rows = jb.page_preview_lines(page, 40)
     assert rows[:2] == [("Engineering · updated 2026-11-04", "dim"), ("Release notes", "bold")] and ("Use these APIs.", "") in rows
