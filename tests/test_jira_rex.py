@@ -2192,6 +2192,42 @@ def test_h_and_l_move_each_marked_card_one_status_from_its_own():
     assert [c["status"] for c in b.cards] == ["Triage", "In Dev"]
 
 
+def test_moves_offer_only_the_statuses_the_workflow_allows():
+    first, second = card("A-1", "In Dev"), card("A-2", "Backlog")
+    b = board([first, second])
+    answers = {
+        ("GET", "/rest/api/3/issue/A-1/transitions"): {"transitions": [{"to": {"name": "Backlog"}}]},
+        ("GET", "/rest/api/3/issue/A-2/transitions"): {"transitions": [{"to": {"name": "Triage"}}]},
+    }
+    rest_calls, acli_calls, offered = [], [], []
+    with (
+        mock.patch.object(jb, "api_token", lambda email: "token"),
+        mock.patch.object(jb, "rest", fake_rest(answers, rest_calls)),
+        mock.patch.object(jb, "acli", lambda *a: acli_calls.append(a) or ""),
+        mock.patch.object(jb, "pick", lambda s, title, options: offered.append(options) or options[-1][1]),
+    ):
+        jb.ticket_action(None, b, first, [first], ord("M"))
+        assert offered == [[("Backlog", "Backlog"), ("In Dev", "In Dev")]] and not acli_calls
+        jb.ticket_action(None, b, first, [first], ord("H"))
+        assert first["status"] == "In Dev" and "does not allow A-1 → Triage" in b.msg and not acli_calls
+        assert [path for _, path, _ in rest_calls] == ["/rest/api/3/issue/A-1/transitions"]
+        jb.drop(None, b, second, 1)
+        assert second["status"] == "Backlog" and b.msg == "The workflow does not allow a move to In Dev"
+        jb.drop(None, b, second, 0)
+    assert offered[-1] == [("Backlog", "Backlog"), ("Triage", "Triage")]
+    assert second["status"] == "Triage" and acli_calls[0][4:7] == ("A-2", "--status", "Triage")
+
+
+def test_wait_for_draws_the_board_without_the_spinner_when_the_work_ends():
+    b = board([])
+    kept, frames = [], []
+    fake = mock.MagicMock()
+    fake.getch.side_effect = lambda: kept.pop()() or -1
+    with mock.patch.object(jb, "background", kept.append), mock.patch.object(jb, "draw", lambda s, board: frames.append(board.msg)):
+        assert jb.wait_for(fake, b, "Loading transitions…", lambda: 42) == 42
+    assert "Loading transitions…" in frames[0] and frames[-1] == ""
+
+
 def test_the_copy_menu_offers_the_key_url_branch_and_markdown_link():
     c = {**card("ABC-12", "In Dev"), "summary": "Fix the login page (v2)!"}
     assert jb.branch_name(c) == "abc-12-fix-the-login-page-v2" and jb.branch_name({**c, "summary": "!!"}) == "abc-12"

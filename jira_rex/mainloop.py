@@ -163,16 +163,29 @@ def ticket_action(screen, board, card, many, keypress):
         agents.start_agent(screen, board, card)
     elif keypress in (ord("H"), ord("L"), SHIFT_LEFT, SHIFT_RIGHT):
         order, step = board.order(), 1 if keypress in (ord("L"), SHIFT_RIGHT) else -1
-        moves = [
+        steps = [
             (card, order[order.index(card["status"]) + step])
             for card in many
             if card["status"] in order and 0 <= order.index(card["status"]) + step < len(order)
         ]
+        allowed = actions.allowed_moves(screen, board, [card for card, _ in steps]) if steps else {}
+        if allowed is None:
+            return True
+        moves = [(card, status) for card, status in steps if status in allowed[card["key"]]]
         if moves:
             actions.transition(screen, board, moves)
             board.marked.clear()
+        elif steps:
+            board.msg = f"The workflow does not allow {steps[0][0]['key']} → {steps[0][1]}. M shows the statuses it allows."
     elif keypress == ord("M"):
-        status = popups.pick(screen, f"{card['key']} →" if len(many) == 1 else f"{len(many)} tickets →", [(o, o) for o in board.order()])
+        allowed = actions.allowed_moves(screen, board, many)
+        if allowed is None:
+            return True
+        options = [(o, o) for o in board.order() if all(o in allowed[c["key"]] for c in many)]
+        if not options:
+            board.msg = f"The workflow allows no status that all {len(many)} tickets can move to"
+            return True
+        status = popups.pick(screen, f"{card['key']} →" if len(many) == 1 else f"{len(many)} tickets →", options)
         if status:
             actions.transition(screen, board, [(card, status) for card in many])
             board.marked.clear()

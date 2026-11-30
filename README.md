@@ -78,7 +78,7 @@ Then the board lists your projects, the Jira boards you can see and your saved f
 
 Two more steps are optional. The board offers them at the end of its board list (`p`), and asks at once when a feature needs one:
 
-- **Store a Jira API token.** Some features call the Jira REST API, which needs a token: ranking cards, priorities, sprints, watching, the columns and WIP limits of a Jira board, epics, the development panel and Confluence previews. The step opens the token page in your browser. Click **Create API token** (not the one "with scopes"), and paste the token in the board. It is stored in the macOS Keychain (on Linux, the Secret Service; on Windows, the Credential Manager).
+- **Store a Jira API token.** Some features call the Jira REST API, which needs a token: ranking cards, moves that offer only the statuses the workflow allows, priorities, sprints, watching, the columns and WIP limits of a Jira board, epics, the development panel and Confluence previews. The step opens the token page in your browser. Click **Create API token** (not the one "with scopes"), and paste the token in the board. It is stored in the macOS Keychain (on Linux, the Secret Service; on Windows, the Credential Manager).
 - **Install gh**, GitHub's command-line tool, for previews of pull requests.
 
 For the ticket type icons, use a [Nerd Font](https://www.nerdfonts.com), for example `brew install --cask font-jetbrains-mono-nerd-font`, or set `icons = "ascii"`.
@@ -97,6 +97,8 @@ There is one rule for the keys: **lowercase keys never change Jira, and uppercas
 | `A` `C` `N` | Assign, comment, create a ticket |
 | `i` | Start a coding agent on the ticket |
 | `?` | All keys of this view |
+
+With the API token, `M`, `H`, `L` and a drag offer only the statuses that the ticket's workflow allows from its status now. The board asks Jira once per ticket and status. Without the token, they offer every status, and Jira refuses a move that its workflow does not allow.
 
 The mouse works too. Click to select, double-click to open, drag a card to move it, and rest on a card or a link to see a preview. In the ticket details, drag over text to copy it.
 

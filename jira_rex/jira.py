@@ -351,6 +351,12 @@ def rest(email, method, path, body=None):
             raise RuntimeError(str(e.reason)) from e
 
 
+def allowed_statuses(email, key):
+    """The statuses that the ticket `key` can move to now, from the transitions its workflow allows. Needs the API token."""
+    answer = json.loads(rest(email, "GET", f"/rest/api/3/issue/{urllib.parse.quote(key)}/transitions"))
+    return {t["to"]["name"] for t in answer.get("transitions", [])}
+
+
 def load_priorities(email):
     """The priority names of the site, highest first. Needs the API token."""
     return [p["name"] for p in json.loads(rest(email, "GET", "/rest/api/3/priority"))]

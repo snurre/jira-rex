@@ -58,11 +58,43 @@ def transition(screen, board, moves, record=True, prefix=""):
     board.apply_finished()
 
 
+def allowed_moves(screen, board, cards):
+    """The statuses each card may move to, as {key: {status names}}: its own and those its workflow allows now. Without
+    the API token, every status of the board, and Jira decides. Loads what `board.transitions` does not hold yet.
+    Returns None when the load fails or is cancelled."""
+    email = board.me or jira.my_email()
+    if not jira.has_token(email):
+        return {c["key"]: set(board.order()) for c in cards}
+    # A busy card shows the status it moves to, so Jira's answer would be for another status. transition() skips it anyway.
+    ready = [c for c in cards if c["key"] not in board.busy]
+    missing = [(c["key"], c["status"]) for c in ready if (c["key"], c["status"]) not in board.transitions]
+    if missing:
+        try:
+            loaded = wait_for(
+                screen, board, "Loading transitions…", lambda: {pair: jira.allowed_statuses(email, pair[0]) for pair in missing}
+            )
+        except (RuntimeError, ValueError, KeyError) as e:
+            board.msg = f"Could not load transitions: {e}"
+            return None
+        board.transitions.update(loaded)
+    allowed = {c["key"]: set(board.order()) for c in cards}
+    allowed.update({c["key"]: board.transitions[(c["key"], c["status"])] | {c["status"]} for c in ready})
+    return allowed
+
+
 def drop(screen, board, card, ci):
     title, statuses, _ = board.columns()[ci]
+    many = kanban.targets(board, card)
+    allowed = allowed_moves(screen, board, many)
+    if allowed is None:
+        return
+    statuses = [s for s in statuses if all(s in allowed[c["key"]] for c in many)]
+    if not statuses:
+        board.msg = f"The workflow does not allow a move to {title}"
+        return
     status = statuses[0] if len(statuses) == 1 else popups.pick(screen, f"{card['key']} → {title}", [(x, x) for x in statuses])
     if status and status != card["status"]:
-        transition(screen, board, [(card, status) for card in kanban.targets(board, card)])
+        transition(screen, board, [(card, status) for card in many])
 
 
 def undo(screen, board):
@@ -127,7 +159,8 @@ def wait_for(screen, board, note, work):
             result.append(("err", e))
 
     conf.background(run)
-    if not result:  # still running: animate until it ends
+    animated = not result
+    if animated:  # still running: animate until it ends
         screen.timeout(100)
         try:
             while not result:
@@ -141,6 +174,8 @@ def wait_for(screen, board, note, work):
     if kind == "err":
         raise value
     board.msg = ""
+    if animated:  # a popup that opens next draws over the last frame, which still shows the spinner
+        paint.draw(screen, board)
     return value
 
 
