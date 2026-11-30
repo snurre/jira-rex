@@ -1479,6 +1479,30 @@ def test_the_backlog_loads_while_the_sprints_do():
         assert [c["key"] for c in jb.fetch_backlog("me@example.com", "9")] == ["S-1", "B-1"]
 
 
+def test_a_ticket_with_a_known_id_loads_its_development_and_links_while_it_loads():
+    started = threading.Barrier(3, timeout=5)  # the ticket, its development panel and its web links
+    issue = {**ISSUE, "key": "AB-1", "id": "101"}
+    answers = {
+        "/rest/api/3/issue/AB-1": issue,
+        "/rest/dev-status/latest/issue/summary": {"summary": {}},
+        "/rest/api/3/issue/AB-1/remotelink": [{"object": {"url": "https://example.com", "title": "Spec"}}],
+    }
+
+    def rest(email, method, path, body=None):
+        if "/search/jql" in path:
+            return json.dumps({"issues": []})
+        started.wait()
+        return json.dumps(answers[path.split("?")[0]])
+
+    with isolated(rest=rest):
+        jb.write_ticket("AB-1", issue)
+        tickets = jb.Tickets("me@example.com")
+        tickets.open("AB-1")
+        tickets.apply()
+    assert tickets.issues["AB-1"]["development"] == {"pulls": [], "branches": []}
+    assert tickets.issues["AB-1"]["remotelinks"] == [{"title": "Spec", "url": "https://example.com"}]
+
+
 def test_fetch_all_reads_the_account_and_the_board_side_by_side_with_the_cards():
     started = threading.Barrier(3, timeout=5)  # fails unless the account, the board and the cards run at the same time
 
@@ -2690,7 +2714,7 @@ def test_clicking_an_attachment_in_the_details_opens_the_viewer():
         mock.patch.object(jb, "acli", lambda *a: json.dumps(issue)),
         mock.patch.object(jb, "read_mouse", lambda s: events.pop(0)),
         mock.patch.object(jb, "show_attachment", lambda screen, b, a: shown.append(a["id"])),
-        mock.patch.object(jb, "load_issue", lambda key, email="": loaded.append(key) or issue),
+        mock.patch.object(jb, "load_issue", lambda key, email="", issue_id="": loaded.append(key) or issue),
     ):
         jb.show_details(s, b, b.cards[0]["key"])
     assert shown == ["51"]

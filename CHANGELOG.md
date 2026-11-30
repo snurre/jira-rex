@@ -11,6 +11,7 @@ All notable changes are listed here. The project uses [semantic versioning](http
 - A refresh reads the flags with the cards, without a search of its own.
 - Changes to marked cards, and the moves they allow, load four at a time: the allowed moves of 8 tickets take 0.7 s instead of 2.9 s.
 - The backlog, the board settings and the saved filters load their parts side by side.
+- The ticket details load the development panel and the web links while the ticket loads.
 
 ## 0.1.0
 

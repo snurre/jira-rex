@@ -1,5 +1,6 @@
 """The ticket details view."""
 
+import concurrent.futures
 import curses
 import time
 from typing import TYPE_CHECKING, Any
@@ -291,20 +292,24 @@ class Tickets:
             self.links_loading.add(key)
             self.errors.pop(key, None)
 
+            saved_id = str((self.issues.get(key) or {}).get("id") or "")
+
             def work() -> None:
-                try:
-                    issue = jira.load_issue(key, self.email)
-                except Exception as e:
-                    self.arrived[key] = ("err", str(e))
-                    self.links_arrived[key] = None
-                    return
-                cache.write_ticket(key, issue)  # here, not in apply: a popup closed before the load ends still caches it
-                self.arrived[key] = ("ok", issue)
-                try:
-                    links = jira.fetch_remote_links(self.email or jira.my_email(), key)
-                except Exception:  # no API token, or Jira refused: the ticket stays as it is
-                    self.links_arrived[key] = None
-                    return
+                with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+                    remote = pool.submit(jira.fetch_remote_links, self.email or jira.my_email(), key)  # needs only the key
+                    try:
+                        issue = jira.load_issue(key, self.email, saved_id)
+                    except Exception as e:
+                        self.arrived[key] = ("err", str(e))
+                        self.links_arrived[key] = None
+                        return
+                    cache.write_ticket(key, issue)  # here, not in apply: a popup closed before the load ends still caches it
+                    self.arrived[key] = ("ok", issue)
+                    try:
+                        links = remote.result()
+                    except Exception:  # no API token, or Jira refused: the ticket stays as it is
+                        self.links_arrived[key] = None
+                        return
                 cache.write_ticket(key, {**issue, "remotelinks": links})
                 self.links_arrived[key] = links
 

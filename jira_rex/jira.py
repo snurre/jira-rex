@@ -341,13 +341,16 @@ def fetch_development(email: str, issue_id: str) -> dict[str, list[Any]]:
     [...]}. Needs the API token. The panel's API (dev-status) is not public, so the board treats a failure as no data."""
     summary = json.loads(rest(email, "GET", f"/rest/dev-status/latest/issue/summary?issueId={issue_id}")).get("summary") or {}
     kinds = {kind for part in ("pullrequest", "branch") for kind in ((summary.get(part) or {}).get("byInstanceType") or {})}
-    pulls, branches = [], []
-    for kind in sorted(kinds):
+
+    def details(kind: str) -> list[dict[str, Any]]:
         query = f"issueId={issue_id}&applicationType={urllib.parse.quote(kind)}&dataType=pullrequest"
-        for detail in json.loads(rest(email, "GET", f"/rest/dev-status/latest/issue/detail?{query}")).get("detail") or []:
-            pulls += detail.get("pullRequests") or []
-            branches += detail.get("branches") or []
-    return {"pulls": pulls, "branches": branches}
+        return json.loads(rest(email, "GET", f"/rest/dev-status/latest/issue/detail?{query}")).get("detail") or []
+
+    found = [detail for each in conf.side_by_side(details, sorted(kinds)) for detail in each]
+    return {
+        "pulls": [pull for detail in found for pull in detail.get("pullRequests") or []],
+        "branches": [branch for detail in found for branch in detail.get("branches") or []],
+    }
 
 
 def fetch_remote_links(email: str, key: str) -> list[dict[str, str]]:
@@ -363,19 +366,22 @@ DETAIL_FIELDS = (
 )
 
 
-def load_issue(key: str, email: str = "") -> dict[str, Any]:
+def load_issue(key: str, email: str = "", issue_id: str = "") -> dict[str, Any]:
     """A ticket for the details view with DETAIL_FIELDS: through the REST API (0.3 to 0.7 s, where `acli … view` takes 1
     to 30 s), or through `acli` when that fails, for example without the API token. It adds the ticket's flag, which is
-    read while the ticket loads, and its development panel when the API token allows."""
+    read while the ticket loads, and its development panel when the API token allows. The panel needs the ticket's
+    numeric id: with `issue_id` (from a copy in the cache) it loads while the ticket does, else after it."""
     email = email or my_email()
     with concurrent.futures.ThreadPoolExecutor() as pool:
         flagged = pool.submit(fetch_flagged, email, [key])
+        development = pool.submit(fetch_development, email, issue_id) if issue_id else None
         try:
             issue = json.loads(rest(email, "GET", f"/rest/api/3/issue/{key}?fields={DETAIL_FIELDS}"))
         except (RuntimeError, ValueError):
             issue = json.loads(acli("jira", "workitem", "view", key, "--fields", DETAIL_FIELDS, "--json"))
         with contextlib.suppress(RuntimeError, ValueError, KeyError):
-            issue["development"] = fetch_development(email, issue["id"])
+            same = development is not None and str(issue["id"]) == issue_id  # a key can move to another ticket
+            issue["development"] = development.result() if same and development else fetch_development(email, issue["id"])
         with contextlib.suppress(RuntimeError, ValueError, KeyError):
             issue["flagged"] = key in flagged.result()
     return issue
