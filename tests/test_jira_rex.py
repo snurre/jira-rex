@@ -11,6 +11,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import zlib
 from pathlib import Path
@@ -1381,12 +1382,63 @@ def test_fetch_all_marks_the_flagged_cards_and_survives_a_missing_token():
         paths.append(path)
         return json.dumps({"issues": [{"key": "A-2"}]})
 
-    with mock.patch.object(jb, "fetch", lambda q: cards), mock.patch.object(jb, "fetch_parents", lambda e, q: {}):
+    with (
+        mock.patch.object(jb, "fetch_rest", mock.Mock(side_effect=RuntimeError("no API token"))),
+        mock.patch.object(jb, "fetch", lambda q: cards),
+        mock.patch.object(jb, "fetch_parents", lambda e, q: {}),
+    ):
         with mock.patch.object(jb, "rest", rest):
             assert [c["flagged"] for c in jb.fetch_all("me@example.com", "q", True, "")["cards"]] == [False, True]
         assert "key%20in%20%28A-1%2CA-2%29%20AND%20Flagged%20is%20not%20EMPTY" in paths[0]
         with mock.patch.object(jb, "fetch_flagged", mock.Mock(side_effect=RuntimeError("no API token"))):
             assert len(jb.fetch_all("me@example.com", "q", True, "")["cards"]) == 2
+
+
+def test_the_cards_come_through_rest_with_their_epics_and_acli_is_the_fallback():
+    def issue(key, parent=None):
+        fields = {"summary": "s", "status": {"name": "To Do"}, "issuetype": {"name": "Task"}}
+        return {"key": key, "fields": {**fields, "parent": parent} if parent else fields}
+
+    pages = [
+        {"issues": [issue("A-1", {"key": "E-1", "fields": {"summary": "One"}})], "nextPageToken": "t2", "isLast": False},
+        {"issues": [issue("A-2")], "isLast": True},
+    ]
+    paths = []
+
+    def rest(email, method, path, body=None):
+        paths.append(path)
+        return json.dumps({"issues": []} if "Flagged" in path else pages[len(paths) - 1])
+
+    with mock.patch.object(jb, "rest", rest), mock.patch.object(jb, "fetch", mock.Mock(side_effect=AssertionError("acli is not needed"))):
+        cards = jb.load_cards("me@example.com", "project = A")
+    assert [(c["key"], c["parent"]) for c in cards] == [("A-1", {"key": "E-1", "summary": "One"}), ("A-2", None)]
+    assert "nextPageToken=t2" in paths[1] and "fields=" in paths[0] and "parent" in paths[0]
+    acli_card = jb.to_card(issue("B-1"))
+    with (
+        mock.patch.object(jb, "fetch", lambda q: [acli_card]),
+        mock.patch.object(jb, "fetch_parents", lambda e, q: {"B-1": {"key": "E-2"}}),
+    ):
+        assert [(c["key"], c["parent"]) for c in jb.load_cards("me@example.com", "q")] == [("B-1", {"key": "E-2"})]
+
+
+def test_fetch_all_reads_the_account_and_the_board_side_by_side_with_the_cards():
+    started = threading.Barrier(3, timeout=5)  # fails unless the account, the board and the cards run at the same time
+
+    def meet(value):
+        def call(*args):
+            started.wait()
+            return value
+
+        return call
+
+    with (
+        mock.patch.object(jb, "my_account", meet("acc-1")),
+        mock.patch.object(jb, "board_extras", meet({"limits": {"x": 1}, "sprints": [{"name": "S"}]})),
+        mock.patch.object(jb, "load_cards", meet([card("A-1", "To Do")])),
+    ):
+        result = jb.fetch_all("me@example.com", "q", True, "7")
+    assert result["account"] == "acc-1" and result["limits"] == {"x": 1} and result["sprints"] == [{"name": "S"}]
+    assert [c["key"] for c in result["cards"]] == ["A-1"]
 
 
 def test_the_flag_key_flags_every_marked_card_and_unflags_when_all_are_flagged():

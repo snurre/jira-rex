@@ -36,7 +36,7 @@ Run all three before you say that a change is done. The pre-push hook runs the t
 
 ### Jira access
 
-- Use `acli` (the `acli()` function) for every operation that it supports. Run every other tool, such as `gh`, through `run_tool()`, which turns a failure, and a tool that is not installed, into a `RuntimeError` with a readable message. Find `rex` with `rex_binary()`: Rex puts it in `REX_BIN_DIR`, not on PATH.
+- Use `acli` (the `acli()` function) for every operation that it supports. The one exception is the card search: `fetch_rest()` is about five times faster (2.8 s against 14.6 s for 160 cards), so `load_cards()` tries it first and uses `acli` when it fails, for example without the API token. `fetch_all()` runs the calls that do not depend on each other side by side. Run every other tool, such as `gh`, through `run_tool()`, which turns a failure, and a tool that is not installed, into a `RuntimeError` with a readable message. Find `rex` with `rex_binary()`: Rex puts it in `REX_BIN_DIR`, not on PATH.
 - Open a web address only with `open_url()`, which accepts only `http` and `https`. Ticket text can hold any link.
 - `acli jira workitem search --fields` accepts only some fields. `labels` works, but `parent` and custom fields fail with "field … is not allowed". Run a new field once against real Jira before you use it. The board reads parents with `fetch_parents()` (REST) instead.
 - `run_tool()` gives a tool no input (`stdin` is `/dev/null`) and at most `TOOL_TIMEOUT` seconds, so a tool that hangs or asks a question fails instead of stopping refreshes or reading the board's keys.

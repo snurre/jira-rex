@@ -1,6 +1,7 @@
 """Jira access: acli, the REST API with the API token, the site and the login."""
 
 import base64
+import concurrent.futures
 import contextlib
 import json
 import os
@@ -226,37 +227,75 @@ def site() -> str:
     return _site[0].rstrip("/")
 
 
+def fetch_rest(email: str, query: str) -> list[conf.Card]:
+    """The cards of `query`, with their epics, through the REST API. About five times faster than `acli`. Needs the API
+    token."""
+    cards, token = [], ""
+    while True:
+        page = f"&nextPageToken={urllib.parse.quote(token)}" if token else ""
+        data = json.loads(
+            rest(email, "GET", f"/rest/api/3/search/jql?jql={urllib.parse.quote(query)}&fields={CARD_FIELDS}&maxResults=100{page}")
+        )
+        cards += [to_card(issue) for issue in data.get("issues") or []]
+        token = data.get("nextPageToken") or ""
+        if data.get("isLast", True) or not token:
+            return cards
+
+
+def load_cards(email: str, query: str) -> list[conf.Card]:
+    """The cards of `query` with their epics and flags: through the REST API, or through `acli` when that fails, for
+    example without the API token."""
+    try:
+        cards = fetch_rest(email, query)
+    except (RuntimeError, ValueError, KeyError):
+        cards = fetch(query)
+        try:
+            parents = fetch_parents(email, query)
+            for card in cards:
+                card["parent"] = parents.get(card["key"])
+        except (RuntimeError, ValueError, KeyError):
+            pass  # without the API token, cards have no epic: epic filters and lanes then put every card under "no epic"
+    mark_flagged(email, cards)
+    return cards
+
+
+def board_extras(email: str, board: str, own_columns: bool) -> dict[str, Any]:
+    """What a refresh reads from the Jira board `board`: its columns (unless `own_columns`) or a note why they are
+    unavailable, its WIP limits and its active sprints, as the keys of fetch_all's result."""
+    extras: dict[str, Any] = {"limits": {}}
+    try:
+        layout, extras["limits"] = board_columns(email, board)
+        if not own_columns:
+            extras["layout"] = layout
+    except (RuntimeError, ValueError, KeyError) as e:
+        if not own_columns:
+            extras["note"] = f"Board columns unavailable ({e}); showing the statuses found"
+    extras["sprints"] = active_sprints(email, board)
+    return extras
+
+
 def fetch_all(me: str, query: str, own_columns: bool, board: str, backlog: str = "") -> dict[str, Any]:
     """Everything a refresh brings in: the cards of `query`, the columns of the Jira board when `board` is set and the
     columns are not (`own_columns`), the board's WIP limits and active sprints, and the user's email. With a `backlog` board
-    id, the cards are what Jira's backlog page of that board shows. Takes its settings as arguments because it runs in a
-    thread while the board on show may change."""
+    id, the cards are what Jira's backlog page of that board shows. The independent calls run side by side. Takes its
+    settings as arguments because it runs in a thread while the board on show may change."""
     result = {"me": me or my_email(), "cards": [], "layout": None, "note": "", "limits": {}, "sprints": []}
-    result["account"] = my_account(result["me"])
-    if backlog:
-        try:
-            result["cards"] = fetch_backlog(result["me"], backlog)
-            mark_flagged(result["me"], result["cards"])
-            return result
-        except (RuntimeError, ValueError, KeyError) as e:
-            result["note"] = f"Jira's backlog is unavailable ({e}); showing the issues the board leaves out"
-    result["cards"] = fetch(query)
-    try:
-        parents = fetch_parents(result["me"], query)
-        for card in result["cards"]:
-            card["parent"] = parents.get(card["key"])
-    except (RuntimeError, ValueError, KeyError):
-        pass  # without the API token, cards have no epic: epic filters and lanes then put every card under "no epic"
-    mark_flagged(result["me"], result["cards"])
-    if board:
-        try:
-            layout, result["limits"] = board_columns(result["me"], board)
-            if not own_columns:
-                result["layout"] = layout
-        except (RuntimeError, ValueError, KeyError) as e:
-            if not own_columns:
-                result["note"] = f"Board columns unavailable ({e}); showing the statuses found"
-        result["sprints"] = active_sprints(result["me"], board)
+    with concurrent.futures.ThreadPoolExecutor() as pool:
+        account = pool.submit(my_account, result["me"])
+        extras = pool.submit(board_extras, result["me"], board, own_columns) if board else None
+        loaded = False
+        if backlog:
+            try:
+                result["cards"] = fetch_backlog(result["me"], backlog)
+                mark_flagged(result["me"], result["cards"])
+                loaded = True
+            except (RuntimeError, ValueError, KeyError) as e:
+                result["note"] = f"Jira's backlog is unavailable ({e}); showing the issues the board leaves out"
+        if not loaded:
+            result["cards"] = load_cards(result["me"], query)
+        result["account"] = account.result()
+        if extras:
+            result.update(extras.result())
     return result
 
 
