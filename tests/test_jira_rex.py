@@ -1448,6 +1448,37 @@ def test_changes_to_marked_cards_run_side_by_side_and_name_every_failure():
         raise AssertionError("each_key did not raise")
 
 
+def test_agile_pages_after_the_first_load_side_by_side_in_order():
+    started = threading.Barrier(2, timeout=5)  # the second and third pages
+    issue = lambda key: {"key": key, "fields": {"summary": key, "status": {"name": "To Do"}, "issuetype": {"name": "Task"}}}  # noqa: E731
+
+    def rest(email, method, path, body=None):
+        start = int(re.search(r"startAt=(\d+)", path).group(1))
+        if start:
+            started.wait()
+        return json.dumps({"issues": [issue(f"A-{start + n}") for n in range(min(2, 5 - start))], "total": 5})
+
+    with isolated(rest=rest, _flag_field=["customfield_9"]):
+        assert [c["key"] for c in jb.agile_issues("me@example.com", "/rest/agile/1.0/board/9/backlog", "Backlog")] == [
+            f"A-{n}" for n in range(5)
+        ]
+
+
+def test_the_backlog_loads_while_the_sprints_do():
+    started = threading.Barrier(2, timeout=5)  # the sprint list and the backlog
+    issue = lambda key: {"key": key, "fields": {"summary": key, "status": {"name": "To Do"}, "issuetype": {"name": "Task"}}}  # noqa: E731
+
+    def rest(email, method, path, body=None):
+        if "/sprint?" in path or "/backlog" in path:
+            started.wait()
+        if "/sprint?" in path:
+            return json.dumps({"values": [{"id": 5, "name": "S5", "state": "active"}]})
+        return json.dumps({"issues": [issue("S-1" if "/sprint/5/" in path else "B-1")], "total": 1})
+
+    with isolated(rest=rest, _flag_field=["customfield_9"]):
+        assert [c["key"] for c in jb.fetch_backlog("me@example.com", "9")] == ["S-1", "B-1"]
+
+
 def test_fetch_all_reads_the_account_and_the_board_side_by_side_with_the_cards():
     started = threading.Barrier(3, timeout=5)  # fails unless the account, the board and the cards run at the same time
 

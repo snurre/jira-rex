@@ -151,27 +151,32 @@ def to_card(issue: dict[str, Any], group: str = "") -> conf.Card:
 def agile_issues(email: str, path: str, group: str) -> list[conf.Card]:
     """The open issues of an agile REST list (`/board/N/backlog`, `/sprint/N/issue`), in rank order, as cards of `group`."""
     query = urllib.parse.quote("statusCategory != Done")
-    cards, start, fields = [], 0, rest_card_fields(email)
-    while True:
-        page = json.loads(rest(email, "GET", f"{path}?startAt={start}&maxResults=100&fields={fields}&jql={query}"))
-        cards += [to_card(i, group) for i in page["issues"]]
-        start += len(page["issues"])
-        if not page["issues"] or start >= page["total"]:
-            return cards
+    fields = rest_card_fields(email)
+
+    def page(start: int) -> dict[str, Any]:
+        return json.loads(rest(email, "GET", f"{path}?startAt={start}&maxResults=100&fields={fields}&jql={query}"))
+
+    first = page(0)
+    issues, size = first["issues"], len(first["issues"])
+    if size:  # the first page gives the total, so the other pages load side by side
+        issues += [issue for more in conf.side_by_side(page, range(size, first["total"], size)) for issue in more["issues"]]
+    return [to_card(issue, group) for issue in issues]
 
 
 def fetch_backlog(email: str, board: str) -> list[conf.Card]:
     """What Jira's backlog page of `board` shows: the open and future sprints with their issues (scrum boards), then the
-    backlog. Needs the API token."""
-    cards = []
-    try:
-        sprints = json.loads(rest(email, "GET", f"/rest/agile/1.0/board/{board}/sprint?state=active,future&maxResults=50"))["values"]
-    except RuntimeError:
-        sprints = []
-    for sprint in sprints:
-        label = f"{sprint['name']} ({sprint['state']})"
-        cards += agile_issues(email, f"/rest/agile/1.0/sprint/{sprint['id']}/issue", label)
-    return cards + agile_issues(email, f"/rest/agile/1.0/board/{board}/backlog", "Backlog")
+    backlog. The backlog loads while the sprints do. Needs the API token."""
+    with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+        backlog = pool.submit(agile_issues, email, f"/rest/agile/1.0/board/{board}/backlog", "Backlog")
+        try:
+            sprints = json.loads(rest(email, "GET", f"/rest/agile/1.0/board/{board}/sprint?state=active,future&maxResults=50"))["values"]
+        except RuntimeError:  # a kanban board has no sprints
+            sprints = []
+
+        def sprint_issues(sprint: dict[str, Any]) -> list[conf.Card]:
+            return agile_issues(email, f"/rest/agile/1.0/sprint/{sprint['id']}/issue", f"{sprint['name']} ({sprint['state']})")
+
+        return [card for cards in conf.side_by_side(sprint_issues, sprints) for card in cards] + backlog.result()
 
 
 def login_field(name: str) -> str:
@@ -270,16 +275,19 @@ def load_cards(email: str, query: str) -> list[conf.Card]:
 
 def board_extras(email: str, board: str, own_columns: bool) -> dict[str, Any]:
     """What a refresh reads from the Jira board `board`: its columns (unless `own_columns`) or a note why they are
-    unavailable, its WIP limits and its active sprints, as the keys of fetch_all's result."""
+    unavailable, its WIP limits and its active sprints, as the keys of fetch_all's result. The columns and the sprints load
+    side by side."""
     extras: dict[str, Any] = {"limits": {}}
-    try:
-        layout, extras["limits"] = board_columns(email, board)
-        if not own_columns:
-            extras["layout"] = layout
-    except (RuntimeError, ValueError, KeyError) as e:
-        if not own_columns:
-            extras["note"] = f"Board columns unavailable ({e}); showing the statuses found"
-    extras["sprints"] = active_sprints(email, board)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+        sprints = pool.submit(active_sprints, email, board)
+        try:
+            layout, extras["limits"] = board_columns(email, board)
+            if not own_columns:
+                extras["layout"] = layout
+        except (RuntimeError, ValueError, KeyError) as e:
+            if not own_columns:
+                extras["note"] = f"Board columns unavailable ({e}); showing the statuses found"
+        extras["sprints"] = sprints.result()
     return extras
 
 
@@ -543,10 +551,15 @@ def board_jql(kind: str, filter_id: str | int, sub_query: str = "") -> str:
     return f"{scope} AND ({current} OR (statusCategory = Done AND resolved >= -{conf.DONE_DAYS or 7}d))"
 
 
+def get_all(email: str, paths: list[str]) -> list[Any]:
+    """The JSON answers to GET requests of `paths`, which do not depend on each other, loaded side by side. Needs the API
+    token."""
+    return conf.side_by_side(lambda path: json.loads(rest(email, "GET", path)), paths)
+
+
 def board_settings(email: str, board_id: str) -> conf.Settings:
     """Settings for a project that shows one Jira board: its name, columns, query and project key. Needs the API token."""
-    info = json.loads(rest(email, "GET", f"/rest/agile/1.0/board/{board_id}"))
-    config = json.loads(rest(email, "GET", f"/rest/agile/1.0/board/{board_id}/configuration"))
+    info, config = get_all(email, [f"/rest/agile/1.0/board/{board_id}", f"/rest/agile/1.0/board/{board_id}/configuration"])
     sub_query = (config.get("subQuery") or {}).get("query") or ""
     settings = {"NAME": info["name"], "BOARD": str(board_id), "JQL": board_jql(info["type"], config["filter"]["id"], sub_query)}
     key = (info.get("location") or {}).get("projectKey")
@@ -554,10 +567,11 @@ def board_settings(email: str, board_id: str) -> conf.Settings:
 
 
 def load_filters() -> list[dict[str, str]]:
-    """Your own and your favourite saved Jira filters, as {id, name, jql}, from `acli jira filter list`."""
+    """Your own and your favourite saved Jira filters, as {id, name, jql}, from `acli jira filter list`, both lists side
+    by side."""
     filters = {}
-    for flag in ("--my", "--favourite"):
-        for f in json.loads(acli("jira", "filter", "list", flag, "--json")).get("values") or []:
+    for found in conf.side_by_side(lambda flag: json.loads(acli("jira", "filter", "list", flag, "--json")), ["--my", "--favourite"]):
+        for f in found.get("values") or []:
             if f.get("jql"):
                 filters[str(f["id"])] = {"id": str(f["id"]), "name": f.get("name") or f"Filter {f['id']}", "jql": f["jql"]}
     return list(filters.values())
@@ -578,8 +592,8 @@ def board_columns(email: str, board: str) -> tuple[list[tuple[str, list[str]]], 
     does not enforce them (constraint type "none"), even when columns have numbers set. A team-managed board (type "simple")
     has no constraint type and always says "none", so its numbers count: someone set them.
     """
-    config = json.loads(rest(email, "GET", f"/rest/agile/1.0/board/{board}/configuration"))
-    names = {s["id"]: s["name"] for s in json.loads(rest(email, "GET", "/rest/api/3/status"))}
+    config, statuses = get_all(email, [f"/rest/agile/1.0/board/{board}/configuration", "/rest/api/3/status"])
+    names = {s["id"]: s["name"] for s in statuses}
     columns = config["columnConfig"]["columns"]
     layout = [(c["name"], [names[s["id"]] for s in c["statuses"] if s["id"] in names]) for c in columns]
     constraint = config["columnConfig"].get("constraintType") or "none"
