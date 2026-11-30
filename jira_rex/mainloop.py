@@ -149,7 +149,7 @@ def due_for_refresh(board: "workboard.Board", now: float) -> bool:
 
 def ticket_action(screen: curses.window, board: "workboard.Board", card: conf.Card, many: list[conf.Card], keypress: int) -> bool:
     """The keys that act on a ticket, the same on the board and in the details view: copy (y, u), open in the browser (o),
-    start the agent (i), and the uppercase keys that change it in Jira. `many` is what M, A, P, T, S, H and L change: the
+    start the agent (i), and the uppercase keys that change it in Jira. `many` is what M, A, P, T, S, !, H and L change: the
     marked cards on the board, or just `card`. Returns whether `keypress` is one of these keys.
 
     A key that changes Jira does nothing while Jira still works on every card it would change, and says so, before it
@@ -288,7 +288,7 @@ def handle_key(screen: curses.window, board: "workboard.Board", boards: "navigat
         pass
     elif keypress == ord("x"):
         board.marked ^= {card["key"]}
-        board.msg = f"{len(board.marked)} marked · M A P T S H L act on all of them · Esc clears" if board.marked else "No cards marked"
+        board.msg = f"{len(board.marked)} marked · M A P T S ! H L act on all of them · Esc clears" if board.marked else "No cards marked"
     elif keypress in (10, 13, ord("v"), ord(" ")):
         details.show_details(screen, board, card["key"])
     elif keypress in (ord("J"), ord("K"), SHIFT_DOWN, SHIFT_UP):

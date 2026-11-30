@@ -2,6 +2,12 @@
 
 All notable changes are listed here. The project uses [semantic versioning](https://semver.org).
 
+## Unreleased
+
+- Flagged tickets show a red `⚑` on the board, in the backlog and in the ticket details. `!` flags a ticket as an impediment, or removes the flag, also for all marked cards.
+- With the API token, the board loads the cards and the ticket details through the Jira REST API, and moves, assigns, comments and edits summaries and labels through it too. These take about a second, where `acli` takes 4 to 72 s. Without the token, the board still uses `acli`.
+- A refresh reads the account, the board's columns and sprints, and the cards side by side.
+
 ## 0.1.0
 
 The first release.

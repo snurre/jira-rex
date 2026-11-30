@@ -213,9 +213,10 @@ def assign(
     record: bool = True,
     prefix: str = "",
 ) -> None:
-    """Assigns `cards` in one acli call, in the background. The cards show a spinner in place of their assignee until
-    Jira confirms. `who` is an acli assignee (email, account ID or @me), or None to unassign; `person` is the record shown
-    on the cards. With `record`, `U` can undo it. `prefix` starts the message, such as "Undone: "."""
+    """Assigns `cards` one by one (see jira.assign_ticket), in the background. The cards show a spinner in place of their
+    assignee until Jira confirms. `who` is an assignee (an account ID, @me, default or an email), or None to unassign;
+    `person` is the record shown on the cards. With `record`, `U` can undo it. `prefix` starts the message, such as
+    "Undone: "."""
     cards = [c for c in cards if c["key"] not in board.busy]
     if not cards:
         return
@@ -270,7 +271,8 @@ def assignee_entries(me_email: str, people: dict[str, Any], counts: dict[str, in
 def resolve_assignee(
     board: "workboard.Board", value: str | None, people: dict[str, Any]
 ) -> tuple[str | None, dict[str, Any] | None] | None:
-    """Turns a picker's answer into (acli assignee, person record or None). None when nothing was chosen."""
+    """Turns a picker's answer into (assignee, person record or None), where the assignee is as in assign(). None when nothing
+    was chosen."""
     if value is None:
         return None
     if value == "unassigned":
@@ -286,7 +288,7 @@ def resolve_assignee(
 
 
 def choose_assignee(screen: curses.window, board: "workboard.Board", title: str) -> tuple[str | None, dict[str, Any] | None] | None:
-    """Asks who to assign to. Returns (acli assignee, person record or None), or None when cancelled.
+    """Asks who to assign to. Returns (assignee as in assign(), person record or None), or None when cancelled.
 
     With JIRA_BOARD_PICKER=auto, the board's own list with avatars is used when the terminal shows images, and the Rex command
     palette otherwise. The palette is also the fallback when it is asked for but Rex cannot show it.

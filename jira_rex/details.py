@@ -59,8 +59,8 @@ def trimmed(lines: list["adf.Line"]) -> list["adf.Line"]:
 
 
 def detail_lines(issue: dict[str, Any], width: int) -> list["adf.Line"]:
-    """The lines of the details view for an issue from `acli jira workitem view --json`. Each line is a list of
-    (text, style) spans."""
+    """The lines of the details view for an issue from jira.load_issue (the REST or the `acli jira workitem view` form).
+    Each line is a list of (text, style) spans."""
     f = issue.get("fields") or {}
     name = lambda value: (value or {}).get("displayName") or (value or {}).get("name") or ""  # noqa: E731
     kind = name(f.get("issuetype"))

@@ -78,7 +78,7 @@ Then the board lists your projects, the Jira boards you can see and your saved f
 
 Two more steps are optional. The board offers them at the end of its board list (`p`), and asks at once when a feature needs one:
 
-- **Store a Jira API token.** Some features call the Jira REST API, which needs a token: loading the board and the ticket details, and moving, assigning, commenting and editing tickets, each several times faster, ranking cards, moves that offer only the statuses the workflow allows, priorities, flags, sprints, watching, the columns and WIP limits of a Jira board, epics, the development panel, web links and Confluence previews. The step opens the token page in your browser. Click **Create API token** (not the one "with scopes"), and paste the token in the board. It is stored in the macOS Keychain (on Linux, the Secret Service; on Windows, the Credential Manager).
+- **Store a Jira API token.** Some features call the Jira REST API, which needs a token: loading the board and the ticket details, and moving, assigning, commenting and editing tickets, each several times faster, ranking cards, moves that offer only the statuses the workflow allows, priorities, flags, sprints, watching, the columns and WIP limits of a Jira board, epics, the development panel, web links and Confluence previews. Without the token, the board uses `acli` for loading and changing tickets, which can take many seconds for one call. The step opens the token page in your browser. Click **Create API token** (not the one "with scopes"), and paste the token in the board. It is stored in the macOS Keychain (on Linux, the Secret Service; on Windows, the Credential Manager).
 - **Install gh**, GitHub's command-line tool, for previews of pull requests.
 
 For the ticket type icons, use a [Nerd Font](https://www.nerdfonts.com), for example `brew install --cask font-jetbrains-mono-nerd-font`, or set `icons = "ascii"`.
@@ -95,7 +95,7 @@ There is one rule for the keys: **lowercase keys never change Jira, and uppercas
 | `p` | Go to another project, board or saved filter |
 | `H` `L` | Move the ticket to the previous or next status |
 | `A` `C` `N` | Assign, comment, create a ticket |
-| `!` | Flag a ticket as an impediment, or remove the flag. A red `⚑` shows on flagged tickets. |
+| `!` | Flag a ticket as an impediment, or remove the flag. A red `⚑` shows on flagged tickets. Needs the API token. |
 | `i` | Start a coding agent on the ticket |
 | `?` | All keys of this view |
 
@@ -185,6 +185,8 @@ opts = {
 | A message says a tool or a login is missing | Press `p`. The board list starts with the step that fixes it. |
 | "The board stopped because of an error" | The details are in `~/.cache/jira-rex/error.log`. Please [open an issue](https://github.com/snurre/jira-rex/issues) with them. |
 | `HTTP 401` errors | The API token is wrong or expired. Press `p` and choose **Store a Jira API token**. |
+| Loading the board or a ticket, or a change, takes many seconds | The board has no API token, so it uses `acli`, which is slow. Press `p` and choose **Store a Jira API token**. |
+| `!` fails for a project | The project does not show the **Flagged** field on its edit screen, so Jira refuses the change. Ask a Jira admin to add it. |
 | A `?` or a box instead of type icons | Install a Nerd Font, or set `icons = "ascii"`. |
 | The board shows old data | Press `r`, or run **Jira: Clear Cache**. |
 
