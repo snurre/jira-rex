@@ -1441,6 +1441,34 @@ def test_fetch_all_reads_the_account_and_the_board_side_by_side_with_the_cards()
     assert [c["key"] for c in result["cards"]] == ["A-1"]
 
 
+def test_a_ticket_loads_through_rest_with_its_flag_and_development_and_acli_is_the_fallback():
+    paths = []
+
+    def rest(email, method, path, body=None):
+        paths.append(path)
+        if path.startswith("/rest/api/3/issue/A-1?"):
+            return json.dumps({"id": "7", "key": "A-1", "fields": {"summary": "s"}})
+        if "search/jql" in path:
+            return json.dumps({"issues": [{"key": "A-1"}]})
+        if "dev-status" in path:
+            return json.dumps({"summary": {}})
+        raise AssertionError(path)
+
+    def no_acli(*args):
+        raise AssertionError("acli is not needed")
+
+    with mock.patch.object(jb, "rest", rest), mock.patch.object(jb, "acli", no_acli):
+        issue = jb.load_issue("A-1", "me@example.com")
+    assert issue["fields"]["summary"] == "s" and issue["flagged"] is True and issue["development"] == {"pulls": [], "branches": []}
+    assert any(p.startswith("/rest/api/3/issue/A-1?fields=") for p in paths)
+
+    viewed = []
+    acli_issue = {"id": "7", "key": "A-1", "fields": {"summary": "from acli"}}
+    with mock.patch.object(jb, "acli", lambda *args: viewed.append(args) or json.dumps(acli_issue)):
+        issue = jb.load_issue("A-1", "me@example.com")
+    assert viewed[0][:4] == ("jira", "workitem", "view", "A-1") and issue["fields"]["summary"] == "from acli" and "flagged" not in issue
+
+
 def test_the_flag_key_flags_every_marked_card_and_unflags_when_all_are_flagged():
     calls = []
     answers = {
@@ -2445,8 +2473,8 @@ def test_web_links_load_after_the_ticket_and_show_in_their_own_section():
         tickets = jb.Tickets("me@example.com")
         with mock.patch.object(jb, "background", queued.append):
             tickets.open("AB-1")
-        answers = {("GET", "/rest/api/3/issue/AB-1/remotelink"): answer}
-        with mock.patch.object(jb, "acli", lambda *a: json.dumps(ISSUE)), mock.patch.object(jb, "rest", fake_rest(answers)):
+        answers = {("GET", "/rest/api/3/issue/AB-1/remotelink"): answer, ("GET", "/rest/api/3/issue/AB-1"): ISSUE}
+        with mock.patch.object(jb, "rest", fake_rest(answers)):
             queued.pop()()
         assert tickets.apply() == [] and tickets.issues["AB-1"]["remotelinks"] == links and not tickets.links_loading
         assert jb.read_ticket("AB-1")[0]["remotelinks"] == links

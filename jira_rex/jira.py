@@ -348,13 +348,20 @@ DETAIL_FIELDS = (
 
 
 def load_issue(key: str, email: str = "") -> dict[str, Any]:
-    """A ticket for the details view: `acli … view` with DETAIL_FIELDS, plus its development panel when the API token
-    allows."""
-    issue = json.loads(acli("jira", "workitem", "view", key, "--fields", DETAIL_FIELDS, "--json"))
-    with contextlib.suppress(RuntimeError, ValueError, KeyError):
-        issue["development"] = fetch_development(email or my_email(), issue["id"])
-    with contextlib.suppress(RuntimeError, ValueError, KeyError):
-        issue["flagged"] = key in fetch_flagged(email or my_email(), [key])
+    """A ticket for the details view with DETAIL_FIELDS: through the REST API (0.3 to 0.7 s, where `acli … view` takes 1
+    to 30 s), or through `acli` when that fails, for example without the API token. It adds the ticket's flag, which is
+    read while the ticket loads, and its development panel when the API token allows."""
+    email = email or my_email()
+    with concurrent.futures.ThreadPoolExecutor() as pool:
+        flagged = pool.submit(fetch_flagged, email, [key])
+        try:
+            issue = json.loads(rest(email, "GET", f"/rest/api/3/issue/{key}?fields={DETAIL_FIELDS}"))
+        except (RuntimeError, ValueError):
+            issue = json.loads(acli("jira", "workitem", "view", key, "--fields", DETAIL_FIELDS, "--json"))
+        with contextlib.suppress(RuntimeError, ValueError, KeyError):
+            issue["development"] = fetch_development(email, issue["id"])
+        with contextlib.suppress(RuntimeError, ValueError, KeyError):
+            issue["flagged"] = key in flagged.result()
     return issue
 
 
