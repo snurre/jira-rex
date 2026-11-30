@@ -239,6 +239,17 @@ def token_ready() -> bool:
     return has_token(configured_email())
 
 
+def write_via_rest() -> bool:
+    """Whether a write that has both ways goes through the REST API: when the board does not run acli, or an API token is
+    stored. Decided before the write starts and never again after a failure, so a write is not done twice."""
+    if not uses_acli():
+        return True
+    try:
+        return has_token(my_email())
+    except RuntimeError:
+        return False
+
+
 def login_available() -> bool:
     """Whether the board has a login to use: acli, or an API token for a known email."""
     return uses_acli() or token_ready()
@@ -714,9 +725,9 @@ def load_link_types() -> list[str]:
 
 
 def link_tickets(out_key: str, in_key: str, link_type: str) -> None:
-    """Links two tickets with the link type, `out_key` as the outward ticket. Through `acli`, or through the REST API when
-    the board does not run acli. The way is chosen first and never changed after a failure, so a link is not made twice."""
-    if uses_acli():
+    """Links two tickets with the link type, `out_key` as the outward ticket. Through the REST API or `acli`, see
+    write_via_rest()."""
+    if not write_via_rest():
         acli("jira", "workitem", "link", "create", "--out", out_key, "--in", in_key, "--type", link_type)
         return
     body = {"type": {"name": link_type}, "outwardIssue": {"key": out_key}, "inwardIssue": {"key": in_key}}
@@ -750,9 +761,8 @@ def text_doc(text: str) -> dict[str, Any] | None:
 
 
 def save_description(key: str, text: str) -> None:
-    """Replaces a ticket's description with plain text. Through `acli`, or through the REST API when the board does not run
-    acli, as for link_tickets()."""
-    if not uses_acli():
+    """Replaces a ticket's description with plain text. Through the REST API or `acli`, see write_via_rest()."""
+    if write_via_rest():
         rest(my_email(), "PUT", f"/rest/api/3/issue/{urllib.parse.quote(key)}", {"fields": {"description": text_doc(text)}})
         return
     with tempfile.NamedTemporaryFile("w", suffix=".txt", prefix=f"{key}-", delete=False) as f:
@@ -823,13 +833,13 @@ def create_fields(email: str, project: str, kind: str, summary: str, draft: dict
 
 
 def create_ticket(project: str, kind: str, summary: str, draft: dict[str, Any]) -> str | None:
-    """Creates a ticket from the draft (see create_args) and returns its key, or None when Jira does not say it. Through
-    `acli`, or through the REST API when the board does not run acli, so a ticket is not created twice."""
-    if uses_acli():
-        out = acli(*create_args(project, kind, summary, draft))
-    else:
+    """Creates a ticket from the draft (see create_args) and returns its key, or None when Jira does not say it. Through the
+    REST API or `acli`, see write_via_rest()."""
+    if write_via_rest():
         email = my_email()
         out = rest(email, "POST", "/rest/api/3/issue", {"fields": create_fields(email, project, kind, summary, draft)})
+    else:
+        out = acli(*create_args(project, kind, summary, draft))
     try:
         return json.loads(out)["key"]
     except (ValueError, KeyError):

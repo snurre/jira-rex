@@ -4305,6 +4305,33 @@ def test_delete_secret_treats_a_missing_secret_as_done_and_reports_a_refusal():
         assert system.delete_secret("rex-jira", "me@example.com") == "denied"
 
 
+def test_a_write_with_both_ways_goes_through_rest_when_a_token_is_stored_even_with_acli():
+    jira_api = importlib.import_module("jira_rex.jira")  # jb.create_ticket is the view function of the same name
+    rests, ran = [], []
+    answers = {("POST", "/rest/api/3/issueLink"): {}, ("PUT", "/rest/api/3/issue/AB-1"): {}, ("POST", "/rest/api/3/issue"): {"key": "AB-9"}}
+    draft = {"description": "", "assignee": None, "priority": None, "labels": [], "parent": None, "sprint": None, "status": None}
+    with (
+        isolated(_email=["me@example.com"], rest=fake_rest(answers, rests)),
+        mock.patch.object(jb, "acli", lambda *a: ran.append(a) or json.dumps({"key": "AB-10"})),
+    ):
+        with mock.patch.object(jb, "has_token", lambda email: True):  # acli is installed too, as in the tests everywhere
+            assert jb.uses_acli() and jb.write_via_rest()
+            jb.link_tickets("AB-1", "AB-2", "Blocks")
+            jb.save_description("AB-1", "text")
+            assert jira_api.create_ticket("AB", "Task", "Fix it", draft) == "AB-9"
+            assert [r[:2] for r in rests] == [
+                ("POST", "/rest/api/3/issueLink"),
+                ("PUT", "/rest/api/3/issue/AB-1"),
+                ("POST", "/rest/api/3/issue"),
+            ]
+            assert ran == []
+        with mock.patch.object(jb, "has_token", lambda email: False):
+            assert not jb.write_via_rest()
+            jb.link_tickets("AB-1", "AB-2", "Blocks")
+            assert jira_api.create_ticket("AB", "Task", "Fix it", draft) == "AB-10"
+            assert [a[2] for a in ran] == ["link", "create"] and len(rests) == 3
+
+
 def test_a_read_falls_back_to_rest_when_acli_fails_and_there_is_a_token_but_not_without_one():
     answer = {"values": [{"id": 7, "name": "Seven", "type": "kanban"}], "isLast": True}
     rest = lambda email, method, path, body=None: json.dumps(answer)  # noqa: E731
