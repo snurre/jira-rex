@@ -20,6 +20,7 @@ With a board id, column titles show the board's WIP limits and the header shows 
 by itself every JIRA_BOARD_REFRESH seconds and marks the cards a refresh changed with ● until you select them.
 i starts a coding agent for the ticket (Claude Code, Codex, ... see JIRA_BOARD_AGENT) in a Rex session or tab named after
 it, in JIRA_BOARD_REPO, after asking for optional extra instructions. When that session exists, i switches to it.
+Outside Rex, i runs the agent in the board's own terminal and shows the board again when it ends.
 Mouse: click selects, double-click opens the details, resting on a card previews it, wheel scrolls a column, drag a
        card onto another column to move it, or onto another card in the same column to re-rank it. In the details
        view, drag over text to copy it, click an attachment to view it, and rest on a ticket key to preview it.
@@ -29,7 +30,9 @@ swimlanes (views.json and last-project in the cache). The details view saves eac
 it from there at once the next time, and refreshes it in the background. Saved tickets, avatars and board files that
 were not used for 30 days are removed at start, and at most 500 tickets and 500 avatars are kept.
 
-Configuration comes from environment variables, which the Rex plugin sets from its options.
+Configuration comes from environment variables, which the Rex plugin sets from its options. When none is set, the board
+sets them from the config file, ~/.config/jira-rex/config.toml (or $XDG_CONFIG_HOME, or JIRA_BOARD_CONFIG), which takes
+the plugin's options in TOML.
 JIRA_BOARD_PROJECTS holds a JSON list of per-project settings (by the names below, in capitals, plus NAME) and makes
 Tab switch between them; the settings of the project on show win over the plain variables:
   JIRA_BOARD_PROJECT  project key (also used by `N`); without it and JIRA_BOARD_JQL, the board asks which board to show

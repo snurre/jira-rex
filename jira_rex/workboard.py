@@ -5,11 +5,11 @@ import json
 import os
 import threading
 import time
-from collections.abc import Collection
+from collections.abc import Callable, Collection
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, NamedTuple
 
-from . import cache, conf, images, jira
+from . import cache, conf, jira
 
 
 class Column(NamedTuple):
@@ -113,6 +113,7 @@ class Board:
         self.people_pending = None
         self.people_error = ""
         self.avatar_worker = None
+        self.fetch_avatar: Callable[[dict[str, Any]], None] | None = None  # set by a frontend that shows avatars
         self.worker = None
         self.pending = None
         self.snapshot = ""
@@ -181,14 +182,16 @@ class Board:
         self.people_worker.start()
 
     def start_avatars(self) -> None:
-        """Downloads the avatars of everyone known into the cache, in the background, when the terminal can show images."""
-        if not images.KITTY or (self.avatar_worker and self.avatar_worker.is_alive()):
+        """Downloads the avatars of everyone known into the cache with `fetch_avatar`, in the background. Does nothing
+        without `fetch_avatar`, as when the terminal cannot show images."""
+        fetch = self.fetch_avatar
+        if not fetch or (self.avatar_worker and self.avatar_worker.is_alive()):
             return
         people = {p["accountId"]: p for p in [*(self.assignable or []), *(c["assignee"] for c in self.cards if c["assignee"])]}
 
         def work() -> None:
             with ThreadPoolExecutor(max_workers=6) as pool:
-                list(pool.map(images.fetch_avatar, people.values()))
+                list(pool.map(fetch, people.values()))
 
         self.avatar_worker = threading.Thread(target=work, daemon=True)
         self.avatar_worker.start()

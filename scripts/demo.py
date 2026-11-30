@@ -31,7 +31,7 @@ os.makedirs(os.path.join(CACHE, "jira-rex"), exist_ok=True)
 with open(os.path.join(CACHE, "jira-rex", "last-project"), "w") as f:  # start on the board, not on the welcome list
     json.dump({"name": "SHOP", "settings": {"PROJECT": "SHOP"}, "backlog": False}, f)
 
-from jira_rex import jira, mainloop, onboarding, previews  # noqa: E402
+from jira_rex import jira, mainloop, system  # noqa: E402
 
 PEOPLE = {name: {"accountId": f"demo-{n}", "displayName": name} for n, name in enumerate(["Ada Lovelace", "Alan Turing", "Grace Hopper"])}
 ME = {**PEOPLE["Ada Lovelace"], "emailAddress": "ada@example.com"}
@@ -87,7 +87,7 @@ def fake_fetch_all(me: str, query: str, *args: object, **kwargs: object) -> dict
 PAGE = "https://example.atlassian.net/wiki/spaces/SHOP/pages/1001/Checkout"
 
 
-def fake_issue(key: str, email: str = "") -> dict[str, Any]:
+def fake_issue(key: str, email: str = "", issue_id: str = "") -> dict[str, Any]:
     c = next((c for c in CARDS if c["key"] == key), None) or card(
         key, EPICS.get(key, "A ticket"), "In Progress", "Epic", "Medium", None, [], None
     )
@@ -168,8 +168,8 @@ jira.acli = jira.rest = offline
 jira.my_email = lambda: ME["emailAddress"]
 jira.my_account = lambda email: ME["accountId"]
 jira.has_token = lambda email: True
-onboarding.installed = lambda tool: True  # the demo needs no acli, gh or login
-previews.load_pull = fake_pull
-previews.load_page = fake_page
+system.installed = lambda tool: True  # the demo needs no acli, gh or login
+jira.load_pull = fake_pull
+jira.load_page = fake_page
 
 mainloop.main()

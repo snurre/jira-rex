@@ -4,7 +4,7 @@ Instructions for coding agents that work in this repository. For what the board 
 
 ## What this is
 
-A Jira client in a curses UI: a board, a backlog, ticket details with previews, and coding agents per ticket. Rex opens it in a floating window. The repository holds:
+A Jira client in a curses UI: a board, a backlog, ticket details with previews, and coding agents per ticket. Rex opens it in a floating window, and it also runs in any terminal without Rex. The repository holds:
 
 | Path | Role |
 | --- | --- |
@@ -41,6 +41,7 @@ Run all three before you say that a change is done. The pre-push hook runs the t
 - `acli jira workitem search --fields` accepts only some fields. `labels` works, but `parent` and custom fields fail with "field … is not allowed". Run a new field once against real Jira before you use it. The REST card search (`fetch_rest()`) returns parents and any other field. Flags are a custom field whose id differs between sites, so `flag_field()` finds it by name. The REST card searches (`fetch_rest()`, `agile_issues()`) ask for it with the other fields (`rest_card_fields()`), so the flags need no search of their own. `fetch_flagged()` reads them with a REST search (`Flagged is not EMPTY`) for the `acli` fallback and the details view. `fetch_parents()` serves only the `acli` fallback.
 - `run_tool()` gives a tool no input (`stdin` is `/dev/null`) and at most `TOOL_TIMEOUT` seconds, so a tool that hangs or asks a question fails instead of stopping refreshes or reading the board's keys.
 - Use the REST API (the `rest()` function) when `acli` cannot do the operation, for example rank, priority, flags, board configuration, assignable users and Confluence pages (`/wiki/api/v2`), and for the operations that are much faster through REST (see the first rule of this section). REST calls need the API token. Write the docstring so that it says "Needs the API token".
+- A view module (see [Modules](#modules)) never calls `rest()`, `acli()`, `get_all()` or `run_tool()`. It calls a named operation in `jira`, such as `label_ticket()`, that takes plain values and raises `RuntimeError` when Jira refuses. An action in `actions` asks the user, changes the cards, and runs the operation through `change_in_background()` or `wait_for()`.
 - The login state is found once per run and kept: the email (`my_email()`, because `acli jira auth status` takes over a second), the site, the account ID and the token. `reset_login()` forgets all of them after a login. The token is stored and read per account (`api_token(email)`), and `rest()` reads it again once when Jira answers 401, so a token stored by another `login` works at once. `needed_logins()` decides which logins the board list offers; `auth_kind()` tells an `acli` logout from a token problem.
 - Never write the API token or an auth header to a file or a log. `rest()` adds the header with `add_unredirected_header`, so a redirect does not send it to another host. The token lives only in the system's secret store (`system.read_secret()`: the Keychain, the Secret Service or the Credential Manager, service `rex-jira`). A pre-commit hook rejects Atlassian tokens.
 
@@ -50,19 +51,20 @@ A new user on macOS needs only Rex, Amber and Homebrew. Everything else is one E
 
 - `uv`: `START_SCRIPT` in `init.lua` runs before the board and offers `brew install uv` when it is missing. It is the only step in shell, because without `uv` no Python runs. It passes every other argument to the board (`my-tickets`, `clear-cache`), installs nothing without a terminal, and waits for Enter when the board cannot start. The board's crash handler exits with code 3, after it has waited itself. `test_the_start_step_…` runs it with a stub `uv`.
 - The plugin's PATH is Homebrew's folders and `~/.local/bin` first, then the login shell's PATH (`shell_path()`, asked once), so the board finds the same tools as the user's terminal.
-- Everything else is a setup step in the board list: `LOGINS` names the steps, `needed_logins()` picks the ones to offer (a missing `acli` alone, then the logins, then the optional token and `gh` at the end), and `setup_step()` runs one in the terminal. An install goes on to the login its tool needs, so one choice gets a tool ready. Find a tool with `installed()`.
+- Everything else is a setup step in the board list: `LOGINS` names the steps, `needed_logins()` picks the ones to offer (a missing `acli` alone, then the logins, then the optional token and `gh` at the end), and `setup_step()` runs one in the terminal. An install goes on to the login its tool needs, so one choice gets a tool ready. Find a tool with `system.installed()`.
 - When a preview fails for a reason a setup step fixes (`fix_for()`), the details view asks at once with `offer_fix()`, once per step per run (`OFFERED`). Never start an install from a hover without asking: the mouse passes over links by accident.
 - Never run a script downloaded from the web, such as Homebrew's installer. Open its page instead, as the `brew` step does.
 
 ### Configuration
 
-Settings flow in one direction: Lua `opts` → `JIRA_BOARD_*` environment variables → `env(NAME)` in Python. `env()` reads the settings of the project on show (`ACTIVE`) first, then the environment.
+Settings flow in one direction: Lua `opts` → `JIRA_BOARD_*` environment variables → `env(NAME)` in Python. `env()` reads the settings of the project on show (`ACTIVE`) first, then the environment. When the environment sets no `JIRA_BOARD_*` variable, `read_config()` sets them from `config_file()`, a TOML file with the names of `opts`.
 
 To add an option, change all of these:
 
 1. `init.lua`: the `---@field` annotation, and `project_settings()` (per project) or `environment()` (global).
-2. The variable list in the package docstring, `jira_rex/__init__.py`.
-3. The options table in `README.md`.
+2. `conf`: `PROJECT_OPTIONS`, `INHERITED_OPTIONS` or `GLOBAL_OPTIONS`, so the config file accepts it. An option that only the plugin reads goes in `PLUGIN_OPTIONS`.
+3. The variable list in the package docstring, `jira_rex/__init__.py`.
+4. The options table in `README.md`.
 
 ### Keys
 
@@ -79,6 +81,7 @@ If the key works on an empty board, add it to `EMPTY_BOARD_KEYS`.
 
 ### Rex integration
 
+- The board also runs without Rex. Check `REX_BLOCK` before any use of Rex, and give it a fallback: outside Rex the status reports and agent states are off, the picker is the board's own list, and `i` runs the agent in the board's terminal (`run_agent_here()`). Hand the terminal to another program with `paint.outside_curses()`.
 - The key hides the board (`session.set_layer_state` to `minimized`) instead of closing it, so the board process keeps running. `show()` in the Lua plugin has the modes toggle, open, hide and close. Code must not assume that the board starts fresh each time it is shown.
 - Only one board runs. `find_board()` in the plugin looks in the current session, then in every other one (`rex session inspect`, because a plugin can only view its own session), and the key goes to that session (`select_session()`) instead of starting a second board. Methods on another session go through `rex api call` (`call()`).
 - Palette actions reach a running board through `request.json` in the cache: the Lua plugin writes it, and the board reads and removes it (`take_request()`, `handle_request()`) at start and while it is idle. Add a new request kind there, not a new way to talk to the board.
@@ -116,31 +119,40 @@ If the key works on an empty board, add it to `EMPTY_BOARD_KEYS`.
 - The main loop draws only when `should_draw()` says so: after a key or a change, while something animates (`animating()`), and once a second. A new spinner must make `animating()` true.
 - Errors from Jira go to `board.msg` (the status line). They must not stop the board. An error that does stop it is written to `error.log` by the handler in `mainloop.main()`, which waits for Enter, so the window does not close with the traceback.
 - A popup must handle an empty list and a cancel (Esc), and then return `None`.
-- The board turns on mouse drag reports (mode 1002), so `read_mouse()` returns "drag" while the left button is held. The board ignores drags. The details view uses them to select text, and it copies the text on release (`selection_span()`, `selected_text()`). It also turns on move reports (mode 1003): after `HOVER_DELAY` on a card, a ticket link, or a web link with a preview kind (a Confluence page or a GitHub pull request), `preview_window()` shows a preview, with the `spinner()` while it loads. Web previews (a Confluence page through the REST API, a GitHub pull request through `gh pr view`) load through `Tickets.open_preview()` and `load_preview()`, and show the copy saved in `previews/` at once while they load again (`cache.read_preview()`, `cache.write_preview()`). To add a kind of web preview, extend `preview_kind()` and `load_preview()`, and write its `*_preview_lines()`. A move redraws the board only when it reaches another card (`Board.moved`, `Board.hover`), so moving the mouse does not draw the board many times a second.
+- The board turns on mouse drag reports (mode 1002), so `read_mouse()` returns "drag" while the left button is held. The board ignores drags. The details view uses them to select text, and it copies the text on release (`selection_span()`, `selected_text()`). It also turns on move reports (mode 1003): after `HOVER_DELAY` on a card, a ticket link, or a web link with a preview kind (a Confluence page or a GitHub pull request), `preview_window()` shows a preview, with the `spinner()` while it loads. Web previews (a Confluence page through the REST API, a GitHub pull request through `gh pr view`) load through `Tickets.open_preview()` and `jira.load_preview()`, and show the copy saved in `previews/` at once while they load again (`cache.read_preview()`, `cache.write_preview()`). To add a kind of web preview, extend `jira.preview_kind()` and `jira.load_preview()`, and write its `*_preview_lines()` in `previews`. A move redraws the board only when it reaches another card (`Board.moved`, `Board.hover`), so moving the mouse does not draw the board many times a second.
 - Every list uses `list_popup()` (through `pick()` and `pick_many()`), or `pick_person()` for people and boards. They work the same way: typing searches, the arrow keys move, Enter chooses, Esc clears the search and then cancels. Do not add a list with its own keys.
 - Make every popup window with `popup()`, which keeps it on the screen in a tiny pane (curses cannot make a window that starts off the screen), and draw its rule with `rule()`.
 - Draw a frame with `noutrefresh` and put it on the screen with `show()`, in one synchronized update, so a popup never flickers over the board.
 
 ## Modules
 
+The core modules hold the Jira access, the cache and the board's state, with no UI, so another frontend can use them. The view modules hold the curses UI. A core module imports only core modules (`CORE_MODULES` in the tests; imports under `TYPE_CHECKING` do not count). When the core needs something only the view knows, the view passes it in, as `navigate` sets `Board.fetch_avatar`. A test checks the imports and the Jira calls of the view.
+
+The core modules:
+
 | Module | Holds |
 | --- | --- |
 | `conf` | Settings from `JIRA_BOARD_*` (`env()`), projects, and constants such as `POLL_MS`. `background()` starts threads, and `side_by_side()` runs independent calls a few at a time. `Card`, the typed dict of a ticket, and `set_fields()` for a change whose field names are known only at run time. |
-| `system` | What differs between macOS, Linux and Windows: `open_page()`, `copy_text()`, `read_secret()` and `store_secret()`, `lock()`, the editor and the cache folder. |
+| `system` | What differs between macOS, Linux and Windows: `open_page()`, `copy_text()`, `read_secret()` and `store_secret()`, `lock()`, `installed()`, the editor and the cache folder. |
 | `measure` | Text in screen cells: `text_width()`, `clip()`, `fit()`, `wrap_text()`. |
-| `jira` | `acli`, `rest()`, the API token, the site and the login state, and every load from Jira. |
-| `cache` | Files in the cache folder, the board lock, pruning and clearing. |
+| `jira` | `acli`, `rest()`, the API token, the site and the login state (`auth_kind()`, `check_login()`), every load from Jira, every change to a ticket in Jira, and the data of web previews (`load_preview()`: Confluence pages, and pull requests through `gh`). |
+| `cache` | Files in the cache folder, the board lock, pruning and clearing, and downloaded attachments (`download_attachment()`). |
+| `adf` | Ticket text: ADF to lines of (text, style) spans, links and ticket keys. A style is a list of names, such as "lozenge green", that the view turns into colours. |
 | `rexio` | Status reports to Rex, the `rex` command, sessions, and the agent states on cards. |
+| `workboard` | The `Board` class: cards, columns (`Column`: title, statuses, cards), filters, the overlay of changes in flight. |
+
+The view modules:
+
+| Module | Holds |
+| --- | --- |
 | `agents` | The coding agents that `i` starts. |
 | `images` | The kitty graphics protocol and round avatars. |
-| `workboard` | The `Board` class: cards, columns (`Column`: title, statuses, cards), filters, the overlay of changes in flight. |
 | `paint` | Drawing the board and cards, colours, labels and the card preview. |
 | `popups` | `list_popup()`, `pick_person()`, `ask()`, help, `read_key()` and `idle_work()`. |
-| `adf` | Ticket text: ADF to styled lines, links and ticket keys. |
-| `previews` | Previews of tickets, Confluence pages and pull requests, and the setup steps they offer. |
+| `previews` | The lines of the previews of tickets, Confluence pages and pull requests, and the setup steps they offer. |
 | `details` | The ticket details view (`Tickets`, `show_details()`). |
 | `attachments` | Viewing an attachment: images through `images`, Markdown and text as styled lines (`markdown_lines()`). |
-| `actions` | Every change to a ticket, and `wait_for()`. |
+| `actions` | The keys that change a ticket: what they ask, and how the cards change while `jira` works. `wait_for()`. |
 | `onboarding` | Installs and logins (`needed_logins()`, `setup_step()`). |
 | `navigate` | Projects, boards, saved filters and views: what the board shows. |
 | `mainloop` | Keys, the mouse, the main loop (`run()`) and `main()`. |

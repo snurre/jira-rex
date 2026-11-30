@@ -6,6 +6,7 @@ import os
 import re
 import shlex
 import shutil
+import subprocess
 from typing import TYPE_CHECKING
 
 from . import cache, conf, paint, popups, rexio
@@ -86,10 +87,39 @@ def agent_prompt(card: conf.Card, extra: str = "") -> str:
     return f"{prompt}\n\nAdditional instructions: {extra}" if extra else prompt
 
 
+def ask_agent(screen: curses.window, board: "workboard.Board", card: conf.Card) -> tuple[str, list[str]] | None:
+    """Asks which agent to start on the ticket when that is not settled, then for optional extra instructions. Returns
+    (agent, command), or None when cancelled."""
+    agent = choose_agent(screen, board)
+    if agent is None:
+        return None
+    extra = popups.ask(screen, f"{card['key']}: extra instructions for {agent_label(agent)} (optional)")
+    if extra is None:
+        return None
+    return agent, agent_argv(agent, agent_prompt(card, extra))
+
+
+def run_agent_here(screen: curses.window, board: "workboard.Board", card: conf.Card) -> None:
+    """`i` outside Rex: runs the agent in the board's own terminal, in `repo`, and shows the board again when it ends."""
+    chosen = ask_agent(screen, board, card)
+    if chosen is None:
+        return
+    agent, argv = chosen
+    with paint.outside_curses(screen):
+        try:
+            subprocess.run(argv, cwd=conf.REPO, check=False)
+        except OSError as e:
+            board.msg = f"Could not start {agent_label(agent)}: {e}"
+            return
+    board.msg = f"{agent_label(agent)} ended"
+
+
 def start_agent(screen: curses.window, board: "workboard.Board", card: conf.Card) -> None:
     """`i`: switches to the agent session of the ticket, a Rex session (or, with agent_layout "tab", a tab) named after
-    it. Starts it first when there is none: it asks which agent when that is not settled, then for optional extra
-    instructions."""
+    it. Starts it first when there is none (see ask_agent). Outside Rex, runs the agent in this terminal instead."""
+    if not os.environ.get("REX_BLOCK"):
+        run_agent_here(screen, board, card)
+        return
     label = card["key"].lower()
     in_tab = conf.env("AGENT_LAYOUT", "session") == "tab"
     try:
@@ -98,13 +128,10 @@ def start_agent(screen: curses.window, board: "workboard.Board", card: conf.Card
         else:
             existing = next((x["session_id"] for x in json.loads(rexio.rex("ls", "--json"))["sessions"] if x.get("label") == label), None)
         if existing is None:
-            agent = choose_agent(screen, board)
-            if agent is None:
+            chosen = ask_agent(screen, board, card)
+            if chosen is None:
                 return
-            extra = popups.ask(screen, f"{card['key']}: extra instructions for {agent_label(agent)} (optional)")
-            if extra is None:
-                return
-            argv = agent_argv(agent, agent_prompt(card, extra))
+            agent, argv = chosen
             if in_tab:
                 rexio.rex("run", "--label", label, "-c", conf.REPO, "--", *argv)
                 rexio.rex("do", "jira_hide")  # the board floats over the new tab otherwise

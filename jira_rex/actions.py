@@ -1,16 +1,12 @@
 """Changes to tickets, made in the background."""
 
 import curses
-import json
 import os
 import re
 import shlex
 import subprocess
 import tempfile
 import time
-import urllib.error
-import urllib.parse
-import urllib.request
 from collections.abc import Callable
 from typing import Any, TypeVar
 
@@ -198,11 +194,10 @@ def wait_for(screen: curses.window, board: "workboard.Board", note: str, work: C
     return value
 
 
-def run_acli(screen: curses.window, board: "workboard.Board", note: str, *args: str) -> str | None:
-    """Runs acli under a status message with a spinner (see wait_for). Returns its output, or None after showing the
-    error."""
+def try_wait_for(screen: curses.window, board: "workboard.Board", note: str, work: Callable[[], T]) -> T | None:
+    """Runs `work` as wait_for does. Returns what it returns, or None after it shows the error on the status line."""
     try:
-        return wait_for(screen, board, note, lambda: jira.acli(*args))
+        return wait_for(screen, board, note, work)
     except RuntimeError as e:
         board.msg = f"{note.rstrip('…')} failed: {e}"
         return None
@@ -234,7 +229,7 @@ def assign(
 
     def work() -> None:
         try:
-            each_key(keys, lambda key: jira.assign_ticket(email, key, who))
+            jira.each_key(keys, lambda key: jira.assign_ticket(email, key, who))
             error = None
         except RuntimeError as e:
             error = str(e)
@@ -294,8 +289,8 @@ def resolve_assignee(
 def choose_assignee(screen: curses.window, board: "workboard.Board", title: str) -> tuple[str | None, dict[str, Any] | None] | None:
     """Asks who to assign to. Returns (assignee as in assign(), person record or None), or None when cancelled.
 
-    With JIRA_BOARD_PICKER=auto, the board's own list with avatars is used when the terminal shows images, and the Rex command
-    palette otherwise. The palette is also the fallback when it is asked for but Rex cannot show it.
+    With JIRA_BOARD_PICKER=auto, the board's own list with avatars is used when the terminal shows images or the board runs
+    outside Rex, and the Rex command palette otherwise. The palette is also the fallback when it is asked for but Rex cannot show it.
     """
     on_board = [c["assignee"] for c in board.cards if c["assignee"]]
     people = {p["accountId"]: p for p in [*(board.assignable or []), *on_board]}
@@ -305,7 +300,7 @@ def choose_assignee(screen: curses.window, board: "workboard.Board", title: str)
     for p in on_board:
         counts[p["accountId"]] = counts.get(p["accountId"], 0) + 1
     entries = assignee_entries(board.me, people, counts, board.account_id)
-    if conf.PICKER == "tui" or (conf.PICKER == "auto" and images.KITTY):
+    if conf.PICKER == "tui" or (conf.PICKER == "auto" and (images.KITTY or not os.environ.get("REX_BLOCK"))):
         return resolve_assignee(board, popups.pick_person(screen, title, entries), people)
     try:
         picked = rexio.rex_pick(title, rexio.palette_items(entries), allow_other=True)
@@ -377,8 +372,8 @@ def edit_labels(screen: curses.window, board: "workboard.Board", cards: list[con
     for card in changed:
         labels = [x for x in card.get("labels") or [] if x != label]
         changes[card["key"]] = {"labels": labels if remove else [*labels, label]}
-    email, body = board.me or jira.my_email(), {"update": {"labels": [{"remove" if remove else "add": label}]}}
-    work = lambda: each_key(keys, lambda key: jira.edit_ticket(email, key, body, "--remove-labels" if remove else "--labels", label))  # noqa: E731
+    email = board.me or jira.my_email()
+    work = lambda: jira.each_key(keys, lambda key: jira.label_ticket(email, key, label, remove))  # noqa: E731
     who = ",".join(keys) if len(changed) < 4 else f"{len(changed)} tickets"
     change_in_background(board, changed, changes, work, f"{who}: {'removed' if remove else 'added'} the label {label}", f"Labelling {who}")
 
@@ -404,10 +399,9 @@ def move_to_sprint(screen: curses.window, board: "workboard.Board", cards: list[
     if not chosen:
         board.msg = ""
         return
-    path = "/rest/agile/1.0/backlog/issue" if chosen == "backlog" else f"/rest/agile/1.0/sprint/{chosen}/issue"
     target = groups.get(chosen, "Backlog")
-    email = board.me or jira.my_email()
-    work = lambda: jira.rest(email, "POST", path, {"issues": [c["key"] for c in cards]})  # noqa: E731
+    email, sprint = board.me or jira.my_email(), None if chosen == "backlog" else chosen
+    work = lambda: jira.sprint_tickets(email, [c["key"] for c in cards], sprint)  # noqa: E731
     changes = {c["key"]: {"group": target} for c in cards if "group" in c}
     who = keys if len(cards) < 4 else f"{len(cards)} tickets"
     change_in_background(board, cards, changes, work, f"{who} moved to {target}", f"Moving {who} to {target}", refresh="always")
@@ -418,16 +412,7 @@ def toggle_watch(screen: curses.window, board: "workboard.Board", card: conf.Car
     me, key, known = board.me or jira.my_email(), card["key"], board.account_id
 
     def work() -> str:
-        try:
-            watching = json.loads(jira.rest(me, "GET", f"/rest/api/3/issue/{key}/watchers")).get("isWatching")
-            account = known or json.loads(jira.rest(me, "GET", "/rest/api/3/myself"))["accountId"]
-        except (ValueError, KeyError) as e:
-            raise RuntimeError(f"unexpected answer from Jira ({e})") from e
-        if watching:
-            jira.rest(me, "DELETE", f"/rest/api/3/issue/{key}/watchers?accountId={urllib.parse.quote(account)}")
-            return f"Stopped watching {key}"
-        jira.rest(me, "POST", f"/rest/api/3/issue/{key}/watchers", account)
-        return f"Watching {key}"
+        return f"Watching {key}" if jira.watch_ticket(me, key, known) else f"Stopped watching {key}"
 
     change_in_background(board, [card], {}, work, None, f"Watching {key}")
 
@@ -444,15 +429,10 @@ def link_entries(types: list[str], key: str) -> list[dict[str, str]]:
 def link_ticket(screen: curses.window, board: "workboard.Board", card: conf.Card) -> None:
     """Links the ticket to another one: choose the link type and direction, then type the other ticket's key."""
     if not board.link_types:
-        out = run_acli(screen, board, "Loading link types…", "jira", "workitem", "link", "type", "--json")
-        if out is None:
+        link_types = try_wait_for(screen, board, "Loading link types…", jira.load_link_types)
+        if link_types is None:
             return
-        try:
-            board.link_types = [t["name"] for t in json.loads(out)["issueLinkTypes"]]
-        except (ValueError, KeyError, TypeError) as e:
-            board.msg = f"Could not read the link types: {e}"
-            return
-        board.msg = ""
+        board.link_types = link_types
     chosen = popups.pick_person(screen, f"{card['key']}: link type", link_entries(board.link_types, card["key"]), allow_text=False)
     if not chosen:
         return
@@ -462,63 +442,50 @@ def link_ticket(screen: curses.window, board: "workboard.Board", card: conf.Card
         board.msg = f"“{other}” is not a ticket key" if other else ""
         return
     out_key, in_key = (card["key"], other) if direction == "out" else (other, card["key"])
-    work = lambda: jira.acli("jira", "workitem", "link", "create", "--out", out_key, "--in", in_key, "--type", name)  # noqa: E731
+    work = lambda: jira.link_tickets(out_key, in_key, name)  # noqa: E731
     change_in_background(board, [card], {}, work, f"Linked {out_key} → {in_key} ({name})", f"Linking {out_key} → {in_key}")
 
 
 def edit_description(screen: curses.window, board: "workboard.Board", card: conf.Card) -> None:
     """Edits the description in $EDITOR as plain text. Asks first when the description has formatting that plain text
     would lose."""
-    out = run_acli(screen, board, f"Loading {card['key']}…", "jira", "workitem", "view", card["key"], "--fields", "description", "--json")
-    if out is None:
-        return
+    key = card["key"]
     try:
-        description = (json.loads(out).get("fields") or {}).get("description")
-    except ValueError as e:
-        board.msg = f"Loading {card['key']} failed: {e}"
+        description = wait_for(screen, board, f"Loading {key}…", lambda: jira.load_description(key))
+    except RuntimeError as e:
+        board.msg = f"Loading {key} failed: {e}"
         return
-    board.msg = ""
     if not adf.plain_adf(description):
         options = [("Edit it as plain text (formatting is lost)", "edit"), ("Cancel", "cancel")]
-        if popups.pick(screen, f"{card['key']}: the description has formatting", options) != "edit":
+        if popups.pick(screen, f"{key}: the description has formatting", options) != "edit":
             return
     before = "\n".join(adf.plain(line) for line in adf.adf_lines(description, 10**6))
-    with tempfile.NamedTemporaryFile("w+", suffix=".txt", prefix=f"{card['key']}-", delete=False) as f:
-        f.write(before + "\n")
-        path = f.name
+    after = edit_text(screen, board, key, before)
+    if after is None:
+        return
+    if after == before:
+        board.msg = "Description unchanged"
+        return
+    change_in_background(board, [card], {}, lambda: jira.save_description(key, after), f"{key} description updated", f"Saving {key}")
+
+
+def edit_text(screen: curses.window, board: "workboard.Board", name: str, text: str) -> str | None:
+    """Opens `text` in $EDITOR and returns what the user saved, without the newlines at the end. Returns None after it shows
+    the error when the editor does not start. `name` starts the temporary file's name."""
+    with tempfile.NamedTemporaryFile("w+", suffix=".txt", prefix=f"{name}-", delete=False) as f:
+        f.write(text + "\n")
     try:
-        curses.endwin()
-        os.write(1, paint.MOUSE_OFF)
         editor = os.environ.get("VISUAL") or os.environ.get("EDITOR") or system.default_editor()
-        try:
-            subprocess.run([*shlex.split(editor), path], check=False)
-        except (OSError, ValueError) as e:
-            os.write(1, paint.MOUSE_ON)
-            screen.refresh()
-            board.msg = f"Could not start the editor {editor!r}: {e}"
-            os.remove(path)
-            return
-        os.write(1, paint.MOUSE_ON)
-        screen.refresh()
-        with open(path) as f:
-            after = f.read().rstrip("\n")
-        if after == before:
-            board.msg = "Description unchanged"
-            os.remove(path)
-            return
-    except BaseException:
-        os.remove(path)
-        raise
-
-    def work() -> None:
-        try:
-            jira.acli("jira", "workitem", "edit", "--key", card["key"], "--description-file", path, "--yes")
-        finally:
-            os.remove(path)
-
-    change_in_background(board, [card], {}, work, f"{card['key']} description updated", f"Saving {card['key']}")
-    if card["key"] not in board.busy and os.path.exists(path):  # refused, so work() never ran to remove the file
-        os.remove(path)
+        with paint.outside_curses(screen):
+            try:
+                subprocess.run([*shlex.split(editor), f.name], check=False)
+            except (OSError, ValueError) as e:
+                board.msg = f"Could not start the editor {editor!r}: {e}"
+                return None
+        with open(f.name) as saved:
+            return saved.read().rstrip("\n")
+    finally:
+        os.remove(f.name)
 
 
 def draft_rows(draft: dict[str, Any], board_id: str) -> list[tuple[str, str]]:
@@ -535,20 +502,6 @@ def draft_rows(draft: dict[str, Any], board_id: str) -> list[tuple[str, str]]:
     return [*rows, ("Cancel", "cancel")]
 
 
-def create_args(project: str, kind: str, summary: str, draft: dict[str, Any]) -> list[str]:
-    """The `acli jira workitem create` arguments for a new ticket. Priority, sprint and status are set after creating it."""
-    args = ["jira", "workitem", "create", "--project", project, "--type", kind, "--summary", summary]
-    if draft["description"]:
-        args += ["--description", draft["description"]]
-    if draft["assignee"]:
-        args += ["--assignee", draft["assignee"][0]]
-    if draft["labels"]:
-        args += ["--label", ",".join(draft["labels"])]
-    if draft["parent"]:
-        args += ["--parent", draft["parent"]]
-    return [*args, "--json"]
-
-
 def create_ticket(screen: curses.window, board: "workboard.Board", parent: str | None = None) -> None:
     """`N`: asks for the type and the summary, then shows a menu to add a description, assignee, priority, labels, parent,
     sprint and status before it creates the ticket. With `parent`, it creates a subtask of that ticket."""
@@ -556,13 +509,11 @@ def create_ticket(screen: curses.window, board: "workboard.Board", parent: str |
         board.msg = "Set the project option to create tickets"
         return
     if not board.project_info:
-        out = run_acli(screen, board, "Loading ticket types…", "jira", "project", "view", "--key", conf.PROJECT, "--json")
-        if out is None:
+        project = conf.PROJECT
+        info = try_wait_for(screen, board, "Loading ticket types…", lambda: jira.load_project(project))
+        if info is None:
             return
-        try:
-            board.project_info = json.loads(out)
-        except ValueError:
-            board.project_info = {}
+        board.project_info = info
     types = jira.ticket_types(board.project_info, conf.DEFAULT_TYPE, subtasks=bool(parent))
     if not types:
         board.msg = f"{conf.PROJECT} has no subtask type"
@@ -620,39 +571,20 @@ def create_ticket(screen: curses.window, board: "workboard.Board", parent: str |
                 draft["sprint"] = next(((str(sp["id"]), sp["name"]) for sp in sprints if str(sp["id"]) == chosen), None)
         elif field == "status":
             draft["status"] = popups.pick(screen, "Status after creating", [(name, name) for name in board.order()]) or draft["status"]
-    out = run_acli(screen, board, "Creating ticket…", *create_args(conf.PROJECT, kind, summary, draft))
-    if out is None:
-        return
+    project = conf.PROJECT
     try:
-        key = json.loads(out)["key"]
-    except (ValueError, KeyError):
+        key = wait_for(screen, board, "Creating ticket…", lambda: jira.create_ticket(project, kind, summary, draft))
+    except RuntimeError as e:
+        board.msg = f"Creating ticket failed: {e}"
+        return
+    if key is None:
         board.msg = "Created a ticket, but acli did not say its key"
         board.start_fetch(board.msg, keep=True)
         return
     email = board.me or jira.my_email()
-
-    def set_fields() -> list[str]:
-        problems = []
-        if draft["priority"]:
-            try:
-                jira.rest(email, "PUT", f"/rest/api/3/issue/{key}", {"fields": {"priority": {"name": draft["priority"]}}})
-            except RuntimeError as e:
-                problems.append(f"priority: {e}")
-        if draft["sprint"]:
-            try:
-                jira.rest(email, "POST", f"/rest/agile/1.0/sprint/{draft['sprint'][0]}/issue", {"issues": [key]})
-            except RuntimeError as e:
-                problems.append(f"sprint: {e}")
-        if draft["status"]:
-            try:
-                jira.transition_ticket(email, key, draft["status"])
-            except RuntimeError as e:
-                problems.append(f"status: {e}")
-        return problems
-
     try:
         problems = (
-            wait_for(screen, board, f"Setting the fields of {key}…", set_fields)
+            wait_for(screen, board, f"Setting the fields of {key}…", lambda: jira.finish_new_ticket(email, key, draft))
             if any(draft[f] for f in ("priority", "sprint", "status"))
             else []
         )
@@ -726,28 +658,12 @@ def choose_priority(screen: curses.window, board: "workboard.Board", title: str,
     return popups.pick(screen, title, [(f"{name}  (current)" if name == current else name, name) for name in board.priorities])
 
 
-def each_key(keys: list[str], change: Callable[[str], object]) -> None:
-    """Runs `change` for each key, a few side by side. Raises one RuntimeError that names every key that failed, after
-    trying all of them."""
-
-    def attempt(key: str) -> str:
-        try:
-            change(key)
-            return ""
-        except RuntimeError as e:
-            return f"{key}: {e}" if len(keys) > 1 else str(e)
-
-    failed = [error for error in conf.side_by_side(attempt, keys) if error]
-    if failed:
-        raise RuntimeError("; ".join(failed))
-
-
 def toggle_flag(board: "workboard.Board", cards: list[conf.Card]) -> None:
     """`!`: flags the tickets as an impediment, or removes the flag when all of them have it. Needs the API token."""
     flag = not all(c.get("flagged") for c in cards)
     todo = [c for c in cards if bool(c.get("flagged")) != flag]
     email, keys = board.me or jira.my_email(), [c["key"] for c in todo]
-    work = lambda: each_key(keys, lambda key: jira.set_flagged(email, key, flag))  # noqa: E731
+    work = lambda: jira.each_key(keys, lambda key: jira.set_flagged(email, key, flag))  # noqa: E731
     who = keys[0] if len(keys) == 1 else f"{len(keys)} tickets"
     # When some tickets fail, the refresh shows which ones Jira did change.
     change_in_background(
@@ -773,7 +689,7 @@ def set_priority(screen: curses.window, board: "workboard.Board", cards: list[co
     email, keys = board.me or jira.my_email(), [c["key"] for c in todo]
 
     def work() -> None:
-        each_key(keys, lambda key: jira.rest(email, "PUT", f"/rest/api/3/issue/{key}", {"fields": {"priority": {"name": chosen}}}))
+        jira.each_key(keys, lambda key: jira.set_ticket_priority(email, key, chosen))
 
     who = keys[0] if len(keys) == 1 else f"{len(keys)} tickets"
     done = f"{who} priority is {chosen}" if len(keys) == 1 else f"Priority {chosen} on {who}"

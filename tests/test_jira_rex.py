@@ -1,5 +1,6 @@
 """Checks for the board logic that needs no Jira or terminal. Run: uv run --no-project python tests/test_jira_rex.py"""
 
+import ast
 import contextlib
 import email.message
 import http.client
@@ -22,6 +23,7 @@ import importlib
 import pkgutil
 import types
 
+os.environ["JIRA_BOARD_CONFIG"] = os.path.join(tempfile.mkdtemp(prefix="jira-rex-tests-"), "config.toml")  # never the real one
 import jira_rex
 
 
@@ -957,7 +959,7 @@ def test_start_agent_asks_for_instructions_only_for_a_new_session():
         isolated(),
         mock.patch.object(jb, "rex", fake_rex),
         mock.patch.object(jb, "ask", fake_ask),
-        mock.patch.dict(os.environ, {"JIRA_BOARD_AGENT": "claude"}),
+        mock.patch.dict(os.environ, {"JIRA_BOARD_AGENT": "claude", "REX_BLOCK": "board-block"}),
     ):
         b = board([])
         jb.start_agent(None, b, card("A-1", "In Dev"))
@@ -972,6 +974,82 @@ def test_start_agent_asks_for_instructions_only_for_a_new_session():
         new = next(c for c in calls if c[0] == "new")
         assert new[1] == "a-2" and new[new.index("--") + 1] == "claude" and new[-1].endswith("Additional instructions: add tests")
         assert "--window" in new and new[new.index("--window") + 1] == "Claude Code"
+
+
+def test_outside_rex_the_agent_runs_in_the_boards_terminal_and_the_board_comes_back():
+    runs = []
+
+    def fake_run(argv, **kwargs):
+        runs.append((argv, kwargs))
+        if len(runs) > 1:
+            raise FileNotFoundError("claude")
+        return subprocess.CompletedProcess(argv, 0)
+
+    def no_rex(*args):
+        raise AssertionError("rex was called outside Rex")
+
+    with (
+        isolated(),
+        mock.patch.object(jb, "curses", mock.MagicMock()),
+        mock.patch.object(jb.os, "write", lambda *a: 0),
+        mock.patch.object(jb.subprocess, "run", fake_run),
+        mock.patch.object(jb, "ask", lambda s, title, initial="": "add tests"),
+        mock.patch.object(jb, "rex", no_rex),
+        mock.patch.dict(os.environ, {"JIRA_BOARD_AGENT": "claude", "REX_BLOCK": ""}),
+    ):
+        b = board([])
+        jb.start_agent(mock.MagicMock(), b, card("A-1", "In Dev"))
+        argv, kwargs = runs[0]
+        assert argv[0] == "claude" and argv[-1].endswith("Additional instructions: add tests") and kwargs["cwd"] == jb.REPO
+        assert b.msg == "Claude Code ended"
+        jb.start_agent(mock.MagicMock(), b, card("A-1", "In Dev"))
+        assert b.msg.startswith("Could not start Claude Code")
+
+
+def test_outside_rex_the_assignee_picker_is_the_boards_own_list():
+    def no_palette(*args, **kwargs):
+        raise AssertionError("the Rex palette was asked outside Rex")
+
+    with (
+        mock.patch.object(jb, "pick_person", lambda *a, **k: "unassigned"),
+        mock.patch.object(jb, "rex_pick", no_palette),
+        mock.patch.object(jb, "PICKER", "auto"),
+        mock.patch.object(jb, "KITTY", False),
+        mock.patch.dict(os.environ, {"REX_BLOCK": ""}),
+    ):
+        assert jb.choose_assignee(None, board([]), "Assign") == (None, None)
+
+
+def test_the_config_file_sets_the_options_as_the_rex_plugin_does():
+    path = os.path.join(tempfile.mkdtemp(prefix="jira-rex-tests-"), "config.toml")
+    Path(path).write_text(
+        'site = "https://acme.atlassian.net"\nlabels = true\nrefresh = 60\ndone = ["Done", "Closed"]\nrepo = "~/code"\n'
+        'key = "cmd+j"  # for the Rex plugin only\n\n'
+        '[[projects]]\nproject = "FLEX"\nboard = 67\ncolumns = [["Backlog", ["Backlog", "Triage"]], "To Do"]\n\n'
+        '[[projects]]\nproject = "SF"\ndone = ["Shipped"]\n'
+    )
+    clean = {k: v for k, v in os.environ.items() if not k.startswith("JIRA_BOARD_")}
+    with mock.patch.dict(os.environ, clean, clear=True):
+        assert jb.read_config(path) == ""
+        assert os.environ["JIRA_BOARD_SITE"] == "https://acme.atlassian.net" and os.environ["JIRA_BOARD_LABELS"] == "true"
+        assert os.environ["JIRA_BOARD_REFRESH"] == "60" and "JIRA_BOARD_KEY" not in os.environ
+        assert json.loads(os.environ["JIRA_BOARD_PROJECTS"]) == [
+            {"PROJECT": "FLEX", "BOARD": "67", "COLUMNS": "Backlog:Backlog,Triage|To Do", "DONE": "Done,Closed", "REPO": "~/code"},
+            {"PROJECT": "SF", "DONE": "Shipped", "REPO": "~/code"},
+        ]
+    with mock.patch.dict(os.environ, {**clean, "JIRA_BOARD_PROJECT": "X"}, clear=True):
+        assert jb.read_config(path) == "" and "JIRA_BOARD_SITE" not in os.environ  # the Rex plugin's options win
+    with mock.patch.dict(os.environ, clean, clear=True):
+        assert jb.read_config(path + ".missing") == ""
+        for text, error in [
+            ('projet = "FLEX"\n', "unknown option projet"),
+            ("project = [1]\n", "is not a text"),
+            ('columns = [["A"]]\n', "not a status name"),
+            ("project = \n", "has an error"),
+        ]:
+            Path(path).write_text(text)
+            assert error in jb.read_config(path), text
+        assert "JIRA_BOARD_PROJECT" not in os.environ  # a file with an error sets nothing
 
 
 def test_the_agent_is_a_known_one_a_command_or_chosen_from_the_installed_ones():
@@ -1434,6 +1512,22 @@ def test_the_cards_come_through_rest_with_their_epics_and_flags_and_acli_is_the_
         mock.patch.object(jb, "fetch_parents", lambda e, q: {"B-1": {"key": "E-2"}}),
     ):
         assert [(c["key"], c["parent"]) for c in jb.load_cards("me@example.com", "q")] == [("B-1", {"key": "E-2"})]
+
+
+CORE_MODULES = {"conf", "system", "measure", "jira", "cache", "adf", "rexio", "workboard"}
+
+
+def test_the_core_imports_no_view_module_and_the_view_reaches_jira_only_through_named_operations():
+    for path in Path(jira_rex.__file__).parent.glob("*.py"):
+        if path.stem.startswith("__"):
+            continue
+        source = path.read_text()
+        # Imports under TYPE_CHECKING are for annotations only, so only the module's top-level imports count.
+        imported = {a.name for node in ast.parse(source).body if isinstance(node, ast.ImportFrom) and node.level == 1 for a in node.names}
+        if path.stem in CORE_MODULES:
+            assert imported <= CORE_MODULES, f"{path.stem} imports the view modules {imported - CORE_MODULES}"
+        else:
+            assert not re.search(r"jira\.(rest|acli|get_all|run_tool)\(", source), f"{path.stem} calls Jira directly"
 
 
 def test_changes_to_marked_cards_run_side_by_side_and_name_every_failure():

@@ -10,7 +10,7 @@ import time
 import traceback
 from typing import Any, TextIO
 
-from . import adf, conf, rexio, system
+from . import adf, conf, jira, rexio, system
 
 _lock: list[TextIO] = []  # the open board.lock while this process holds it
 
@@ -154,6 +154,26 @@ def ticket_file(key: str) -> str | None:
     return os.path.join(cache_dir(), "tickets", f"{key}.json") if adf.TICKET_KEY.fullmatch(key) else None
 
 
+def attachment_file(attachment: dict[str, Any], ending: str) -> str:
+    """The cache file of a downloaded attachment, by its id, which is a number, so no other path can be written."""
+    return os.path.join(cache_dir(), "attachments", f"{int(attachment['id'])}{ending}")
+
+
+def download_attachment(email: str, attachment: dict[str, Any]) -> bytes:
+    """The attachment's bytes, from the cache or from Jira. Needs the API token."""
+    path = attachment_file(attachment, ".bin")
+    if os.path.exists(path):
+        os.utime(path)  # used now: pruning keeps it longer
+        with open(path, "rb") as f:
+            return f.read()
+    data = jira.rest(email, "GET", f"/rest/api/3/attachment/content/{int(attachment['id'])}")
+    private_dir(os.path.dirname(path))
+    with open(path + ".tmp", "wb") as f:
+        f.write(data)
+    os.replace(path + ".tmp", path)
+    return data
+
+
 def read_ticket(key: str) -> tuple[dict[str, Any], float] | None:
     """A ticket the details view saved, as (issue, when it was fetched), or None."""
     path = ticket_file(key)
@@ -275,7 +295,7 @@ def preview_file(url: str) -> str:
 
 
 def read_preview(url: str) -> dict[str, Any] | None:
-    """The web preview of `url` that the details view saved (see previews.load_preview), or None."""
+    """The web preview of `url` that the details view saved (see jira.load_preview), or None."""
     try:
         with open(preview_file(url)) as f:
             data = json.load(f)

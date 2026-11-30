@@ -9,7 +9,7 @@ import shutil
 from collections.abc import Iterable
 from typing import TYPE_CHECKING, Any
 
-from . import conf, jira, onboarding
+from . import conf, jira
 
 if TYPE_CHECKING:
     from . import workboard
@@ -50,7 +50,7 @@ def board_status(board: "workboard.Board") -> tuple[str, str, str]:
     if board.error:
         return (
             ("blocked", "Log in to Jira: acli is logged out", "auth")
-            if onboarding.auth_kind(board.error) == "acli"
+            if jira.auth_kind(board.error) == "acli"
             else ("error", board.error, "")
         )
     return "idle", "", ""

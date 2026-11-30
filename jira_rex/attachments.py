@@ -49,37 +49,17 @@ def find(issue: dict[str, Any], attachment_id: str | int) -> dict[str, Any] | No
     return next((a for a in (issue.get("fields") or {}).get("attachment") or [] if str(a.get("id")) == str(attachment_id)), None)
 
 
-def saved_file(attachment: dict[str, Any], ending: str) -> str:
-    """The cache file of a downloaded attachment, by its id, which is a number, so no other path can be written."""
-    return os.path.join(cache.cache_dir(), "attachments", f"{int(attachment['id'])}{ending}")
-
-
-def download(email: str, attachment: dict[str, Any]) -> bytes:
-    """The attachment's bytes, from the cache or from Jira. Needs the API token."""
-    path = saved_file(attachment, ".bin")
-    if os.path.exists(path):
-        os.utime(path)  # used now: pruning keeps it longer
-        with open(path, "rb") as f:
-            return f.read()
-    data = jira.rest(email, "GET", f"/rest/api/3/attachment/content/{int(attachment['id'])}")
-    cache.private_dir(os.path.dirname(path))
-    with open(path + ".tmp", "wb") as f:
-        f.write(data)
-    os.replace(path + ".tmp", path)
-    return data
-
-
 def png_file(attachment: dict[str, Any], data: bytes) -> str:
     """A PNG file of an image attachment, for the terminal: the image itself when it is a PNG, else converted with sips
     (macOS). Raises RuntimeError when it cannot be shown."""
     if data.startswith(images.PNG_MAGIC):
-        return saved_file(attachment, ".bin")
-    path = saved_file(attachment, ".png")
+        return cache.attachment_file(attachment, ".bin")
+    path = cache.attachment_file(attachment, ".png")
     if not os.path.exists(path):
         if not system.is_mac():
             raise RuntimeError("only PNG images show here; press o to open it in the browser")
         converted = subprocess.run(
-            ["sips", "-s", "format", "png", saved_file(attachment, ".bin"), "--out", path], capture_output=True, check=False
+            ["sips", "-s", "format", "png", cache.attachment_file(attachment, ".bin"), "--out", path], capture_output=True, check=False
         )
         if converted.returncode or not os.path.exists(path):
             raise RuntimeError("this image could not be converted; press o to open it in the browser")
@@ -188,7 +168,7 @@ def load(email: str, attachment: dict[str, Any]) -> tuple[str, str]:
         raise RuntimeError("the board cannot show this kind of file; press o to open it in the browser")
     if (attachment.get("size") or 0) > MAX_BYTES[kind]:
         raise RuntimeError(f"this file is {measure.size_text(attachment['size'])}; press o to open it in the browser")
-    data = download(email, attachment)
+    data = cache.download_attachment(email, attachment)
     if kind == "image":
         return "image", png_file(attachment, data)
     return "text", data.decode("utf-8", errors="replace")

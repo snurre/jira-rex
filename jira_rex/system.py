@@ -30,6 +30,15 @@ def cache_base() -> str:
     return os.path.expanduser(os.path.join("~", ".cache"))
 
 
+def config_base() -> str:
+    """The folder that holds the config folder: %APPDATA% on Windows, else $XDG_CONFIG_HOME or ~/.config."""
+    if os.environ.get("XDG_CONFIG_HOME"):
+        return os.environ["XDG_CONFIG_HOME"]
+    if is_windows():
+        return os.environ.get("APPDATA") or os.path.expanduser(os.path.join("~", "AppData", "Roaming"))
+    return os.path.expanduser(os.path.join("~", ".config"))
+
+
 def tool_folders() -> list[str]:
     """Folders to look for tools in besides PATH: Homebrew's, which a terminal started from an app may not have."""
     if is_mac():
@@ -37,6 +46,11 @@ def tool_folders() -> list[str]:
     if PLATFORM.startswith("linux"):
         return ["/home/linuxbrew/.linuxbrew/bin", "/usr/local/bin"]
     return []
+
+
+def installed(tool: str) -> bool:
+    """Whether `tool` is on PATH. The Rex plugin puts Homebrew's folders on PATH."""
+    return shutil.which(tool) is not None
 
 
 def default_editor() -> str:

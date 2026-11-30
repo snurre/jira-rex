@@ -10,7 +10,7 @@ import time
 import traceback
 from typing import Any, cast
 
-from . import actions, adf, agents, cache, conf, details, images, jira, navigate, onboarding, paint, popups, rexio, workboard
+from . import actions, adf, agents, cache, conf, details, images, jira, navigate, onboarding, paint, popups, rexio, system, workboard
 
 KEYS = [
     ("", "Navigation"),
@@ -380,9 +380,9 @@ def run(screen: curses.window) -> None:
         rexio.report_status(*rexio.board_status(board))
         if board.failed:
             board.failed = False
-            auth = onboarding.auth_kind(board.msg) or (onboarding.check_login() if onboarding.installed("acli") else "install-acli")
+            auth = jira.auth_kind(board.msg) or (jira.check_login() if system.installed("acli") else "install-acli")
             title = f"{board.name} did not load. {'Log in, or choose' if auth else 'Choose'} a board"
-            if not onboarding.installed("acli"):
+            if not system.installed("acli"):
                 title = "Install acli to start"
             board = navigate.browse_boards(screen, board, boards, title, auth)
             dirty = True
@@ -425,6 +425,9 @@ def main() -> None:
         removed = cache.clear_cache()
         print(f"Cleared {removed} saved file{'' if removed == 1 else 's'}" if removed else "Nothing was saved")
         sys.exit(0)
+    if conf.CONFIG_ERROR:
+        print(conf.CONFIG_ERROR, file=sys.stderr)
+        sys.exit(1)
     try:  # everything that starts the board, so an error never closes the window with nothing on it
         alone, other = cache.take_board_lock()
         if not alone:

@@ -4,13 +4,10 @@ import json
 import os
 import re
 import time
-import urllib.error
-import urllib.parse
-import urllib.request
 from collections.abc import Iterable, Sequence
 from typing import Any
 
-from . import cache, jira, measure, paint
+from . import cache, jira, measure
 
 Span = tuple[str, str]  # text and style
 Line = list[Span]
@@ -98,12 +95,6 @@ def ticket_of(style: str) -> str | None:
     return next((name[7:] for name in style.split() if name.startswith("ticket=")), None)
 
 
-def on_site(host: str) -> bool:
-    """Whether `host` is the Jira site's host. Before the site is known, any atlassian.net site counts."""
-    site_host = urllib.parse.urlsplit(jira._site[0]).hostname if jira._site else None
-    return host == site_host or (not site_host and host.endswith(".atlassian.net"))
-
-
 BROWSE_URL = re.compile(rf"https://([^/?#]+)/browse/({KEY_PATTERN})/?(?:[?#].*)?")
 
 
@@ -111,7 +102,7 @@ def browse_key(url: str) -> str | None:
     """The ticket key of a link to a ticket on the Jira site, such as https://acme.atlassian.net/browse/ABC-1, or None.
     Before the site is known, any atlassian.net site counts."""
     match = BROWSE_URL.fullmatch(url)
-    return match.group(2) if match and on_site(match.group(1)) else None
+    return match.group(2) if match and jira.on_site(match.group(1)) else None
 
 
 def url_span(text: str, url: str, style: str = "") -> Span:
@@ -131,6 +122,14 @@ def link_of(style: str) -> str | None:
 
 
 PR_COLORS = {"OPEN": "blue", "MERGED": "green", "DECLINED": "red", "DRAFT": ""}
+LOZENGE_COLORS = {"neutral": "", "purple": "magenta", "blue": "blue", "red": "red", "yellow": "yellow", "green": "green"}
+PANEL_COLORS = {"info": "blue", "note": "magenta", "success": "green", "tip": "green", "warning": "yellow", "error": "red"}
+NBSP = "\xa0"  # a space that does not break a line, so a lozenge stays in one piece
+
+
+def lozenge(text: str, color: str = "") -> Span:
+    """A span that draws `text` in capitals on a coloured background, like Jira's status lozenges."""
+    return (NBSP + text.upper().replace(" ", NBSP) + NBSP, f"lozenge {color}".strip())
 
 
 LINKABLE = re.compile(r"https?://[^\s<>\"'\[\]]+|" + TICKET_KEY.pattern)
@@ -205,7 +204,7 @@ def adf_inline(node: dict[str, Any] | str, style: str = "") -> list[Span]:
     if kind == "emoji":
         return [(attrs.get("text") or attrs.get("shortName", ""), style)]
     if kind == "status":
-        return [paint.lozenge(attrs.get("text", ""), paint.LOZENGE_COLORS.get(attrs.get("color"), ""))]
+        return [lozenge(attrs.get("text", ""), LOZENGE_COLORS.get(attrs.get("color"), ""))]
     if kind in ("inlineCard", "blockCard", "embedCard"):
         url = attrs.get("url", "")
         browse = re.search(r"/browse/([A-Z][A-Z0-9_]+-\d+)", url)
@@ -269,7 +268,7 @@ def adf_lines(node: dict[str, Any] | str | None, width: int) -> list[Line]:
     if kind == "blockquote":
         return prefixed(adf_blocks(children, width - 2), [("│ ", "dim")], [("│ ", "dim")])
     if kind == "panel":
-        bar = ("▌ ", paint.PANEL_COLORS.get(attrs.get("panelType"), "blue"))
+        bar = ("▌ ", PANEL_COLORS.get(attrs.get("panelType"), "blue"))
         return prefixed(adf_blocks(children, width - 2), [bar], [bar])
     if kind == "rule":
         return [[("─" * width, "dim")]]

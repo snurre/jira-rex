@@ -9,7 +9,7 @@ import threading
 import time
 from typing import Any
 
-from . import actions, cache, conf, images, jira, measure, onboarding, popups, workboard
+from . import actions, cache, conf, images, jira, measure, onboarding, popups, system, workboard
 
 OpenBoards = dict[int | tuple[int, str], "workboard.Board"]  # the boards made so far, by project index or (index, "backlog")
 
@@ -153,7 +153,7 @@ def browse_boards(
         try:
             listed = actions.wait_for(screen, board, "Loading boards…", refresh_boards)
         except (RuntimeError, ValueError) as e:
-            auth = auth or onboarding.auth_kind(str(e)) or onboarding.check_login()
+            auth = auth or jira.auth_kind(str(e)) or jira.check_login()
             if not auth:
                 board.msg = f"{before}. Could not list boards either: {e}" if before else f"Could not list boards: {e}"
                 return board
@@ -168,7 +168,7 @@ def browse_boards(
     filters = cache.read_boards_cache().get("filters") or []
     views = view_entries(filters) if listed or not auth else []
     entries = logins + project_entries() + views + board_entries(listed, {cfg.get("BOARD") for cfg in conf.PROJECTS}) + later
-    if not onboarding.installed("acli"):  # no board opens without acli, so the step that gets it is the only choice
+    if not system.installed("acli"):  # no board opens without acli, so the step that gets it is the only choice
         entries = logins
     chosen = popups.pick_person(screen, f"{title}{note}", entries, allow_text=False)
     if chosen is None:
@@ -210,7 +210,7 @@ def browse_boards(
 def start_menu_title(first_run: bool, cfg: conf.Settings) -> str | None:
     """The title of the board list to show when the board starts, or None to show the project at once. The list opens on
     the very first start, when acli is missing and when the settings name no project."""
-    if not onboarding.installed("acli"):
+    if not system.installed("acli"):
         return "Welcome. Install acli to start"
     if not has_query(cfg):
         return "No project is set. Choose a board"
@@ -281,6 +281,8 @@ def show_project(boards: OpenBoards, index: int, backlog: bool = False) -> "work
         board = workboard.Board(columns=None if backlog else conf.parse_columns(conf.env("COLUMNS")) or None, backlog=backlog)
         if backlog:
             board.sibling = boards.get(index)
+        if images.KITTY:
+            board.fetch_avatar = images.fetch_avatar
         cached = board.load_cache()
         board.apply_view(cache.read_views().get(os.path.basename(board.cache_file)))
         board.start_fetch(f"Showing the cache from {measure.age(time.time() - board.fetched)} ago, refreshing…" if cached else "")

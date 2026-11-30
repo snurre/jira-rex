@@ -7,9 +7,10 @@ import functools
 import os
 import time
 import zlib
+from collections.abc import Generator
 from typing import Any
 
-from . import agents, conf, measure, popups, previews, workboard
+from . import adf, agents, conf, measure, popups, previews, workboard
 
 
 def visible_columns(total: int, width: int, wanted: int) -> int:
@@ -32,6 +33,19 @@ PRIORITIES = {"Highest": ("▲▲", 2), "High": ("▲", 2), "Low": ("▼", 6), "
 # 1002 reports drags (text selection), 1003 also moves without a button (previews on hover).
 MOUSE_ON = b"\033[?1000h\033[?1002h\033[?1003h\033[?1006h"
 MOUSE_OFF = b"\033[?1006l\033[?1003l\033[?1002l\033[?1000l"
+
+
+@contextlib.contextmanager
+def outside_curses(screen: curses.window) -> Generator[None]:
+    """Hands the terminal to another program, such as an editor: ends curses and the mouse reports, and brings both
+    back after."""
+    curses.endwin()
+    os.write(1, MOUSE_OFF)
+    try:
+        yield
+    finally:
+        os.write(1, MOUSE_ON)
+        screen.refresh()
 
 
 def put(screen: curses.window, y: int, x: int, text: str, attr: int = 0) -> None:
@@ -433,7 +447,6 @@ def draw(screen: curses.window, board: "workboard.Board", flush: bool = True) ->
 
 
 # The details view draws lines of (text, style) spans. A style is a space-separated list of the names in `style_attr`.
-NBSP = "\xa0"  # a space that does not break a line, so a lozenge stays in one piece
 COLOR_NAMES = {0: "", 1: "yellow", 2: "red", 3: "magenta", 4: "green", 5: "cyan", 6: "blue"}
 LABEL_PALETTE = [33, 37, 71, 136, 166, 168, 134, 30, 100, 131, 61, 172]  # xterm-256 colours that read on dark and light
 LABEL_PAIR = 16  # the first curses colour pair of the label colours
@@ -462,8 +475,6 @@ def label_spans(labels: list[str], width: int) -> list[tuple[str, str]]:
 
 STATUS_COLORS = {"new": "", "indeterminate": "blue", "done": "green"}
 STATUS_ICONS = {"new": ("○", "dim"), "indeterminate": ("◐", "blue"), "done": ("✓", "green")}
-LOZENGE_COLORS = {"neutral": "", "purple": "magenta", "blue": "blue", "red": "red", "yellow": "yellow", "green": "green"}
-PANEL_COLORS = {"info": "blue", "note": "magenta", "success": "green", "tip": "green", "warning": "yellow", "error": "red"}
 
 
 @functools.cache
@@ -489,15 +500,10 @@ def style_attr(style: str) -> int:
     return value
 
 
-def lozenge(text: str, color: str = "") -> tuple[str, str]:
-    """A span that draws `text` in capitals on a coloured background, like Jira's status lozenges."""
-    return (NBSP + text.upper().replace(" ", NBSP) + NBSP, f"lozenge {color}".strip())
-
-
 def status_lozenge(status: dict[str, Any] | None) -> tuple[str, str]:
     """The lozenge of a Jira status, coloured by its category: blue in progress, green done."""
     status = status or {}
-    return lozenge(status.get("name") or "", STATUS_COLORS.get((status.get("statusCategory") or {}).get("key"), ""))
+    return adf.lozenge(status.get("name") or "", STATUS_COLORS.get((status.get("statusCategory") or {}).get("key"), ""))
 
 
 def hover_resting(board: "workboard.Board", now: float) -> bool:

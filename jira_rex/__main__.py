@@ -9,7 +9,7 @@ import os
 import sys
 
 if not __package__:  # run as a script: import the package from the folder above, not this one
-    sys.path[0] = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    sys.path[0] = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))  # realpath: a symlink on PATH works too
 
 from jira_rex.mainloop import main
 

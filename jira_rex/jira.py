@@ -7,10 +7,12 @@ import json
 import os
 import re
 import subprocess
+import tempfile
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections.abc import Callable
 from typing import Any
 
 from . import conf, system
@@ -229,6 +231,33 @@ def my_account(email: str) -> str:
     return found
 
 
+def my_name(email: str) -> str:
+    """The user's display name, from the REST API. Needs the API token, so it also checks that Jira accepts the token."""
+    try:
+        return json.loads(rest(email, "GET", "/rest/api/3/myself"))["displayName"]
+    except (ValueError, KeyError) as e:
+        raise RuntimeError(f"unexpected answer from Jira ({e})") from e
+
+
+def auth_kind(message: str) -> str | None:
+    """Which login an error message asks for: "acli" when acli is logged out, "token" when the API token is missing or
+    rejected, else None."""
+    text = message.lower()
+    if "no api token" in text or "http 401" in text:  # a REST error; its text can say "Unauthorized" too
+        return "token"
+    return "acli" if "unauthorized" in text or "auth login" in text else None
+
+
+def check_login() -> str | None:
+    """ "acli" when acli is not logged in, else None. Some acli errors, such as "failed to fetch work item details", do not
+    say that the login is the cause, so this asks acli directly."""
+    try:
+        acli("jira", "auth", "status")
+    except RuntimeError:
+        return "acli"
+    return None
+
+
 _site = []
 
 
@@ -239,6 +268,12 @@ def site() -> str:
         url = os.environ.get("JIRA_BOARD_SITE") or f"https://{login_field('Site')}"
         _site.append(re.sub(r"^http://", "https://", url))  # the API token goes to this site, so never over plain http
     return _site[0].rstrip("/")
+
+
+def on_site(host: str) -> bool:
+    """Whether `host` is the Jira site's host. Before the site is known, any atlassian.net site counts."""
+    site_host = urllib.parse.urlsplit(_site[0]).hostname if _site else None
+    return host == site_host or (not site_host and host.endswith(".atlassian.net"))
 
 
 def fetch_rest(email: str, query: str) -> list[conf.Card]:
@@ -543,6 +578,141 @@ def rank_api(email: str, key: str, neighbour: str, before: bool) -> None:
     )
 
 
+def each_key(keys: list[str], change: Callable[[str], object]) -> None:
+    """Runs `change` for each key, a few side by side. Raises one RuntimeError that names every key that failed, after
+    trying all of them."""
+
+    def attempt(key: str) -> str:
+        try:
+            change(key)
+            return ""
+        except RuntimeError as e:
+            return f"{key}: {e}" if len(keys) > 1 else str(e)
+
+    failed = [error for error in conf.side_by_side(attempt, keys) if error]
+    if failed:
+        raise RuntimeError("; ".join(failed))
+
+
+def label_ticket(email: str, key: str, label: str, remove: bool) -> None:
+    """Adds the label to a ticket, or removes it with `remove`."""
+    body = {"update": {"labels": [{"remove" if remove else "add": label}]}}
+    edit_ticket(email, key, body, "--remove-labels" if remove else "--labels", label)
+
+
+def set_ticket_priority(email: str, key: str, priority: str) -> None:
+    """Sets a ticket's priority by its name. Needs the API token."""
+    rest(email, "PUT", f"/rest/api/3/issue/{key}", {"fields": {"priority": {"name": priority}}})
+
+
+def sprint_tickets(email: str, keys: list[str], sprint: str | None) -> None:
+    """Moves the tickets into the sprint with this id, or to the backlog when `sprint` is None, in one call. Needs the API
+    token."""
+    path = "/rest/agile/1.0/backlog/issue" if sprint is None else f"/rest/agile/1.0/sprint/{sprint}/issue"
+    rest(email, "POST", path, {"issues": keys})
+
+
+def watch_ticket(email: str, key: str, account: str = "") -> bool:
+    """Starts watching the ticket, or stops when the user watches it already. Returns whether the user watches it now.
+    `account` is the user's account ID, loaded when empty. Needs the API token, because acli cannot add a watcher."""
+    try:
+        watching = json.loads(rest(email, "GET", f"/rest/api/3/issue/{key}/watchers")).get("isWatching")
+        account = account or json.loads(rest(email, "GET", "/rest/api/3/myself"))["accountId"]
+    except (ValueError, KeyError) as e:
+        raise RuntimeError(f"unexpected answer from Jira ({e})") from e
+    if watching:
+        rest(email, "DELETE", f"/rest/api/3/issue/{key}/watchers?accountId={urllib.parse.quote(account)}")
+        return False
+    rest(email, "POST", f"/rest/api/3/issue/{key}/watchers", account)
+    return True
+
+
+def load_link_types() -> list[str]:
+    """The names of the site's link types, such as "Blocks"."""
+    try:
+        return [t["name"] for t in json.loads(acli("jira", "workitem", "link", "type", "--json"))["issueLinkTypes"]]
+    except (ValueError, KeyError, TypeError) as e:
+        raise RuntimeError(f"could not read the link types: {e}") from e
+
+
+def link_tickets(out_key: str, in_key: str, link_type: str) -> None:
+    """Links two tickets with the link type, `out_key` as the outward ticket."""
+    acli("jira", "workitem", "link", "create", "--out", out_key, "--in", in_key, "--type", link_type)
+
+
+def load_description(key: str) -> dict[str, Any] | None:
+    """A ticket's description as ADF, or None when it has none."""
+    out = acli("jira", "workitem", "view", key, "--fields", "description", "--json")
+    try:
+        return (json.loads(out).get("fields") or {}).get("description")
+    except ValueError as e:
+        raise RuntimeError(str(e)) from e
+
+
+def save_description(key: str, text: str) -> None:
+    """Replaces a ticket's description with plain text."""
+    with tempfile.NamedTemporaryFile("w", suffix=".txt", prefix=f"{key}-", delete=False) as f:
+        f.write(text + "\n")
+    try:
+        acli("jira", "workitem", "edit", "--key", key, "--description-file", f.name, "--yes")
+    finally:
+        os.remove(f.name)
+
+
+def load_project(project: str) -> dict[str, Any]:
+    """The project as `acli jira project view` describes it, with its ticket types. Empty when acli's answer is not JSON."""
+    out = acli("jira", "project", "view", "--key", project, "--json")
+    try:
+        return json.loads(out)
+    except ValueError:
+        return {}
+
+
+def create_args(project: str, kind: str, summary: str, draft: dict[str, Any]) -> list[str]:
+    """The `acli jira workitem create` arguments for a new ticket. Priority, sprint and status are set after creating it."""
+    args = ["jira", "workitem", "create", "--project", project, "--type", kind, "--summary", summary]
+    if draft["description"]:
+        args += ["--description", draft["description"]]
+    if draft["assignee"]:
+        args += ["--assignee", draft["assignee"][0]]
+    if draft["labels"]:
+        args += ["--label", ",".join(draft["labels"])]
+    if draft["parent"]:
+        args += ["--parent", draft["parent"]]
+    return [*args, "--json"]
+
+
+def create_ticket(project: str, kind: str, summary: str, draft: dict[str, Any]) -> str | None:
+    """Creates a ticket from the draft (see create_args) and returns its key, or None when acli does not say it."""
+    out = acli(*create_args(project, kind, summary, draft))
+    try:
+        return json.loads(out)["key"]
+    except (ValueError, KeyError):
+        return None
+
+
+def finish_new_ticket(email: str, key: str, draft: dict[str, Any]) -> list[str]:
+    """Sets the draft's priority, sprint and status on a new ticket, which acli cannot set when it creates one. Returns a
+    problem for each one that failed, such as "sprint: HTTP 400"."""
+    problems = []
+    if draft["priority"]:
+        try:
+            set_ticket_priority(email, key, draft["priority"])
+        except RuntimeError as e:
+            problems.append(f"priority: {e}")
+    if draft["sprint"]:
+        try:
+            sprint_tickets(email, [key], draft["sprint"][0])
+        except RuntimeError as e:
+            problems.append(f"sprint: {e}")
+    if draft["status"]:
+        try:
+            transition_ticket(email, key, draft["status"])
+        except RuntimeError as e:
+            problems.append(f"status: {e}")
+    return problems
+
+
 def load_boards() -> list[dict[str, Any]]:
     """Every board the user can see, from `acli jira board search`."""
     data = json.loads(acli("jira", "board", "search", "--paginate", "--json"))
@@ -618,3 +788,76 @@ def active_sprints(email: str, board: str) -> list[dict[str, str]]:
 
 
 GH_LOGIN = []  # set when gh said it is logged out, so the board list offers to log in again
+
+PAGE_URL = re.compile(
+    r"https://([^/?#]+)/wiki/(?:spaces/[^/?#]+/pages/(?:edit-v2/)?(\d+)|x/([\w-]+)|pages/viewpage\.action\?pageId=(\d+))(?:[/?#&].*)?"
+)
+PULL_URL = re.compile(r"https://github\.com/([\w.-]+)/([\w.-]+)/pull/(\d+)(?:[/?#].*)?")
+PULL_FIELDS = "title,state,isDraft,author,updatedAt,reviewDecision,additions,deletions,headRefName,baseRefName,body,statusCheckRollup"
+GH_MISSING, GH_LOGGED_OUT = "gh is not installed", "gh is logged out"
+
+
+def page_id(url: str) -> str | None:
+    """The id of a Confluence page that `url` links to on the Atlassian site, or None. It reads the long form
+    (https://acme.atlassian.net/wiki/spaces/ENG/pages/123/Title), the edit form, the short form (/wiki/x/kIINxQ, which
+    encodes the id) and the old viewpage.action?pageId=123 form. Before the site is known, any atlassian.net site
+    counts."""
+    match = PAGE_URL.fullmatch(url)
+    if not match or not on_site(match.group(1)):
+        return None
+    if match.group(3):
+        try:
+            return str(int.from_bytes(base64.urlsafe_b64decode(match.group(3) + "=" * (-len(match.group(3)) % 4)), "little"))
+        except ValueError:
+            return None
+    return match.group(2) or match.group(4)
+
+
+def load_page(email: str, page: str | None) -> dict[str, Any]:
+    """A Confluence page for a hover preview, as {title, space, updated, body}: its title, the name of its space, the
+    date of its last version and the first blocks of its body (ADF). Needs the API token."""
+    data = json.loads(rest(email, "GET", f"/wiki/api/v2/pages/{page}?body-format=atlas_doc_format&include-version=true"))
+    try:
+        space = json.loads(rest(email, "GET", f"/wiki/api/v2/spaces/{data['spaceId']}")).get("name", "")
+    except (RuntimeError, ValueError, KeyError):
+        space = ""
+    try:
+        body = json.loads(((data.get("body") or {}).get("atlas_doc_format") or {}).get("value") or "{}")
+    except ValueError:
+        body = {}
+    return {
+        "title": data.get("title", ""),
+        "space": space,
+        "updated": ((data.get("version") or {}).get("createdAt") or "")[:10],
+        "body": {"type": "doc", "content": (body.get("content") or [])[:8]},  # enough for a preview, cheap to draw
+    }
+
+
+def load_pull(url: str) -> dict[str, Any]:
+    """A GitHub pull request for a hover preview, from `gh pr view`, with the fields in PULL_FIELDS and its "name",
+    such as acme/web#12. When gh is missing or logged out, the error says how to fix it from the board."""
+    match = PULL_URL.fullmatch(url)
+    if not match:
+        raise RuntimeError("not a pull request link")
+    owner, repo, number = match.groups()
+    if not system.installed("gh"):
+        raise RuntimeError(GH_MISSING)
+    try:
+        pull = json.loads(run_tool("gh", "pr", "view", number, "-R", f"{owner}/{repo}", "--json", PULL_FIELDS))
+    except RuntimeError as e:
+        if "auth login" in str(e) or "not logged" in str(e).lower() or "HTTP 401" in str(e):
+            GH_LOGIN[:] = [True]
+            raise RuntimeError(GH_LOGGED_OUT) from e
+        raise
+    return {**pull, "name": f"{owner}/{repo}#{number}"}
+
+
+def preview_kind(url: str) -> str | None:
+    """The kind of web preview a link has: "page" for a Confluence page, "pull" for a GitHub pull request, else None."""
+    return "page" if page_id(url) else "pull" if PULL_URL.fullmatch(url) else None
+
+
+def load_preview(email: str, url: str) -> dict[str, Any]:
+    """The data of the web preview of `url`: a Confluence page (needs the API token) or a GitHub pull request (needs
+    `gh`)."""
+    return load_page(email, page_id(url)) if preview_kind(url) == "page" else load_pull(url)

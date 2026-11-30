@@ -1,6 +1,6 @@
 # jira-rex
 
-Jira in a floating [Rex](https://www.superlogical.com/rex/docs/installation) window. Press one key to show it over your work, and press it again to hide it. Hidden, it keeps running, so it comes back at once, the way you left it.
+Jira in a floating [Rex](https://www.superlogical.com/rex/docs/installation) window. Press one key to show it over your work, and press it again to hide it. Hidden, it keeps running, so it comes back at once, the way you left it. It also runs in any terminal [without Rex](#without-rex).
 
 - **A board and a backlog** for your projects, Jira boards and saved filters, with search, filters and swimlanes.
 - **Change tickets from the keyboard or the mouse:** move, rank, assign, comment, edit and create. Changes show at once and run in the background.
@@ -30,7 +30,7 @@ The board is made for macOS. Linux and Windows support is new and **untested**: 
 
 ## Install
 
-You need [Rex](https://www.superlogical.com/rex/docs/installation) and [Homebrew](https://brew.sh). The board installs everything else the first time you open it (see [First run](#first-run)).
+You need [Rex](https://www.superlogical.com/rex/docs/installation) and [Homebrew](https://brew.sh), or only uv [without Rex](#without-rex). The board installs everything else the first time you open it (see [First run](#first-run)).
 
 ### With Amber
 
@@ -65,6 +65,29 @@ dofile(os.getenv("HOME") .. "/src/jira-rex/rex/lua/jira-rex/init.lua").setup({ p
 ```
 
 Then run `rex config reload`. To update, run `git pull` in the clone and reload the config again.
+
+### Without Rex
+
+You need [uv](https://docs.astral.sh/uv/). Clone the repository, put the script on your PATH, and run `jira-board`:
+
+```sh
+git clone https://github.com/snurre/jira-rex ~/src/jira-rex
+ln -s ~/src/jira-rex/jira_rex/__main__.py ~/.local/bin/jira-board
+```
+
+Set the options in `~/.config/jira-rex/config.toml` (on Windows, `%APPDATA%\jira-rex\config.toml`, or any file named by `JIRA_BOARD_CONFIG`). It takes the options of [Configure](#configure), in TOML:
+
+```toml
+project = "ABC"
+columns = [["Backlog", ["Backlog", "Triage"]], "To Do", "In Dev", "Done"]
+
+# Several projects: one table each.
+# [[projects]]
+# project = "WEB"
+# repo = "~/code/web-service"
+```
+
+The board reads the file only when no `JIRA_BOARD_*` variable is set, so in Rex the plugin's `opts` win. An error in the file stops the board with a message. Without Rex, there are no palette actions, `q` quits the board, and `i` runs the agent in the board's terminal.
 
 ## First run
 
@@ -120,7 +143,7 @@ The plugin adds these actions to the Rex command palette. Bind any of them to a 
 
 ### Coding agents
 
-`i` starts a coding agent on the selected ticket, in a Rex session named after the ticket. By default the agent implements the ticket in a new git worktree, in the folder you set with `repo`. The `agent` option chooses the agent, and `prompt` changes what it is asked to do.
+`i` starts a coding agent on the selected ticket, in a Rex session named after the ticket. Without Rex, it runs in the board's terminal until it ends. By default the agent implements the ticket in a new git worktree, in the folder you set with `repo`. The `agent` option chooses the agent, and `prompt` changes what it is asked to do.
 
 The agent reads the ticket, and anyone who can edit the ticket can write in it. So treat a ticket from someone you do not trust like any other untrusted input to an agent with access to your code. Do not give the agent flags that skip its permission checks for such tickets.
 
@@ -166,7 +189,7 @@ opts = {
 | `visible` | `5` | Number of columns shown at once. `0` shows as many as fit. |
 | `icons` | `"nerd"` | `"nerd"` for Nerd Font icons, `"ascii"` for the first letter of the ticket type. |
 | `labels` | `false` | `true` shows each ticket's labels on its card. |
-| `picker` | `"auto"` | The list that `A` uses: `"tui"` (the board's own, with avatars), `"rex"` (the command palette) or `"auto"`. |
+| `picker` | `"auto"` | The list that `A` uses: `"tui"` (the board's own, with avatars), `"rex"` (the command palette) or `"auto"` (the palette in Rex when the terminal shows no images, else the board's own). |
 | `bounds` | `{ 0.03, 0.05, 0.94, 0.9 }` | Window position and size as `{ x, y, width, height }`, each a fraction of the screen. |
 | `label` | `"Jira"` | Window title. |
 | `key` | `"cmd+shift+j"` | Key that shows and hides the board. `false` sets no key. |
