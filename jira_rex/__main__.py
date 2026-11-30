@@ -11,6 +11,6 @@ import sys
 if not __package__:  # run as a script: import the package from the folder above, not this one
     sys.path[0] = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
-from jira_rex.mainloop import main  # noqa: E402
+from jira_rex.mainloop import main
 
 main()

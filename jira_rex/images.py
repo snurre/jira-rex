@@ -10,16 +10,17 @@ import subprocess
 import sys
 import time
 import zlib
+from typing import Any
 
 from . import cache, system
 
 KITTY: bool = False
 KITTY_QUIET = 2
 PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
-_uploaded = set()
+_uploaded: set[int] = set()
 
 
-def kitty_supported():
+def kitty_supported() -> bool:
     """Asks the terminal whether it speaks the kitty graphics protocol. Runs on a terminal, before curses starts."""
     if sys.platform == "win32" or not (os.isatty(0) and os.isatty(1)):
         return False
@@ -41,15 +42,15 @@ def kitty_supported():
     return b"_Gi=31;OK" in reply
 
 
-def kitty_send(control, payload=b""):
+def kitty_send(control: str, payload: bytes = b"") -> None:
     os.write(1, b"\x1b_G" + control.encode() + b";" + payload + b"\x1b\\")
 
 
-def image_id(path):
-    return int(hashlib.sha1(path.encode()).hexdigest()[:6], 16) + 1
+def image_id(path: str) -> int:
+    return int(hashlib.sha1(path.encode(), usedforsecurity=False).hexdigest()[:6], 16) + 1
 
 
-def kitty_upload(path):
+def kitty_upload(path: str) -> int:
     """Sends a PNG to the terminal once and returns its image id."""
     ident = image_id(path)
     if ident not in _uploaded:
@@ -64,7 +65,7 @@ def kitty_upload(path):
     return ident
 
 
-def kitty_place(path, row, col, cells=(2, 1)):
+def kitty_place(path: str, row: int, col: int, cells: tuple[int, int] = (2, 1)) -> None:
     """Shows the PNG over `cells` (columns, rows) at a screen cell, without moving the cursor."""
     try:
         ident = kitty_upload(path)
@@ -75,19 +76,19 @@ def kitty_place(path, row, col, cells=(2, 1)):
     os.write(1, b"\x1b8")
 
 
-def kitty_clear():
+def kitty_clear() -> None:
     """Removes every image from the screen. The uploaded data stays, so showing one again is cheap."""
     if KITTY:
         kitty_send(f"a=d,d=a,q={KITTY_QUIET}")
 
 
-def avatar_file(person):
+def avatar_file(person: dict[str, Any]) -> str:
     """The cache file of a person's round avatar. The name includes "round", so square avatars from before are not used."""
-    name = hashlib.sha1(f"round:{person['accountId']}".encode()).hexdigest()[:16]
+    name = hashlib.sha1(f"round:{person['accountId']}".encode(), usedforsecurity=False).hexdigest()[:16]
     return os.path.join(cache.cache_dir(), "avatars", name + ".png")
 
 
-def read_bmp(data):
+def read_bmp(data: bytes) -> tuple[int, int, bytes]:
     """The (width, height, RGBA bytes) of a 24- or 32-bit BMP, as `sips -s format bmp` writes it."""
     (offset,) = struct.unpack_from("<I", data, 10)
     header, width, height, _, bits, compression = struct.unpack_from("<IiiHHI", data, 14)
@@ -108,7 +109,7 @@ def read_bmp(data):
     return width, abs(height), bytes(pixels)
 
 
-def round_image(width, height, pixels):
+def round_image(width: int, height: int, pixels: bytes) -> bytes:
     """RGBA `pixels` with the corners cut away to a circle, with a soft edge one pixel wide."""
     radius, out = min(width, height) / 2, bytearray(pixels)
     for y in range(height):
@@ -119,10 +120,10 @@ def round_image(width, height, pixels):
     return bytes(out)
 
 
-def png_bytes(width, height, pixels):
+def png_bytes(width: int, height: int, pixels: bytes) -> bytes:
     """A PNG file of RGBA `pixels`."""
 
-    def chunk(kind, body):
+    def chunk(kind: bytes, body: bytes) -> bytes:
         return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body))
 
     rows = b"".join(b"\0" + pixels[y * width * 4 : (y + 1) * width * 4] for y in range(height))
@@ -130,7 +131,7 @@ def png_bytes(width, height, pixels):
     return PNG_MAGIC + chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b"")
 
 
-def fetch_avatar(person):
+def fetch_avatar(person: dict[str, Any]) -> None:
     """Saves a person's avatar in the cache as a round PNG, 64 pixels wide. Does nothing when it is there already or
     cannot be fetched. If it cannot be made round, a square PNG is saved."""
     path = avatar_file(person)
@@ -142,12 +143,12 @@ def fetch_avatar(person):
         cache.private_dir(os.path.dirname(path))
         # curl, not urllib: Gravatar sends urllib through a proxy that answers 404.
         cmd = ["curl", "-sSL", "--fail", "--max-time", "10", "--proto", "=https", "--proto-redir", "=https", "-o", raw, "--", url]
-        if subprocess.run(cmd, capture_output=True).returncode:
+        if subprocess.run(cmd, capture_output=True, check=False).returncode:
             return
         # sips turns any avatar (Gravatar serves JPEG) into a BMP, which the standard library can read to cut the circle.
         bmp = path + ".bmp"
         sips = ["sips", "-s", "format", "bmp", "-Z", "64", raw, "--out", bmp]  # macOS; elsewhere an avatar stays square
-        if system.is_mac() and shutil.which("sips") and not subprocess.run(sips, capture_output=True).returncode:
+        if system.is_mac() and shutil.which("sips") and not subprocess.run(sips, capture_output=True, check=False).returncode:
             try:
                 with open(bmp, "rb") as f:
                     width, height, pixels = read_bmp(f.read())

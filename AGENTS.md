@@ -125,7 +125,7 @@ If the key works on an empty board, add it to `EMPTY_BOARD_KEYS`.
 
 | Module | Holds |
 | --- | --- |
-| `conf` | Settings from `JIRA_BOARD_*` (`env()`), projects, and constants such as `POLL_MS`. `background()` starts threads. |
+| `conf` | Settings from `JIRA_BOARD_*` (`env()`), projects, and constants such as `POLL_MS`. `background()` starts threads. `Card`, the typed dict of a ticket, and `set_fields()` for a change whose field names are known only at run time. |
 | `system` | What differs between macOS, Linux and Windows: `open_page()`, `copy_text()`, `read_secret()` and `store_secret()`, `lock()`, the editor and the cache folder. |
 | `measure` | Text in screen cells: `text_width()`, `clip()`, `fit()`, `wrap_text()`. |
 | `jira` | `acli`, `rest()`, the API token, the site and the login state, and every load from Jira. |
@@ -133,7 +133,7 @@ If the key works on an empty board, add it to `EMPTY_BOARD_KEYS`.
 | `rexio` | Status reports to Rex, the `rex` command, sessions, and the agent states on cards. |
 | `agents` | The coding agents that `i` starts. |
 | `images` | The kitty graphics protocol and round avatars. |
-| `kanban` | The `Board` class: cards, columns, filters, the overlay of changes in flight. |
+| `kanban` | The `Board` class: cards, columns (`Column`: title, statuses, cards), filters, the overlay of changes in flight. |
 | `paint` | Drawing the board and cards, colours, labels and the card preview. |
 | `popups` | `list_popup()`, `pick_person()`, `ask()`, help, `read_key()` and `idle_work()`. |
 | `adf` | Ticket text: ADF to styled lines, links and ticket keys. |
@@ -160,9 +160,10 @@ A module uses another module's names as `module.name`, never with `from .module 
 ## Style
 
 - `ruff` with line length 140. The post-edit hook formats each file after you edit it.
+- Annotate the parameters and the return type of every function in `jira_rex/` and `scripts/`. The `ANN` rules of `ruff` check this. Tests are exempt. Use `conf.Card` for a card and `curses.window` for a screen. Annotate a board as the string `"kanban.Board"`, with `kanban` under `TYPE_CHECKING` when the module does not import it, because a module must not use another module's names while it is imported. Use `Any` only for JSON from Jira. `ANN401` forbids `Any` on a parameter, so use `object` for data that the function checks itself.
 - Docstrings describe what a function does or returns, in full sentences, for example "The columns of a Jira board as [(title, [status names])]."
 - Comments explain why, not what. Add a comment only when the code alone is not clear.
-- Name things for what they are, also parameters: `screen` (the curses screen), `board` (the `Board` on show), `card` (a card dict), `keypress` (a key code from `getch()`). Short names are fine only for coordinates and sizes (`x`, `y`, `w`, `h`) and for a loop or comprehension variable that is used on the same line.
+- Name things for what they are, also parameters: `screen` (the curses screen), `board` (the `Board` on show), `card` (a `conf.Card`), `keypress` (a key code from `getch()`). Short names are fine only for coordinates and sizes (`x`, `y`, `w`, `h`) and for a loop or comprehension variable that is used on the same line.
 - In a long function, such as `show_details()`, give each value its own name. Never assign a name that the function already uses for something else. For example, in `show_details()` `rows` holds the line numbers on show and `page` the rows per page, so a preview's lines or a page id need other names.
 - Put new code in the module of its topic (see [Modules](#modules)). Add a module only for a new topic, and add classes only with a clear need.
 

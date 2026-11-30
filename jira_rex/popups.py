@@ -1,17 +1,25 @@
 """Popups: lists, people, text input, help, previews, and waiting for keys."""
 
+import contextlib
 import curses
 import os
 import time
+from collections.abc import Callable, Iterable
+from typing import TYPE_CHECKING, Any, Literal, TypeVar, overload
 
 from . import images, mainloop, measure, paint, rexio
+
+if TYPE_CHECKING:
+    from . import kanban
+
+T = TypeVar("T")
 
 CURSES_ERROR = curses.error  # the real class, kept for read_key, because tests replace the curses module with a mock
 IDLE_MS = 500  # how long a popup waits for a key before the board does its idle work
 LIVE_BOARD: list = []  # the board on show, for the idle work while a popup is open
 
 
-def idle_work(board):
+def idle_work(board: "kanban.Board") -> None:
     """What the board does while it waits for a key, also behind a popup: applies the writes and agent states that
     finished, starts a refresh when one is due, looks at the agent sessions and reports its state to Rex. A refresh that
     lands while a popup is open waits until the popup closes, because the popup may hold cards that it would replace."""
@@ -24,7 +32,7 @@ def idle_work(board):
     rexio.report_status(*rexio.board_status(board))
 
 
-def read_key(screen, wide=True):
+def read_key(screen: curses.window, wide: bool = True) -> str | int:
     """Waits for a key in a popup and returns it: a str or a key code from get_wch, or a key code from getch when not
     `wide`. Every IDLE_MS without a key, the board does its idle work, so it never stops refreshing behind a popup."""
     screen.timeout(IDLE_MS)
@@ -39,34 +47,46 @@ def read_key(screen, wide=True):
             idle_work(LIVE_BOARD[0])
 
 
-def popup(h, w, height, width, y, x):
+def popup(h: int, w: int, height: int, width: int, y: int, x: int) -> curses.window:
     """A curses window of `height` by `width` at (y, x), made to fit on an `h` by `w` screen, so that a popup in a tiny
     pane is cut instead of failing: curses cannot make a window that starts off the screen."""
     height, width = max(1, min(height, h)), max(1, min(width, w))
     return curses.newwin(height, width, max(0, min(y, h - height)), max(0, min(x, w - width)))
 
 
-def rule(win, y, width):
+def rule(win: curses.window, y: int, width: int) -> None:
     """The line under a popup's search row, when the popup is tall enough to have one."""
-    try:
+    with contextlib.suppress(CURSES_ERROR):
         win.hline(y, 1, curses.ACS_HLINE, max(width - 2, 0))
-    except CURSES_ERROR:
-        pass
 
 
-def frame_title(text, width):
+def frame_title(text: str, width: int) -> str:
     """`text` as the title in the top border of a popup `width` cells wide, cut with "…" when it does not fit, so it
     never runs past the frame."""
     room = max(width - 6, 1)
     return f" {text if measure.text_width(text) <= room else measure.clip(text, room - 1) + '…'} "
 
 
-def search_options(options, query):
+def search_options(options: list[tuple[str, T]], query: str) -> list[tuple[str, T]]:
     """The (label, value) options whose label fuzzily matches `query`, best first. All of them, in order, without a query."""
     return fuzzy_sort(options, query, lambda option: option[0])
 
 
-def list_popup(screen, title, options, multi=False, chosen=()):
+@overload
+def list_popup(
+    screen: curses.window, title: str, options: list[tuple[str, T]], multi: Literal[False] = False, chosen: Iterable[T] = ()
+) -> T | None: ...
+
+
+@overload
+def list_popup(
+    screen: curses.window, title: str, options: list[tuple[str, T]], multi: Literal[True], chosen: Iterable[T] = ()
+) -> list[T] | None: ...
+
+
+def list_popup(
+    screen: curses.window, title: str, options: list[tuple[str, T]], multi: bool = False, chosen: Iterable[T] = ()
+) -> T | list[T] | None:
     """The list popup that every list on the board uses. Type to search (fuzzy, best match first), move with the arrow
     keys, Ctrl-N/Ctrl-P, Page Up/Down or the mouse wheel. Esc clears the search, and a second Esc cancels.
 
@@ -87,7 +107,7 @@ def list_popup(screen, title, options, multi=False, chosen=()):
             # The size comes from every option, not the matches, so the popup keeps its size while you type and no old frame shows.
             ph = min(max(len(options), 1) + 5, h - 2)
             widest = [measure.text_width(label) + (4 if multi else 0) for label, _ in options]
-            pw = min(max(widest + [measure.text_width(title) + 10, len(hint), 24]) + 4, w - 2)
+            pw = min(max([*widest, measure.text_width(title) + 10, len(hint), 24]) + 4, w - 2)
             y0, x0 = (h - ph) // 2, (w - pw) // 2
             page = max(ph - 5, 1)
             top = max(0, idx - page + 1)
@@ -109,7 +129,7 @@ def list_popup(screen, title, options, multi=False, chosen=()):
                 if multi:
                     return [value for _, value in options if value in ticked]
                 return shown[idx][1] if shown else None
-            elif keypress == "\x1b":
+            if keypress == "\x1b":
                 event = read_mouse(screen)
                 if event is None:
                     if not query:
@@ -149,12 +169,12 @@ def list_popup(screen, title, options, multi=False, chosen=()):
         curses.curs_set(0)
 
 
-def pick(screen, title, options):
+def pick(screen: curses.window, title: str, options: list[tuple[str, T]]) -> T | None:
     """A list popup with one choice: returns the chosen option's value, or None. See `list_popup`."""
     return list_popup(screen, title, options)
 
 
-def fuzzy_score(query, text):
+def fuzzy_score(query: str, text: str) -> int | None:
     """None when `query` is not a subsequence of `text` (ignoring case). Otherwise higher means a better match."""
     haystack, score, pos, previous = text.lower(), 0, 0, -2
     for ch in query.lower():
@@ -168,16 +188,16 @@ def fuzzy_score(query, text):
     return score
 
 
-def fuzzy_sort(items, query, text_of):
+def fuzzy_sort(items: Iterable[T], query: str, text_of: Callable[[T], str]) -> list[T]:
     """The `items` whose text (`text_of(item)`) fuzzily matches `query`, best first, equal ones in their own order. All
     of them, in order, without a query."""
     if not query:
         return list(items)
-    scored = [(fuzzy_score(query, text_of(item)), n, item) for n, item in enumerate(items)]
-    return [item for score, _, item in sorted((t for t in scored if t[0] is not None), key=lambda t: (-t[0], t[1]))]
+    scored = [(score, n, item) for n, item in enumerate(items) if (score := fuzzy_score(query, text_of(item))) is not None]
+    return [item for _, _, item in sorted(scored, key=lambda t: (-t[0], t[1]))]
 
 
-def fuzzy_filter(entries, query):
+def fuzzy_filter(entries: list[dict[str, Any]], query: str) -> list[dict[str, Any]]:
     """The people or board entries that match `query` by name or email, best first."""
     return fuzzy_sort(entries, query, lambda e: f"{e['name']} {e.get('email', '')}")
 
@@ -185,7 +205,13 @@ def fuzzy_filter(entries, query):
 PERSON_ROWS, PERSON_STRIDE, AVATAR_COLS = 3, 4, 6  # rows a person fills, rows per person including the gap, avatar width in cells
 
 
-def pick_person(screen, title, entries, allow_text=True, typed=("Assign to “{}”", "Use this as an email or account ID")):
+def pick_person(
+    screen: curses.window,
+    title: str,
+    entries: list[dict[str, Any]],
+    allow_text: bool = True,
+    typed: tuple[str, str] = ("Assign to “{}”", "Use this as an email or account ID"),
+) -> str | None:
     """Popup for choosing who to assign to (or any other fuzzy list): three rows and an avatar per entry, fuzzy search as
     you type.
 
@@ -237,7 +263,7 @@ def pick_person(screen, title, entries, allow_text=True, typed=("Assign to “{}
             keypress = read_key(screen)
             if keypress in ("\n", "\r"):
                 return shown[idx]["value"] if shown else None
-            elif keypress == "\x1b":
+            if keypress == "\x1b":
                 event = read_mouse(screen)
                 if event is None:
                     if not query:
@@ -275,7 +301,7 @@ def pick_person(screen, title, entries, allow_text=True, typed=("Assign to “{}
             images.kitty_clear()
 
 
-def ask(screen, title, initial=""):
+def ask(screen: curses.window, title: str, initial: str = "") -> str | None:
     """Single-line input popup. Returns the text, or None when cancelled."""
     text = initial
     screen.timeout(-1)
@@ -295,7 +321,7 @@ def ask(screen, title, initial=""):
             keypress = read_key(screen)
             if keypress in ("\n", "\r"):
                 return text.strip()
-            elif keypress == "\x1b":
+            if keypress == "\x1b":
                 if read_mouse(screen) is None:
                     return None
             elif keypress in ("\x7f", "\b", curses.KEY_BACKSPACE):
@@ -308,7 +334,7 @@ def ask(screen, title, initial=""):
         curses.curs_set(0)
 
 
-def help_columns(width, keys=None):
+def help_columns(width: int, keys: list[tuple[str, str]] | None = None) -> list[list[tuple[str, str]]]:
     """A key list (KEYS by default) as columns of rows for the `?` popup: one column, or navigation and actions side by
     side when two columns of `width` cells fit."""
     keys = mainloop.KEYS if keys is None else keys
@@ -316,7 +342,7 @@ def help_columns(width, keys=None):
     return [keys[:split], keys[split + 1 :]] if width else [keys]
 
 
-def show_help(screen, keys=None):
+def show_help(screen: curses.window, keys: list[tuple[str, str]] | None = None) -> None:
     """The `?` popup for the view it opens from: the board's KEYS, or another list such as DETAIL_KEYS. It shows
     navigation and actions side by side when they fit, and scrolls with j/k when they are taller than the window. Any
     other key closes it."""
@@ -356,12 +382,12 @@ def show_help(screen, keys=None):
         return
 
 
-def preview_width(w):
+def preview_width(w: int) -> int:
     """The text width of a hover preview on a screen `w` cells wide."""
     return max(min(56, w - 6), 10)
 
 
-def preview_window(title, rows, x, y, h, w):
+def preview_window(title: str, rows: list[tuple[str, str] | list[tuple[str, str]]], x: int, y: int, h: int, w: int) -> curses.window:
     """A box titled `title` with the (text, style) `rows`, under screen cell (x, y), or above it when there is no room."""
     width = preview_width(w)
     tall, wide = min(len(rows) + 2, h), width + 4
@@ -372,13 +398,13 @@ def preview_window(title, rows, x, y, h, w):
     for n, row in enumerate(rows[: tall - 2]):
         x = 2
         for text, style in row if isinstance(row, list) else [row]:  # a row is one (text, style) or a list of spans
-            text = measure.clip(text, width + 2 - x)
-            paint.put(tip, 1 + n, x, text, paint.style_attr(style))
-            x += measure.text_width(text)
+            shown = measure.clip(text, width + 2 - x)
+            paint.put(tip, 1 + n, x, shown, paint.style_attr(style))
+            x += measure.text_width(shown)
     return tip
 
 
-def read_mouse(screen):
+def read_mouse(screen: curses.window) -> tuple[str, int, int] | None:
     """After an ESC, reads an SGR mouse report (ESC [ < button ; x ; y M|m).
 
     Returns None for a plain Esc, which nothing followed. Otherwise (kind, x, y) with 0-based cells, where kind is press,
@@ -408,7 +434,7 @@ def read_mouse(screen):
     return (kind or "other", x - 1, y - 1)
 
 
-def pick_many(screen, title, options, chosen):
+def pick_many(screen: curses.window, title: str, options: list[tuple[str, T]], chosen: Iterable[T]) -> list[T] | None:
     """A checklist popup: Space or a click ticks a row, Enter applies, Esc cancels. Returns the ticked values in the
     order of `options`, or None when cancelled. No ticked value means no filter. See `list_popup`."""
     return list_popup(screen, title, options, multi=True, chosen=chosen)

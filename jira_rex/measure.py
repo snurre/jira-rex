@@ -3,25 +3,25 @@
 import unicodedata
 
 
-def age(seconds):
+def age(seconds: float) -> str:
     if seconds < 60:
         return f"{int(seconds)}s"
     return f"{int(seconds // 60)}m" if seconds < 3600 else f"{int(seconds // 3600)}h"
 
 
-def cell_width(ch):
+def cell_width(ch: str) -> int:
     """The screen cells that one character takes: 2 for a wide character (such as CJK or most emoji), 0 for a combining mark."""
     if unicodedata.combining(ch):
         return 0
     return 2 if unicodedata.east_asian_width(ch) in "WF" else 1
 
 
-def text_width(text):
+def text_width(text: str) -> int:
     """The screen cells that `text` takes."""
     return sum(map(cell_width, text))
 
 
-def clip(text, width):
+def clip(text: str, width: int) -> str:
     """The longest start of `text` that fits in `width` screen cells."""
     used = 0
     for i, ch in enumerate(text):
@@ -31,7 +31,7 @@ def clip(text, width):
     return text
 
 
-def clip_end(text, width):
+def clip_end(text: str, width: int) -> str:
     """The longest end of `text` that fits in `width` screen cells, for a typed line that is longer than its box."""
     used = 0
     for i in range(len(text) - 1, -1, -1):
@@ -41,13 +41,13 @@ def clip_end(text, width):
     return text
 
 
-def fit(text, width):
+def fit(text: str, width: int) -> str:
     """`text` clipped to `width` screen cells and padded with spaces to fill them."""
     text = clip(text, width)
     return text + " " * max(width - text_width(text), 0)
 
 
-def wrap_text(text, width):
+def wrap_text(text: str, width: int) -> list[str]:
     """Wraps `text` at spaces into lines no wider than `width` screen cells. A word longer than a line is cut."""
     width = max(width, 1)
     lines, line = [], ""
@@ -58,15 +58,16 @@ def wrap_text(text, width):
             continue
         if line:
             lines.append(line)
-        while text_width(word) > width:
-            part = clip(word, width) or word[0]
+        remaining = word
+        while text_width(remaining) > width:
+            part = clip(remaining, width) or remaining[0]
             lines.append(part)
-            word = word[len(part) :]
-        line = word
-    return lines + [line] if line else lines
+            remaining = remaining[len(part) :]
+        line = remaining
+    return [*lines, line] if line else lines
 
 
-def size_text(size):
+def size_text(size: float) -> str:
     """A file size such as "13 KB"."""
     for unit in ("bytes", "KB", "MB"):
         if size < 1024 or unit == "MB":

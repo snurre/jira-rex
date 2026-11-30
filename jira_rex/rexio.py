@@ -1,18 +1,24 @@
 """Rex integration: status reports, the rex command and the agent sessions on cards."""
 
 import base64
+import contextlib
 import json
 import os
 import re
 import shutil
+from collections.abc import Iterable
+from typing import TYPE_CHECKING, Any
 
 from . import conf, jira, onboarding
+
+if TYPE_CHECKING:
+    from . import kanban
 
 STATUS: bool = False  # set when the board runs in a Rex terminal; it then reports its state with OSC 7501
 _status = [None]  # the last state reported, so a report goes out only when it changes
 
 
-def status_report(state, msg="", kind=""):
+def status_report(state: str, msg: str = "", kind: str = "") -> bytes:
     """The OSC 7501 escape sequence that tells Rex what the board is doing: idle, working, blocked (waiting on the user,
     `kind` such as auth) or error, with a one-line `msg`. See Rex's Program Status Protocol."""
     text = " ".join(re.sub(r"[\x00-\x1f\x7f-\x9f]", " ", msg).split())[:200]
@@ -24,18 +30,16 @@ def status_report(state, msg="", kind=""):
     return b"\x1b]7501;" + ":".join(pairs).encode() + b"\x1b\\"
 
 
-def report_status(state, msg="", kind=""):
+def report_status(state: str, msg: str = "", kind: str = "") -> None:
     """Tells Rex the board's state, when it changed since the last report. Does nothing outside a Rex terminal."""
     if not STATUS or _status[0] == (state, msg, kind):
         return
     _status[0] = (state, msg, kind)
-    try:
+    with contextlib.suppress(OSError):
         os.write(1, status_report(state, msg, kind))
-    except OSError:
-        pass
 
 
-def board_status(board):
+def board_status(board: "kanban.Board") -> tuple[str, str, str]:
     """The state the board reports to Rex, as (state, msg, kind): working while it loads or Jira works on a card, blocked
     when a login is needed, error when the last refresh failed, else idle."""
     if board.busy:
@@ -52,7 +56,7 @@ def board_status(board):
     return "idle", "", ""
 
 
-def rex_binary():
+def rex_binary() -> str:
     """The rex command: from PATH, else from REX_BIN_DIR, which Rex sets in its terminals but does not put on PATH."""
     found = shutil.which("rex")
     if found:
@@ -61,11 +65,11 @@ def rex_binary():
     return candidate if os.environ.get("REX_BIN_DIR") and os.access(candidate, os.X_OK) else "rex"
 
 
-def rex(*args):
+def rex(*args: str) -> str:
     return jira.run_tool(rex_binary(), *args)
 
 
-def select_session(session_id):
+def select_session(session_id: str) -> None:
     """Shows Rex session `session_id` in the Rex app. Raises RuntimeError, KeyError or ValueError when Rex cannot."""
     scope = ["-s", os.environ["REX_BLOCK"]] if "REX_BLOCK" in os.environ else []
     clients = json.loads(rex("client", "ls", "--json", *scope))["clients"]
@@ -74,7 +78,7 @@ def select_session(session_id):
         rex("-C", app, "do", "session.select", f"session_id={session_id}")
 
 
-def palette_items(entries):
+def palette_items(entries: list[dict[str, Any]]) -> list[dict[str, str]]:
     """The entries as rex.ui.pick items."""
     items = []
     for e in entries:
@@ -89,7 +93,7 @@ def palette_items(entries):
     return items
 
 
-def rex_pick(title, items, allow_other=False):
+def rex_pick(title: str, items: list[dict[str, str]], allow_other: bool = False) -> str | dict[str, str] | None:
     """Asks in the Rex command palette, through the plugin's jira_pick action.
 
     Returns the chosen id, {"text": ...} for typed text, or None when cancelled. Raises RuntimeError when Rex cannot ask.
@@ -111,14 +115,14 @@ AGENTS_EVERY = 8  # seconds between looks at the agent sessions of the tickets o
 STATE_RANK = {"blocked": 4, "error": 3, "working": 2, "done": 1, "idle": 0}  # the state that matters most wins
 
 
-def agent_state(records):
+def agent_state(records: list[dict[str, Any]]) -> str:
     """The state of an agent session, from the program_status records of its terminals: the one that matters most
     (blocked, error, working, done, idle), or "open" when no program reported one."""
-    states = [r.get("state") for r in records if r.get("state") in STATE_RANK]
+    states = [r["state"] for r in records if r.get("state") in STATE_RANK]
     return max(states, key=STATE_RANK.__getitem__) if states else "open"
 
 
-def look_at_agents(keys):
+def look_at_agents(keys: Iterable[str]) -> dict[str, str]:
     """The agent sessions of the tickets `keys`, as {key: state}: Rex sessions and tabs labelled with the ticket key in
     lower case, and the state their programs report to Rex (Program Status Protocol)."""
     wanted = {k.lower(): k for k in keys}
@@ -131,27 +135,23 @@ def look_at_agents(keys):
         records = []
         for one in blocks:
             args = json.dumps({"block_id": one, "method": "program_status", "args": {}})
-            try:
+            with contextlib.suppress(RuntimeError, ValueError):  # a block that is not a terminal has no program status
                 records += json.loads(rex("api", "call", "-s", scope, "block.method", args)).get("records") or []
-            except (RuntimeError, ValueError):
-                pass  # a block that is not a terminal has no program status
         state = agent_state(records)
         key = wanted[label]
         found[key] = max(found.get(key, state), state, key=lambda state: STATE_RANK.get(state, -1))
     return found
 
 
-def start_agent_look(board, now):
+def start_agent_look(board: "kanban.Board", now: float) -> None:
     """Looks at the agent sessions of the cards in the background, every AGENTS_EVERY seconds, inside Rex only."""
     if not os.environ.get("REX_BLOCK") or now - board.agents_at < AGENTS_EVERY or not board.cards:
         return
     board.agents_at = now
     keys = [c["key"] for c in board.cards]
 
-    def work():
-        try:
+    def work() -> None:
+        with contextlib.suppress(RuntimeError, ValueError, KeyError):  # no rex, or Rex did not answer: keep the marks from the last look
             board.agents_pending = look_at_agents(keys)
-        except (RuntimeError, ValueError, KeyError):
-            pass  # no rex, or Rex did not answer: keep the marks from the last look
 
     conf.background(work)

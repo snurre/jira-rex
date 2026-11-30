@@ -7,11 +7,15 @@ import os
 import re
 import shutil
 import subprocess
+from typing import TYPE_CHECKING
 
 from . import cache, jira, paint, system
 
+if TYPE_CHECKING:
+    from . import kanban
 
-def switch_login():
+
+def switch_login() -> None:
     """After a login: forgets the login state (reset_login), and clears the cache when the login is to another Jira
     site, so that the board never shows one site's cards, tickets or project keys for another."""
     before = jira._site[0] if jira._site else os.environ.get("JIRA_BOARD_SITE", "")
@@ -24,7 +28,7 @@ def switch_login():
         cache.clear_cache()
 
 
-def login():
+def login() -> int:
     """Stores an API token in the Keychain and checks that Jira accepts it.
 
     The token goes through `security -i` on stdin: the `-w` prompt of `security` is a password prompt
@@ -61,7 +65,7 @@ def login():
     return 0
 
 
-def auth_kind(message):
+def auth_kind(message: str) -> str | None:
     """Which login an error message asks for: "acli" when acli is logged out, "token" when the API token is missing or
     rejected, else None."""
     text = message.lower()
@@ -70,7 +74,7 @@ def auth_kind(message):
     return "acli" if "unauthorized" in text or "auth login" in text else None
 
 
-def check_login():
+def check_login() -> str | None:
     """ "acli" when acli is not logged in, else None. Some acli errors, such as "failed to fetch work item details", do not
     say that the login is the cause, so this asks acli directly."""
     try:
@@ -80,7 +84,7 @@ def check_login():
     return None
 
 
-TOKEN_PAGE = "https://id.atlassian.com/manage-profile/security/api-tokens"
+TOKEN_PAGE = "https://id.atlassian.com/manage-profile/security/api-tokens"  # noqa: S105 (a web address)
 LOGINS = {
     "brew": ("Get Homebrew", "The board installs its tools with Homebrew. Opens https://brew.sh"),
     "install-acli": ("Install acli and log in", "Installs acli, Atlassian's command-line tool, with Homebrew, then logs in to Jira"),
@@ -90,12 +94,12 @@ LOGINS = {
 }
 
 
-def installed(tool):
+def installed(tool: str) -> bool:
     """Whether `tool` is on PATH. The Rex plugin puts Homebrew's folders on PATH."""
     return shutil.which(tool) is not None
 
 
-def setup_step(kind):
+def setup_step(kind: str) -> bool:
     """Runs setup step `kind` of LOGINS in the terminal and returns whether it worked. The installs use Homebrew, and
     each one goes on to the login that the tool needs, so one choice gets a tool ready."""
     if kind in ("install-acli", "gh") and not system.is_mac() and not (kind == "gh" and installed("gh")):
@@ -110,23 +114,23 @@ def setup_step(kind):
     if kind == "install-acli":
         for cmd in (["brew", "tap", "atlassian/homebrew-acli"], ["brew", "install", "acli"]):
             print("$ " + " ".join(cmd))
-            if subprocess.run(cmd).returncode:
+            if subprocess.run(cmd, check=False).returncode:
                 return False
         kind = "acli"
     if kind == "acli":
         print("$ acli jira auth login --web")
-        return subprocess.run(["acli", "jira", "auth", "login", "--web"]).returncode == 0
+        return subprocess.run(["acli", "jira", "auth", "login", "--web"], check=False).returncode == 0
     if kind == "gh":
         if not installed("gh"):
             print("$ brew install gh")
-            if subprocess.run(["brew", "install", "gh"]).returncode:
+            if subprocess.run(["brew", "install", "gh"], check=False).returncode:
                 return False
         print("$ gh auth login")
-        return subprocess.run(["gh", "auth", "login"]).returncode == 0
+        return subprocess.run(["gh", "auth", "login"], check=False).returncode == 0
     return login() == 0
 
 
-def run_login(screen, kind):
+def run_login(screen: curses.window, kind: str) -> bool:
     """Leaves curses to run setup step `kind` (an install or a login, see LOGINS) in the terminal. Returns whether it
     worked."""
     curses.endwin()
@@ -145,7 +149,7 @@ def run_login(screen, kind):
     return ok
 
 
-def needed_logins(board, auth=None):
+def needed_logins(board: "kanban.Board", auth: str | None = None) -> list[tuple[str, bool]]:
     """The setup steps the board list offers, as (kind, optional): getting acli when it is missing (alone, as nothing
     works without it); else `auth`, the login the last error asks for and the acli login when acli is logged out; then
     the API token when the Keychain has none, and gh when it is missing. The token and gh are optional, so they come
@@ -164,7 +168,7 @@ def needed_logins(board, auth=None):
     return needed
 
 
-def login_entry(kind):
+def login_entry(kind: str) -> dict[str, str]:
     """The board list's entry that runs setup step `kind` (see LOGINS). With gh installed, its step only logs in."""
     name, detail = LOGINS[kind]
     if kind in ("install-acli", "gh") and not system.is_mac() and not (kind == "gh" and installed("gh")):

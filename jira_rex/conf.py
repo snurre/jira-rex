@@ -4,6 +4,8 @@ import json
 import os
 import re
 import threading
+from collections.abc import Callable
+from typing import Any, NotRequired, TypedDict, cast
 
 from . import system
 
@@ -11,20 +13,43 @@ os.environ["PATH"] = os.pathsep.join([*system.tool_folders(), os.environ.get("PA
 os.environ.setdefault("ESCDELAY", "25")
 
 
-ACTIVE = {}  # settings of the project on show, by upper-case name. They win over the JIRA_BOARD_* variables.
+class Card(TypedDict):
+    """A ticket as the board holds it. `group` is the sprint or backlog it was loaded from."""
+
+    key: str
+    summary: str
+    status: str
+    category: str
+    assignee: dict[str, Any] | None
+    type: str
+    subtask: bool
+    priority: str | None
+    labels: list[str]
+    parent: dict[str, str] | None
+    group: NotRequired[str]
 
 
-def env(name, default=""):
+def set_fields(card: Card, fields: dict[str, Any]) -> None:
+    """Sets `fields` (values by card field name) on `card`. For changes that name their fields at run time."""
+    cast("dict[str, Any]", card).update(fields)
+
+
+Settings = dict[str, Any]  # one project's settings by upper-case name
+
+ACTIVE: Settings = {}  # settings of the project on show, by upper-case name. They win over the JIRA_BOARD_* variables.
+
+
+def env(name: str, default: str = "") -> str:
     return str(ACTIVE.get(name) or "").strip() or os.environ.get(f"JIRA_BOARD_{name}", "").strip() or default
 
 
 PROJECT = REPO = DEFAULT_TYPE = DONE_DAYS = ""
 DONE = ["Done"]
 PROJECTS = [{}]  # one settings dict per project the board can switch between
-CURRENT = 0  # index into PROJECTS of the project on show
+CURRENT: int = 0  # index into PROJECTS of the project on show
 
 
-def use_project(cfg):
+def use_project(cfg: Settings) -> None:
     """Makes `cfg` (settings by upper-case name) the settings of the project on show."""
     global PROJECT, DONE, REPO, DEFAULT_TYPE, DONE_DAYS
     ACTIVE.clear()
@@ -36,7 +61,7 @@ def use_project(cfg):
     DONE_DAYS = env("DONE_DAYS") if env("DONE_DAYS").isdigit() else ""
 
 
-def parse_projects(text):
+def parse_projects(text: str) -> list[Settings]:
     """JIRA_BOARD_PROJECTS: a JSON list of per-project settings. One empty entry, meaning the plain variables, when unset."""
     try:
         entries = [{str(k).upper(): str(v) for k, v in e.items()} for e in json.loads(text)] if text else []
@@ -45,7 +70,7 @@ def parse_projects(text):
     return entries or [{}]
 
 
-def project_name(cfg):
+def project_name(cfg: Settings) -> str:
     return cfg.get("NAME") or cfg.get("PROJECT") or os.environ.get("JIRA_BOARD_PROJECT", "").strip() or "board"
 
 
@@ -62,7 +87,7 @@ SHOW_LABELS = env("LABELS").lower() in ("1", "true", "yes", "on")  # labels on t
 PICKER = env("PICKER", "auto")
 
 
-def parse_visible(text):
+def parse_visible(text: str) -> int:
     """Columns shown at once: a number, where 0 means as many as fit. Default 5."""
     return int(text) if text.isdigit() else 5
 
@@ -70,7 +95,7 @@ def parse_visible(text):
 VISIBLE = parse_visible(env("VISIBLE"))
 
 
-def parse_refresh(text):
+def parse_refresh(text: str) -> int:
     """Seconds between automatic refreshes: a number, where 0 turns them off. Default 120."""
     return int(text) if text.isdigit() else 120
 
@@ -78,7 +103,7 @@ def parse_refresh(text):
 REFRESH = parse_refresh(env("REFRESH"))
 
 
-def jql():
+def jql() -> str:
     if env("JQL"):
         query = env("JQL")
     elif PROJECT and DONE_DAYS:
@@ -90,7 +115,7 @@ def jql():
     return query if "order by" in query.lower() else query + " ORDER BY Rank ASC"
 
 
-def backlog_jql():
+def backlog_jql() -> str:
     """The query of the backlog view: JIRA_BOARD_BACKLOG_JQL, else the project's open issues that the board query leaves out."""
     if env("BACKLOG_JQL"):
         query = env("BACKLOG_JQL")
@@ -103,7 +128,7 @@ def backlog_jql():
     return query if "order by" in query.lower() else query + " ORDER BY Rank ASC"
 
 
-def parse_columns(text):
+def parse_columns(text: str) -> list[tuple[str, list[str]]]:
     """Parses "Title:Status,Status|Title" into [(title, [statuses])]; a bare title is a column holding the status of that name."""
     columns = []
     for part in filter(None, (p.strip() for p in text.split("|"))):
@@ -122,7 +147,7 @@ CACHE_VERSION = 2
 HOVER_DELAY = 0.15  # seconds the mouse rests on a ticket link before its preview shows
 
 
-def background(work):
+def background(work: Callable[[], object]) -> threading.Thread:
     """Runs `work` in a daemon thread. The tests replace this to run it at once."""
     thread = threading.Thread(target=work, daemon=True)
     thread.start()

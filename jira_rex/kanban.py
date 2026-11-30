@@ -5,14 +5,25 @@ import json
 import os
 import threading
 import time
+from collections.abc import Collection
 from concurrent.futures import ThreadPoolExecutor
+from typing import Any, NamedTuple
 
 from . import cache, conf, images, jira
+
+
+class Column(NamedTuple):
+    """A column of the board: its title, the statuses it holds and the cards it shows."""
+
+    title: str
+    statuses: list[str]
+    cards: list[conf.Card]
+
 
 LANES = ["", "epic", "assignee"]  # what `s` cycles through: no swimlanes, by epic, by assignee
 
 
-def card_signature(card):
+def card_signature(card: conf.Card) -> tuple[Any, ...]:
     """What a refresh compares to tell that a card changed: its status, assignee, summary, priority, labels and epic."""
     return (
         card["status"],
@@ -24,13 +35,13 @@ def card_signature(card):
     )
 
 
-def changed_keys(before, after):
+def changed_keys(before: list[conf.Card], after: list[conf.Card]) -> set[str]:
     """The keys of the cards in `after` that are new or changed since `before`."""
     old = {c["key"]: card_signature(c) for c in before}
     return {c["key"] for c in after if old.get(c["key"]) != card_signature(c)}
 
 
-def derived_columns(cards):
+def derived_columns(cards: list[conf.Card]) -> list[tuple[str, list[str]]]:
     """One column per status found, to do before in progress, then by name. A fallback for when no columns are configured."""
     seen = {c["status"]: c["category"] for c in cards}
     return [(s, [s]) for s in sorted(seen, key=lambda status: (conf.CATEGORY_ORDER.get(seen[status], 1), status))]
@@ -39,19 +50,17 @@ def derived_columns(cards):
 OVERLAY_SECONDS = 30  # how long a confirmed move or assignment wins over what a refresh says
 
 
-def with_overlay(cards, overlay, busy, now):
+def with_overlay(cards: list[conf.Card], overlay: dict[str, dict[str, Any]], busy: dict[str, str], now: float) -> list[conf.Card]:
     """`cards` from a refresh, with the fields of `overlay` laid over them: for cards Jira is still moving or assigning
     (`busy`), and for OVERLAY_SECONDS after Jira confirmed. Removes the entries that expired from `overlay`."""
     for key in [k for k, o in overlay.items() if k not in busy and o.get("until", 0) < now]:
         del overlay[key]
     for card in cards:
-        for field, value in (overlay.get(card["key"]) or {}).items():
-            if field != "until":
-                card[field] = value
+        conf.set_fields(card, {field: value for field, value in (overlay.get(card["key"]) or {}).items() if field != "until"})
     return cards
 
 
-def wip_state(count, limit):
+def wip_state(count: int, limit: list[int | None] | None) -> str:
     """ "over" when `count` is above the column's maximum, "under" when below its minimum, else ""."""
     low, high = (limit or [None, None])[:2]
     if high is not None and count > high:
@@ -59,7 +68,7 @@ def wip_state(count, limit):
     return "under" if low is not None and count < low else ""
 
 
-def days_left(end, today=None):
+def days_left(end: str, today: datetime.date | None = None) -> int | None:
     """Whole days from `today` (a date, default now) to `end` (YYYY-MM-DD), or None when `end` is not a date."""
     try:
         return (datetime.date.fromisoformat(end) - (today or datetime.date.today())).days
@@ -68,7 +77,7 @@ def days_left(end, today=None):
 
 
 class Board:
-    def __init__(self, me="", columns=None, backlog=False):
+    def __init__(self, me: str = "", columns: list[tuple[str, list[str]]] | None = None, backlog: bool = False) -> None:
         self.cards = []
         self.flat = backlog
         self.sibling = None
@@ -115,7 +124,7 @@ class Board:
         self.wanted = ""  # a card to select after the first refresh, from the view saved when the board last closed
         self.saved_view = None  # the view as last saved, so it is written only when it changes
         self.facets = {}
-        self.lanes = ""
+        self.lanes: str = ""
         self.lane_top = 0
         self.search = ""
         self.ci = 0
@@ -133,7 +142,7 @@ class Board:
         self.hover_drawn = False  # whether the preview of the hovered card is on the screen
         self.moved = False  # whether the last input was only a mouse move
 
-    def start_fetch(self, note="Refreshing…", keep=False):
+    def start_fetch(self, note: str = "Refreshing…", keep: bool = False) -> None:
         """Refreshes in the background. Does nothing while a refresh is already running, or when no project is set.
 
         `note` shows on the status line while the refresh runs, and the refresh clears it when it lands. With `keep`, the
@@ -147,7 +156,7 @@ class Board:
         self.snapshot = json.dumps(self.cards)
         self.msg, self.fetch_note = note, None if keep else note
 
-        def work():
+        def work() -> None:
             try:
                 self.pending = ("ok", jira.fetch_all(self.me, self.query, self.own_columns, self.board_id, self.backlog_id))
             except Exception as e:
@@ -156,12 +165,12 @@ class Board:
         self.worker = threading.Thread(target=work, daemon=True)
         self.worker.start()
 
-    def start_people(self):
+    def start_people(self) -> None:
         """Loads the people a ticket can be assigned to in the background. Does nothing while a load is running."""
         if self.people_worker or not self.project:
             return
 
-        def work():
+        def work() -> None:
             try:
                 self.people_pending = ("ok", jira.load_assignable(self.me or jira.my_email(), self.project))
             except Exception as e:
@@ -170,20 +179,20 @@ class Board:
         self.people_worker = threading.Thread(target=work, daemon=True)
         self.people_worker.start()
 
-    def start_avatars(self):
+    def start_avatars(self) -> None:
         """Downloads the avatars of everyone known into the cache, in the background, when the terminal can show images."""
         if not images.KITTY or (self.avatar_worker and self.avatar_worker.is_alive()):
             return
         people = {p["accountId"]: p for p in [*(self.assignable or []), *(c["assignee"] for c in self.cards if c["assignee"])]}
 
-        def work():
+        def work() -> None:
             with ThreadPoolExecutor(max_workers=6) as pool:
                 list(pool.map(images.fetch_avatar, people.values()))
 
         self.avatar_worker = threading.Thread(target=work, daemon=True)
         self.avatar_worker.start()
 
-    def apply_finished(self):
+    def apply_finished(self) -> bool:
         """Applies the moves and assignments that Jira finished: sets the outcome on the cards on show (a refresh may have
         replaced them meanwhile), puts back what failed, records the undo and says what happened. Returns whether any
         finished."""
@@ -252,7 +261,7 @@ class Board:
                 self.msg = f"{prefix}{label} assigned to {target}"
         return True
 
-    def poll(self):
+    def poll(self) -> bool:
         """Applies finished background work: moves and assignments, people, and refreshes. Returns True when something
         changed."""
         changed = self.apply_finished()
@@ -304,7 +313,7 @@ class Board:
         self.start_avatars()
         return True
 
-    def save_cache(self):
+    def save_cache(self) -> None:
         self.saved = json.dumps(self.cards)
         state = {
             "v": conf.CACHE_VERSION,
@@ -326,7 +335,7 @@ class Board:
         except OSError:
             pass
 
-    def load_cache(self):
+    def load_cache(self) -> bool:
         """Fills the board from the last refresh. Returns False when there is no usable cache."""
         try:
             with open(self.cache_file) as f:
@@ -343,14 +352,14 @@ class Board:
         self.saved = json.dumps(self.cards)
         return True
 
-    def at(self, x, y):
+    def at(self, x: int, y: int) -> tuple[int, int | None] | None:
         """Returns (column, card row or None) under the screen cell, or None."""
         for x0, x1, y0, y1, ci, row in reversed(self.hits):
             if x0 <= x < x1 and y0 <= y < y1:
                 return ci, row
         return None
 
-    def matches(self, card):
+    def matches(self, card: conf.Card) -> bool:
         """Whether `card` passes the search (every word in its key, summary or assignee, ignoring case) and the filters
         (`facets`: assignee, type, priority, label, epic). A filter with several values lets a card through when it has
         any of them, such as Mine or Unassigned; different filters must all let it through."""
@@ -364,14 +373,14 @@ class Board:
                 return False
         return True
 
-    def lane(self, card):
+    def lane(self, card: conf.Card) -> str:
         """The swimlane of `card` when swimlanes are on: its epic (parent) or its assignee."""
         if self.lanes == "epic":
             p = card.get("parent")
             return f"{p['key']}  {p['summary']}" if p else "No epic"
         return (card["assignee"] or {}).get("displayName") or "Unassigned"
 
-    def lane_order(self):
+    def lane_order(self) -> list[str]:
         """The swimlanes in board order. Epics come in the rank order of their first card, people by name. The lane of cards
         without an epic or an assignee comes last."""
         names = list(dict.fromkeys(self.lane(c) for c in self.cards if self.matches(c)))
@@ -379,7 +388,7 @@ class Board:
         names = sorted(names, key=str.lower) if self.lanes == "assignee" else names
         return [n for n in names if n != rest] + ([rest] if rest in names else [])
 
-    def wip(self, title, statuses):
+    def wip(self, title: str, statuses: list[str]) -> tuple[str, str]:
         """The WIP limit text of a column, such as "max 3", and its state: "over", "under" or ""."""
         limit = (self.limits.get("columns") or {}).get(title)
         if not limit:
@@ -389,60 +398,60 @@ class Board:
         text = " ".join(x for x in (f"min {low}" if low is not None else "", f"max {high}" if high is not None else "") if x)
         return text, wip_state(count, limit)
 
-    def identity(self):
+    def identity(self) -> set[str]:
         """What identifies the user on a card: their account ID, and their email for when the ID is not known yet."""
         return {x for x in (self.account_id, self.me) if x}
 
-    def who(self):
+    def who(self) -> str:
         """Whose cards the board shows, for the header: Everyone, or the chosen people joined with +, such as Mine + Unassigned."""
         return " + ".join(facet_label(self, "assignee", v) for v in self.facets.get("assignee") or []) or "Everyone"
 
-    def order(self):
+    def order(self) -> list[str]:
         """Every status in board order, finished ones last. The backlog uses the order of the board it belongs to."""
         layout = [*((self.sibling.layout if self.sibling else None) or []), *(self.layout or [])]
         return list(dict.fromkeys([s for _, statuses in layout for s in statuses] + conf.DONE))
 
-    def columns(self):
+    def columns(self) -> list[Column]:
         if self.flat:
             shown = [c for c in self.cards if self.matches(c)]
             seen = list(dict.fromkeys(c["status"] for c in shown))
             rank = {status: i for i, status in enumerate(self.order())}
-            return [["Backlog", sorted(seen, key=lambda status: rank.get(status, len(rank))), shown]] if shown or self.fetched else []
-        cols = [[title, statuses, []] for title, statuses in self.layout or []]
-        by_status = {s: col for col in cols for s in col[1]}
+            return [Column("Backlog", sorted(seen, key=lambda status: rank.get(status, len(rank))), shown)] if shown or self.fetched else []
+        cols = [Column(title, statuses, []) for title, statuses in self.layout or []]
+        by_status = {s: col for col in cols for s in col.statuses}
         for card in (c for c in self.cards if self.matches(c)):
             col = by_status.get(card["status"])
             if col is None:
                 if card["status"] in conf.DONE:
                     continue
-                col = [card["status"], [card["status"]], []]
+                col = Column(card["status"], [card["status"]], [])
                 cols.append(col)
                 by_status[card["status"]] = col
-            col[2].append(card)
+            col.cards.append(card)
         if self.lanes:
             rank = {name: i for i, name in enumerate(self.lane_order())}
             for col in cols:
-                col[2].sort(key=lambda card: rank.get(self.lane(card), len(rank)))
+                col.cards.sort(key=lambda card: rank.get(self.lane(card), len(rank)))
         return cols
 
-    def current(self):
+    def current(self) -> conf.Card | None:
         cols = self.columns()
         if not cols:
             return None
         self.ci = min(self.ci, len(cols) - 1)
-        items = cols[self.ci][2]
+        items = cols[self.ci].cards
         return items[min(self.row.get(self.ci, 0), len(items) - 1)] if items else None
 
-    def select(self, key):
+    def select(self, key: str) -> bool:
         """Selects the card with `key`. Returns whether the board shows it."""
         for i, col in enumerate(self.columns()):
-            for j, card in enumerate(col[2]):
+            for j, card in enumerate(col.cards):
                 if card["key"] == key:
                     self.ci, self.row[i] = i, j
                     return True
         return False
 
-    def view_state(self):
+    def view_state(self) -> dict[str, Any]:
         """What makes the board look the same when it opens again: the selected card, the first column in view, the
         filters, the search and the swimlanes."""
         current = self.current()
@@ -454,14 +463,14 @@ class Board:
             "lanes": self.lanes,
         }
 
-    def apply_view(self, state):
+    def apply_view(self, state: object) -> None:
         """Restores a view saved by `view_state`. A selected card that the cards loaded so far do not have is selected
         after the first refresh, if it has it then."""
         if not isinstance(state, dict):
             return
         self.facets = facets_from(state)
         self.search = state.get("search") or ""
-        self.lanes = state.get("lanes") if state.get("lanes") in LANES and not self.flat else ""
+        self.lanes = state.get("lanes", "") if state.get("lanes") in LANES and not self.flat else ""
         self.h0 = state.get("h0") or 0
         key = state.get("key") or ""
         if key and not self.select(key):
@@ -469,13 +478,13 @@ class Board:
         self.saved_view = self.view_state()
 
 
-def targets(board, card):
+def targets(board: Board, card: conf.Card) -> list[conf.Card]:
     """The cards an action changes: every marked card (`x`) when some are marked, else `card`."""
     marked = [card for card in board.cards if card["key"] in board.marked]
     return marked or [card]
 
 
-def busy_names(cards):
+def busy_names(cards: list[conf.Card]) -> str:
     """The keys of `cards` for a message: one key, a few, or a count."""
     keys = [c["key"] for c in cards]
     return ", ".join(keys) if len(keys) < 4 else f"{len(keys)} tickets"
@@ -485,7 +494,7 @@ NONE = ""  # a filter value: a card without a label or an epic
 FACETS = {"assignee": "Assignee", "type": "Type", "priority": "Priority", "label": "Label", "epic": "Epic"}
 
 
-def facets_from(state):
+def facets_from(state: dict[str, Any]) -> dict[str, list[str]]:
     """The filters of a saved view as {kind: [values]}. Reads views saved before filters took several values too: a
     single value per kind, and the assignee filter on its own under "filt"."""
     facets = {}
@@ -499,7 +508,7 @@ def facets_from(state):
     return facets
 
 
-def facet_values(card, kind, me=()):
+def facet_values(card: conf.Card, kind: str, me: Collection[str] = ()) -> list[str]:
     """The values `card` has for a filter kind: "me" or "unassigned" and its assignee's account ID, its type, its
     priority, its labels or its epic's key. `me` holds what identifies the user (`Board.identity`), for "me"."""
     if kind == "assignee":
@@ -507,32 +516,34 @@ def facet_values(card, kind, me=()):
         if not a:
             return ["unassigned"]
         mine = bool(set(me) & {a.get("accountId"), a.get("emailAddress")} - {None, ""})
-        return [a.get("accountId"), *(["me"] if mine else [])]
+        return [a.get("accountId", ""), *(["me"] if mine else [])]
     if kind == "type":
         return [card["type"]]
     if kind == "priority":
-        return [card["priority"]] if card.get("priority") else []
+        priority = card.get("priority")
+        return [priority] if priority else []
     if kind == "label":
         return list(card.get("labels") or [])
-    return [card["parent"]["key"]] if card.get("parent") else []
+    parent = card.get("parent")
+    return [parent["key"]] if parent else []
 
 
-def facet_label(board, kind, value):
+def facet_label(board: Board, kind: str, value: str) -> str:
     """How a filter value reads: Mine, Unassigned or a person's name; an epic as its key and summary; a missing label or
     epic as "no label" or "no epic"."""
     if kind == "assignee":
         if value in ("me", "unassigned"):
             return {"me": "Mine", "unassigned": "Unassigned"}[value]
-        return next((c["assignee"]["displayName"] for c in board.cards if (c["assignee"] or {}).get("accountId") == value), value)
+        return next((person["displayName"] for c in board.cards if (person := c["assignee"]) and person.get("accountId") == value), value)
     if value == NONE:
         return f"no {FACETS[kind].lower()}"
     if kind == "epic":
-        summary = next((c["parent"]["summary"] for c in board.cards if (c.get("parent") or {}).get("key") == value), "")
+        summary = next((parent["summary"] for c in board.cards if (parent := c.get("parent")) and parent.get("key") == value), "")
         return f"{value}  {summary}".strip()
     return value
 
 
-def facet_options(board, kind):
+def facet_options(board: Board, kind: str) -> list[tuple[str, str]]:
     """The rows of one filter's checklist as (label, value), each with its card count. For the assignee: Mine,
     Unassigned, then everyone on the board by name. For the others: each value, most cards first, then "none" when some
     cards have no value."""
@@ -543,7 +554,7 @@ def facet_options(board, kind):
         for v in values:
             counts[v] = counts.get(v, 0) + 1
     if kind == "assignee":
-        mine = {c["assignee"].get("accountId") for c in board.cards if "me" in facet_values(c, "assignee", board.identity())}
+        mine = {(c["assignee"] or {}).get("accountId") for c in board.cards if "me" in facet_values(c, "assignee", board.identity())}
         # "Mine" already stands for the user, so their own name is left out of the people.
         others = (v for v in counts if v not in ("me", "unassigned") and v not in mine)
         people = sorted(others, key=lambda v: facet_label(board, kind, v).lower())

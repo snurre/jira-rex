@@ -1,5 +1,6 @@
 """Files in the cache folder: saved boards, tickets, views, the board lock and pruning."""
 
+import contextlib
 import hashlib
 import json
 import os
@@ -7,20 +8,21 @@ import re
 import shutil
 import time
 import traceback
+from typing import Any, TextIO
 
 from . import adf, conf, rexio, system
 
-_lock = []  # the open board.lock while this process holds it
+_lock: list[TextIO] = []  # the open board.lock while this process holds it
 
 
-def take_board_lock():
+def take_board_lock() -> tuple[bool, str]:
     """Makes this process the only board, with a lock on board.lock in the cache. Returns (True, "") when it got the lock,
     else (False, the Rex session of the board that holds it, or ""). Two boards would overwrite each other's views."""
     path = os.path.join(cache_dir(), "board.lock")
     try:
         private_dir()
         os.chmod(cache_dir(), 0o700)  # ticket text is private: no other user may read the cache
-        handle = open(path, "a+")
+        handle = open(path, "a+")  # noqa: SIM115 (the open handle holds the lock)
     except OSError:
         return True, ""  # no cache folder to lock in: run anyway
     try:
@@ -35,10 +37,8 @@ def take_board_lock():
         return False, session
     session = ""
     if os.environ.get("REX_BLOCK"):
-        try:
+        with contextlib.suppress(RuntimeError, ValueError):
             session = json.loads(rexio.rex("whoami", "--json")).get("session_id", "")
-        except (RuntimeError, ValueError):
-            pass
     handle.seek(0)
     handle.truncate()
     handle.write(json.dumps({"pid": os.getpid(), "session": session}))
@@ -50,7 +50,7 @@ def take_board_lock():
 CACHE_DAYS = 30  # days a saved ticket, avatar, board file, view or board setting stays in the cache without use
 
 
-def prune_cache(now=None, days=CACHE_DAYS, tickets=500, avatars=500, attachments=50):
+def prune_cache(now: float | None = None, days: int = CACHE_DAYS, tickets: int = 500, avatars: int = 500, attachments: int = 50) -> int:
     """Removes what the cache no longer needs: saved tickets, avatars, attachments and board files not used for `days`,
     the oldest tickets, avatars and attachments beyond their counts, and the temporary files of writes that a crash cut
     short.
@@ -59,7 +59,7 @@ def prune_cache(now=None, days=CACHE_DAYS, tickets=500, avatars=500, attachments
     now = time.time() if now is None else now
     removed = 0
 
-    def files(folder, pattern):
+    def files(folder: str, pattern: str) -> list[tuple[float, str]]:
         try:
             names = os.listdir(folder)
         except OSError:
@@ -86,13 +86,16 @@ def prune_cache(now=None, days=CACHE_DAYS, tickets=500, avatars=500, attachments
     return removed
 
 
-def crash_log():
+def crash_log() -> str:
     """Writes the current exception to error.log in the cache folder, with the time, and returns its path. Keeps the
     last 50 KB, so the file cannot grow without end."""
     path = os.path.join(cache_dir(), "error.log")
     try:
         private_dir()
-        old = open(path).read() if os.path.exists(path) else ""
+        old = ""
+        if os.path.exists(path):
+            with open(path) as f:
+                old = f.read()
         with open(path, "w") as f:
             f.write((old + f"\n--- {time.strftime('%Y-%m-%d %H:%M:%S')}\n{traceback.format_exc()}")[-50_000:])
     except OSError:
@@ -100,11 +103,11 @@ def crash_log():
     return path
 
 
-def cache_dir():
+def cache_dir() -> str:
     return os.path.join(system.cache_base(), "jira-rex")
 
 
-def private_dir(path=None):
+def private_dir(path: str | None = None) -> None:
     """Makes `path`, a folder in the cache (the cache folder itself by default), readable only by the user, because the
     cache holds ticket text. Raises OSError when it cannot."""
     os.makedirs(cache_dir(), mode=0o700, exist_ok=True)
@@ -112,14 +115,16 @@ def private_dir(path=None):
         os.makedirs(path, mode=0o700, exist_ok=True)
 
 
-def cache_path(query=None):
+def cache_path(query: str | None = None) -> str:
     """One cache file per site and query, so projects and boards with different settings do not share state."""
     return os.path.join(
-        cache_dir(), hashlib.sha1((conf.env("SITE") + (conf.jql() if query is None else query)).encode()).hexdigest()[:12] + ".json"
+        cache_dir(),
+        hashlib.sha1((conf.env("SITE") + (conf.jql() if query is None else query)).encode(), usedforsecurity=False).hexdigest()[:12]
+        + ".json",
     )
 
 
-def read_settings():
+def read_settings() -> dict[str, Any]:
     """The board's own saved choices, such as the agent used last (settings.json in the cache)."""
     try:
         with open(os.path.join(cache_dir(), "settings.json")) as f:
@@ -129,7 +134,7 @@ def read_settings():
     return data if isinstance(data, dict) else {}
 
 
-def write_settings(**changes):
+def write_settings(**changes: object) -> None:
     path = os.path.join(cache_dir(), "settings.json")
     try:
         private_dir()
@@ -140,12 +145,12 @@ def write_settings(**changes):
         pass
 
 
-def ticket_file(key):
+def ticket_file(key: str) -> str | None:
     """Where the details view saves a ticket. None for a key that is not a ticket key, so no other path is ever used."""
     return os.path.join(cache_dir(), "tickets", f"{key}.json") if adf.TICKET_KEY.fullmatch(key) else None
 
 
-def read_ticket(key):
+def read_ticket(key: str) -> tuple[dict[str, Any], float] | None:
     """A ticket the details view saved, as (issue, when it was fetched), or None."""
     path = ticket_file(key)
     try:
@@ -156,7 +161,7 @@ def read_ticket(key):
         return None
 
 
-def write_ticket(key, issue):
+def write_ticket(key: str, issue: dict[str, Any]) -> None:
     """Saves a ticket for the details view, so it shows at once the next time it opens."""
     path = ticket_file(key)
     if not path:
@@ -170,7 +175,7 @@ def write_ticket(key, issue):
         pass
 
 
-def clear_cache():
+def clear_cache() -> int:
     """Removes everything the board saved: cards, tickets, views, board list and settings, avatars and the last project.
 
     Returns the number of files removed. Only the board's own directory is touched, never the rest of the cache directory.
@@ -191,10 +196,8 @@ def clear_cache():
         if os.path.isdir(path) and not os.path.islink(path):
             shutil.rmtree(path, ignore_errors=True)
         else:
-            try:
+            with contextlib.suppress(OSError):
                 os.remove(path)
-            except OSError:
-                pass
     try:
         private_dir(directory)
         with open(os.path.join(directory, "cleared"), "w") as f:
@@ -204,7 +207,7 @@ def clear_cache():
     return count
 
 
-def clear_marker():
+def clear_marker() -> int:
     """Changes whenever the cache is cleared, so a board that is open can tell and forget what it holds in memory."""
     try:
         return os.stat(os.path.join(cache_dir(), "cleared")).st_mtime_ns
@@ -216,7 +219,7 @@ BOARDS_TTL = 600  # seconds a saved board list counts as fresh
 SETTINGS_TTL = 86400  # seconds the saved settings of a board count as fresh
 
 
-def read_boards_cache():
+def read_boards_cache() -> dict[str, Any]:
     """The saved board list and board settings, shared by every project. Empty when there is none."""
     try:
         with open(os.path.join(cache_dir(), "boards.json")) as f:
@@ -226,7 +229,7 @@ def read_boards_cache():
     return data if isinstance(data, dict) and data.get("v") == conf.CACHE_VERSION else {}
 
 
-def write_boards_cache(data):
+def write_boards_cache(data: dict[str, Any]) -> None:
     path = os.path.join(cache_dir(), "boards.json")
     try:
         private_dir(os.path.dirname(path))
@@ -237,7 +240,7 @@ def write_boards_cache(data):
         pass
 
 
-def read_views():
+def read_views() -> dict[str, Any]:
     """The saved view of every board, by the name of its cache file. See `Board.view_state`."""
     try:
         with open(os.path.join(cache_dir(), "views.json")) as f:
@@ -247,11 +250,11 @@ def read_views():
     return data if isinstance(data, dict) else {}
 
 
-def request_file():
+def request_file() -> str:
     return os.path.join(cache_dir(), "request.json")
 
 
-def take_request():
+def take_request() -> dict[str, Any] | None:
     """A request from a palette action of the Rex plugin, such as {"open": "ABC-1"}, or None. Reading it removes it."""
     try:
         with open(request_file()) as f:

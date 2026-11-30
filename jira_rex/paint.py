@@ -1,14 +1,17 @@
 """Drawing the board, the cards and their colours."""
 
+import contextlib
 import curses
+import datetime
 import os
 import time
 import zlib
+from typing import Any
 
 from . import agents, conf, kanban, measure, popups, previews
 
 
-def visible_columns(total, width, wanted):
+def visible_columns(total: int, width: int, wanted: int) -> int:
     """How many columns to show: `wanted` when set, else as many as fit at MIN_COL each. Never fewer than MIN_WIDTH wide."""
     fit = max(1, width // (conf.MIN_WIDTH if wanted else conf.MIN_COL))
     return max(1, min(total, wanted or fit, fit))
@@ -29,24 +32,22 @@ MOUSE_ON = b"\033[?1000h\033[?1002h\033[?1003h\033[?1006h"
 MOUSE_OFF = b"\033[?1006l\033[?1003l\033[?1002l\033[?1000l"
 
 
-def put(screen, y, x, text, attr=0):
-    try:
+def put(screen: curses.window, y: int, x: int, text: str, attr: int = 0) -> None:
+    with contextlib.suppress(curses.error):
         screen.addstr(y, x, text, attr)
-    except curses.error:
-        pass
 
 
-def summary_lines(card, width):
+def summary_lines(card: conf.Card, width: int) -> list[str]:
     return measure.wrap_text(card["summary"], width) or [""]
 
 
-def card_height(card, width):
+def card_height(card: conf.Card, width: int) -> int:
     """Rows a card takes: the key line, the whole title, the labels (with the labels option), the assignee and a blank
     row."""
     return len(summary_lines(card, width)) + 3 + (1 if conf.SHOW_LABELS and card.get("labels") else 0)
 
 
-def scroll_offset(heights, sel, off, avail):
+def scroll_offset(heights: list[int], sel: int, off: int, avail: int) -> int:
     """The first card to draw so that card `sel` is fully visible. Keeps `off` when it already is."""
     off = min(off, sel)
     while off < sel and sum(heights[off : sel + 1]) > avail:
@@ -54,14 +55,14 @@ def scroll_offset(heights, sel, off, avail):
     return off
 
 
-def project_tabs(backlog=False):
+def project_tabs(backlog: bool = False) -> str:
     """The name of the project on show, for the header. Empty with a single project, unless the backlog is on show."""
     if len(conf.PROJECTS) < 2 and not backlog:
         return ""
     return f"{conf.project_name(conf.PROJECTS[conf.CURRENT])}{' backlog' if backlog else ''}  ▸ "
 
 
-def scroll_marks(off, end, total):
+def scroll_marks(off: int, end: int, total: int) -> str:
     """Arrows for a column header: ▲n cards above the view, ▼n below. Empty when the column fits."""
     return " ".join(m for m in (f"▲{off}" if off else "", f"▼{total - end}" if end < total else "") if m)
 
@@ -69,17 +70,17 @@ def scroll_marks(off, end, total):
 SPINNER = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
 
 
-def spinner(now):
+def spinner(now: float) -> str:
     """The frame of the throbber at time `now`."""
     return SPINNER[int(now * 10) % len(SPINNER)]
 
 
-def loading_text(board, now):
+def loading_text(board: "kanban.Board", now: float) -> str:
     """The throbber of a board that is fetching with nothing to show yet, neither cached nor refreshed. Else empty."""
     return spinner(now) if board.worker and not board.fetched else ""
 
 
-def draw_loading(screen, board, h, w):
+def draw_loading(screen: curses.window, board: "kanban.Board", h: int, w: int) -> bool:
     """Centres the spinner on the screen while the first load runs."""
     text = loading_text(board, time.monotonic())
     if text:
@@ -87,7 +88,7 @@ def draw_loading(screen, board, h, w):
     return bool(text)
 
 
-def draw_list(screen, board, column, h, w):
+def draw_list(screen: curses.window, board: "kanban.Board", column: "kanban.Column", h: int, w: int) -> None:
     """The backlog: one row per issue, with a heading above the first row of each group (a sprint, then the backlog)."""
     _, _, items = column
     counts = {}
@@ -149,7 +150,19 @@ def draw_list(screen, board, column, h, w):
     put(screen, 2, 0, label.ljust(w - 1 - len(marks)) + marks, curses.A_REVERSE)
 
 
-def draw_card(screen, card, x, y, width, attr, tag="", marked=False, changed=False, busy="", agent=""):
+def draw_card(
+    screen: curses.window,
+    card: conf.Card,
+    x: int,
+    y: int,
+    width: int,
+    attr: int,
+    tag: str = "",
+    marked: bool = False,
+    changed: bool = False,
+    busy: str = "",
+    agent: str = "",
+) -> None:
     """Draws one card at (x, y): type icon, key, priority, the whole summary and the assignee. A marked card shows a green
     ✓ instead of its type icon, and a card that a refresh changed shows a yellow ● after its key. While Jira moves the
     card (`busy` "move") or changes it ("update"), a spinner turns after its key; while Jira assigns it ("assign"), in
@@ -194,7 +207,7 @@ def draw_card(screen, card, x, y, width, attr, tag="", marked=False, changed=Fal
             lx += measure.text_width(text)
 
 
-def sprint_text(sprints, today=None):
+def sprint_text(sprints: list[dict[str, Any]], today: datetime.date | None = None) -> str:
     """The sprint line under the header: each active sprint's name, the days left and its goal. Empty without sprints."""
     parts = []
     for sp in sprints:
@@ -204,7 +217,7 @@ def sprint_text(sprints, today=None):
     return "   ".join(parts)
 
 
-def column_title(board, title, statuses, items, room, marks):
+def column_title(board: "kanban.Board", title: str, statuses: list[str], items: list[conf.Card], room: int, marks: str) -> tuple[str, int]:
     """The column title with its card count and WIP limit, and its attribute: red over the maximum, yellow under the minimum."""
     limit, state = board.wip(title, statuses)
     label = measure.clip(f" {title} ({len(items)}){f' · {limit}' if limit else ''}", room - len(marks) - (1 if marks else 0))
@@ -212,7 +225,9 @@ def column_title(board, title, statuses, items, room, marks):
     return measure.fit(label, room - len(marks)) + marks, color
 
 
-def lane_layout(board, cols, first, count, width):
+def lane_layout(
+    board: "kanban.Board", cols: list["kanban.Column"], first: int, count: int, width: int
+) -> list[tuple[str, int, int, dict[int, list[tuple[int, conf.Card, int]]]]]:
     """The rows of the swimlanes over the visible columns: [(lane, top, height, {column: [(row, card, top)]})]. A lane has a
     title row, then as many rows as its tallest column needs."""
     order = board.lane_order()
@@ -221,7 +236,7 @@ def lane_layout(board, cols, first, count, width):
         cells, tallest = {}, 0
         for idx in range(first, first + count):
             cy, placed = y + 1, []
-            for row, card in enumerate(cols[idx][2]):
+            for row, card in enumerate(cols[idx].cards):
                 if board.lane(card) == lane:
                     placed.append((row, card, cy))
                     cy += card_height(card, width)
@@ -232,7 +247,7 @@ def lane_layout(board, cols, first, count, width):
     return layout
 
 
-def draw_lanes(screen, board, cols, nvis, cw, h, w):
+def draw_lanes(screen: curses.window, board: "kanban.Board", cols: list["kanban.Column"], nvis: int, cw: int, h: int, w: int) -> str:
     """The board in swimlanes: a title row for each lane across all columns, its cards below in their columns. One
     scroll moves all lanes and keeps the selected card in view."""
     width, top, bottom = cw - 3, 4, h - 2
@@ -254,7 +269,7 @@ def draw_lanes(screen, board, cols, nvis, cw, h, w):
     for lane, y, _, cells in layout:
         ly = top + y - board.lane_top
         if top <= ly < bottom:
-            count = sum(1 for col in cols for card in col[2] if board.lane(card) == lane)  # every column, also the ones out of view
+            count = sum(1 for col in cols for card in col.cards if board.lane(card) == lane)  # every column, also the ones out of view
             put(screen, ly, 0, f" ▾ {lane} ({count})"[: w - 1].ljust(w - 1), curses.color_pair(5) | curses.A_BOLD | curses.A_UNDERLINE)
         for idx, placed in cells.items():
             x = (idx - board.h0) * cw
@@ -263,7 +278,7 @@ def draw_lanes(screen, board, cols, nvis, cw, h, w):
                 if sy < top or sy + height > bottom:
                     continue
                 board.hits.append((x, x + cw, sy, sy + height, idx, row))
-                tag = f" [{card['status']}]" if len(cols[idx][1]) > 1 else ""
+                tag = f" [{card['status']}]" if len(cols[idx].statuses) > 1 else ""
                 attr = curses.A_REVERSE if idx == board.ci and row == board.row.get(idx, 0) else 0
                 draw_card(
                     screen,
@@ -285,7 +300,7 @@ SYNC: bool = False  # set when the board runs in a terminal; the markers below t
 SYNC_ON, SYNC_OFF = b"\x1b[?2026h", b"\x1b[?2026l"  # synchronized output: the terminal shows the frame only when it is complete
 
 
-def show(*windows):
+def show(*windows: curses.window) -> None:
     """Puts `windows` on the screen in one update, in this order, so a popup never flickers over the board under it.
 
     Each window is prepared with noutrefresh and the screen changes once, in a synchronized-output frame. A terminal
@@ -302,7 +317,7 @@ def show(*windows):
             os.write(1, SYNC_OFF)
 
 
-def help_line(w, updated=""):
+def help_line(w: int, updated: str = "") -> str:
     """The bottom line, `w` cells wide: the key help, cut after the last whole entry that fits, and `updated` (how old
     the data is) at the right, at least two spaces away."""
     room = w - 1 - (len(updated) + 2 if updated else 0)
@@ -310,7 +325,7 @@ def help_line(w, updated=""):
     return (keys.ljust(room) + ("  " + updated if updated else ""))[: max(w - 1, 0)]
 
 
-def draw(screen, board, flush=True):
+def draw(screen: curses.window, board: "kanban.Board", flush: bool = True) -> None:
     """Draws the board. With `flush` false it only prepares the screen, for a popup that is drawn over it; the popup's
     `show` call then puts both on the screen at once."""
     screen.erase()
@@ -340,7 +355,7 @@ def draw(screen, board, flush=True):
     search = f" · /{board.search}" if board.search else ""
     lanes = f" · lanes by {board.lanes}" if board.lanes and not board.flat else ""
     busy = f" · {spinner(time.monotonic())}" if board.worker else ""
-    header = f" {project_tabs(board.flat)}{board.who()}{facets}{search}{lanes} · {sum(len(c[2]) for c in cols)} open{busy}"
+    header = f" {project_tabs(board.flat)}{board.who()}{facets}{search}{lanes} · {sum(len(col.cards) for col in cols)} open{busy}"
     room = w - 1 - (len(span) + 1 if len(cols) > nvis else 0)
     put(screen, 0, 0, measure.clip(header, max(room, 0)), curses.color_pair(1) | curses.A_BOLD)
     if not board.flat and board.sprints:
@@ -408,12 +423,12 @@ LABEL_PAIR = 16  # the first curses colour pair of the label colours
 LABEL_COLORS: list[int] = []  # the colour pairs of the labels, set when curses starts
 
 
-def label_style(label):
+def label_style(label: str) -> str:
     """The style of a label: a colour picked from its name, so a label has the same colour everywhere."""
     return f"label{zlib.crc32(label.encode()) % len(LABEL_PALETTE)}"
 
 
-def label_spans(labels, width):
+def label_spans(labels: list[str], width: int) -> list[tuple[str, str]]:
     """The labels as coloured spans in at most `width` cells, with "+N" for the labels that do not fit."""
     spans, used = [], 0
     for n, label in enumerate(labels):
@@ -434,7 +449,7 @@ LOZENGE_COLORS = {"neutral": "", "purple": "magenta", "blue": "blue", "red": "re
 PANEL_COLORS = {"info": "blue", "note": "magenta", "success": "green", "tip": "green", "warning": "yellow", "error": "red"}
 
 
-def style_attr(style):
+def style_attr(style: str) -> int:
     """The curses attribute of a style such as "bold red". Needs curses to be started, for the colours."""
     attrs = {
         "bold": curses.A_BOLD,
@@ -455,28 +470,28 @@ def style_attr(style):
     return value
 
 
-def lozenge(text, color=""):
+def lozenge(text: str, color: str = "") -> tuple[str, str]:
     """A span that draws `text` in capitals on a coloured background, like Jira's status lozenges."""
     return (NBSP + text.upper().replace(" ", NBSP) + NBSP, f"lozenge {color}".strip())
 
 
-def status_lozenge(status):
+def status_lozenge(status: dict[str, Any] | None) -> tuple[str, str]:
     """The lozenge of a Jira status, coloured by its category: blue in progress, green done."""
     status = status or {}
     return lozenge(status.get("name") or "", STATUS_COLORS.get((status.get("statusCategory") or {}).get("key"), ""))
 
 
-def hover_resting(board, now):
+def hover_resting(board: "kanban.Board", now: float) -> bool:
     """Whether the mouse has rested on a card long enough for its preview."""
     return board.hover is not None and now - board.hover[3] >= conf.HOVER_DELAY
 
 
-def board_tip(board, h, w):
+def board_tip(board: "kanban.Board", h: int, w: int) -> curses.window | None:
     """The preview window of the card under the mouse, or None."""
-    if not hover_resting(board, time.monotonic()):
+    if board.hover is None or not hover_resting(board, time.monotonic()):
         return None
     key, x, y, _ = board.hover
-    card = next((c for col in board.columns() for c in col[2] if c["key"] == key), None)
+    card = next((c for col in board.columns() for c in col.cards if c["key"] == key), None)
     if card is None:
         return None
     return popups.preview_window(key, previews.board_preview_lines(card, board.hover_issue, popups.preview_width(w)), x, y, h, w)

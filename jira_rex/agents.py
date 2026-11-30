@@ -1,17 +1,22 @@
 """Coding agents that `i` starts on a ticket."""
 
+import curses
 import json
 import os
 import re
 import shlex
 import shutil
+from typing import TYPE_CHECKING
 
 from . import cache, conf, paint, popups, rexio
+
+if TYPE_CHECKING:
+    from . import kanban
 
 AGENT_MARKS = {"working": ("", 6), "blocked": ("?", 1), "error": ("!", 2), "done": ("✓", 4), "idle": ("◆", 5), "open": ("◆", 5)}
 
 
-def agent_mark(state, now):
+def agent_mark(state: str, now: float) -> tuple[str, int]:
     """The mark of a card whose ticket has an agent session, as (glyph, colour pair): a spinner while the agent works,
     ? when it waits for you, ! after an error, ✓ when it is done, ◆ when it is open and says nothing. ("", 0) without
     a session."""
@@ -31,12 +36,12 @@ AGENT_TOOLS = {
 }
 
 
-def agent_setting():
+def agent_setting() -> str:
     """The agent option: "auto" (the default), the name of a known agent, or a command."""
     return conf.env("AGENT") or "auto"
 
 
-def agent_argv(agent, prompt):
+def agent_argv(agent: str, prompt: str) -> list[str]:
     """The command that starts `agent` (a known name or a command) with `prompt`. A command gets the prompt where it says
     {prompt}, else as its last argument."""
     words = list(AGENT_TOOLS[agent][1]) if agent in AGENT_TOOLS else shlex.split(agent)
@@ -45,17 +50,17 @@ def agent_argv(agent, prompt):
     return [w.replace("{prompt}", prompt) for w in words]
 
 
-def agent_label(agent):
+def agent_label(agent: str) -> str:
     """How an agent reads in messages and as the name of its window: the label of a known agent, else its program."""
     return AGENT_TOOLS[agent][0] if agent in AGENT_TOOLS else os.path.basename(shlex.split(agent)[0]) if agent.strip() else "agent"
 
 
-def installed_agents():
+def installed_agents() -> list[str]:
     """The known agents whose program is installed, in the order of AGENT_TOOLS."""
     return [name for name, (_, argv) in AGENT_TOOLS.items() if shutil.which(argv[0])]
 
 
-def choose_agent(screen, board):
+def choose_agent(screen: curses.window, board: "kanban.Board") -> str | None:
     """The agent `i` starts. The `agent` option when it names one; with "auto", the one installed agent, or, with several,
     the one chosen from a list that starts with the agent used last. Returns None when there is none or it is cancelled."""
     setting = agent_setting()
@@ -75,13 +80,13 @@ def choose_agent(screen, board):
     return chosen
 
 
-def agent_prompt(card, extra=""):
+def agent_prompt(card: conf.Card, extra: str = "") -> str:
     """The prompt for the agent of ticket `card`, from the prompt option, with extra instructions after it."""
     prompt = conf.PROMPT.replace("{key}", card["key"]).replace("{summary}", card["summary"]).replace("{branch}", branch_name(card))
     return f"{prompt}\n\nAdditional instructions: {extra}" if extra else prompt
 
 
-def start_agent(screen, board, card):
+def start_agent(screen: curses.window, board: "kanban.Board", card: conf.Card) -> None:
     """`i`: switches to the agent session of the ticket, a Rex session (or, with agent_layout "tab", a tab) named after
     it. Starts it first when there is none: it asks which agent when that is not settled, then for optional extra
     instructions."""
@@ -122,7 +127,7 @@ def start_agent(screen, board, card):
         board.msg = f"Agent session for {card['key']} failed: {e}"
 
 
-def branch_name(card):
+def branch_name(card: conf.Card) -> str:
     """A git branch name for a ticket: its key and summary in lower case, joined by hyphens, such as abc-12-fix-the-login."""
     slug = re.sub(r"[^a-z0-9]+", "-", card["summary"].lower()).strip("-")[:50].rstrip("-")
     return f"{card['key'].lower()}-{slug}" if slug else card["key"].lower()

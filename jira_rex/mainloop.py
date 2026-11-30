@@ -1,5 +1,6 @@
 """Keys, the mouse and the main loop."""
 
+import contextlib
 import curses
 import json
 import locale
@@ -7,6 +8,7 @@ import os
 import sys
 import time
 import traceback
+from typing import Any, cast
 
 from . import actions, adf, agents, cache, conf, details, images, jira, kanban, navigate, onboarding, paint, popups, rexio
 
@@ -48,11 +50,11 @@ KEYS = [
 ]
 
 
-def mouse(screen, board, kind, x, y):
+def mouse(screen: curses.window, board: "kanban.Board", kind: str, x: int, y: int) -> None:
     if kind == "move":
         board.moved = True
         target = board.at(x, y)
-        items = board.columns()[target[0]][2] if target and target[1] is not None else []
+        items = board.columns()[target[0]].cards if target and target[1] is not None else []
         key = items[target[1]]["key"] if target and target[1] is not None and target[1] < len(items) else None
         if key is None:
             board.hover = None
@@ -78,18 +80,18 @@ def mouse(screen, board, kind, x, y):
     ci, row = target
     board.ci = ci
     if kind in ("up", "down"):
-        n = len(board.columns()[ci][2])
+        n = len(board.columns()[ci].cards)
         board.row[ci] = min(max(board.row.get(ci, 0) + (1 if kind == "down" else -1), 0), max(n - 1, 0))
     else:
         board.press = None
         if row is not None:
             board.row[ci] = row
-            card = board.current()
+            card = cast("conf.Card", board.current())
             board.press = (card, ci)
             now = time.monotonic()
             if board.last_click[0] == card["key"] and now - board.last_click[1] < conf.DOUBLE_CLICK:
                 board.press, board.last_click = None, ("", 0.0)  # the popup takes the release; no drag after it
-                details.show_details(screen, board, card)  # a double-click opens the card, as Enter does
+                details.show_details(screen, board, card["key"])  # a double-click opens the card, as Enter does
                 return
             board.last_click = (card["key"], now)
 
@@ -105,7 +107,7 @@ TICKET_KEYS = CHANGING_KEYS | {ord(ch) for ch in "yuoi"}
 EMPTY_BOARD_KEYS = {ord(ch) for ch in "rf/NU?bpq"} | {9, curses.KEY_BTAB, 27}
 
 
-def handle_request(screen, board, boards, request):
+def handle_request(screen: curses.window, board: "kanban.Board", boards: "navigate.OpenBoards", request: dict[str, Any]) -> "kanban.Board":
     """Acts on a palette request: "select" selects a card (after the first refresh, when it is not loaded yet), "open"
     opens a ticket in the details view, also one that is not on the board, and "new" starts a new ticket. Returns the
     board on show."""
@@ -116,33 +118,33 @@ def handle_request(screen, board, boards, request):
     if key and not board.select(key):
         board.wanted = key
     if request.get("open"):
-        details.show_details(screen, board, next((c for c in board.cards if c["key"] == key), {"key": key}))
+        details.show_details(screen, board, key)
     elif request.get("new"):
         actions.create_ticket(screen, board)
     return board
 
 
-def animating(board):
+def animating(board: "kanban.Board") -> bool:
     """Whether something on the board moves on its own: a spinner for a refresh, a card Jira works on, or the first load.
     A working agent's spinner turns with the redraw once a second: agents can work for hours, also while the board is
     hidden, and drawing the board 7 times a second all that time costs too much."""
     return bool(board.worker or board.busy)
 
 
-def should_draw(dirty, board, now, drawn_at):
+def should_draw(dirty: bool, board: "kanban.Board", now: float, drawn_at: float) -> bool:
     """Whether the main loop draws this time: after a change (`dirty`), while something moves, and once a second for the
     age of the data. Drawing 7 times a second with nothing to show costs time on a large board."""
     return dirty or animating(board) or now - drawn_at >= 1.0 or (paint.hover_resting(board, now) and not board.hover_drawn)
 
 
-def due_for_refresh(board, now):
+def due_for_refresh(board: "kanban.Board", now: float) -> bool:
     """Whether the board on show should refresh by itself: REFRESH seconds after its last refresh or try."""
     return bool(
         conf.REFRESH and board.query and board.fetched and not board.worker and now - max(board.fetched, board.tried) >= conf.REFRESH
     )
 
 
-def ticket_action(screen, board, card, many, keypress):
+def ticket_action(screen: curses.window, board: "kanban.Board", card: conf.Card, many: list[conf.Card], keypress: int) -> bool:
     """The keys that act on a ticket, the same on the board and in the details view: copy (y, u), open in the browser (o),
     start the agent (i), and the uppercase keys that change it in Jira. `many` is what M, A, P, T, S, H and L change: the
     marked cards on the board, or just `card`. Returns whether `keypress` is one of these keys.
@@ -218,20 +220,20 @@ def ticket_action(screen, board, card, many, keypress):
     return True
 
 
-def handle_key(screen, board, boards, keypress):
+def handle_key(screen: curses.window, board: "kanban.Board", boards: "navigate.OpenBoards", keypress: int) -> "kanban.Board | None":
     """Applies `keypress` (a key code from getch) to `board`, drawn on the curses `screen`. `boards` holds the boards
     made so far, by project index (and (index, "backlog") for a backlog). Returns the board on show, which the keys
     `b`, `p`, Tab and the board list can change, or None when the key closes the board."""
     cols = board.columns()
     if not cols and keypress not in EMPTY_BOARD_KEYS:
         return board
-    items = cols[min(board.ci, len(cols) - 1)][2] if cols else []
+    items = cols[min(board.ci, len(cols) - 1)].cards if cols else []
     card = board.current()
     many = kanban.targets(board, card) if card else []
     # Lowercase keys: select, filter and views. Nothing here changes Jira.
     if keypress == ord("q"):
         return None
-    elif keypress == 27:
+    if keypress == 27:
         event = popups.read_mouse(screen)
         if event is not None:
             mouse(screen, board, *event)
@@ -282,7 +284,7 @@ def handle_key(screen, board, boards, keypress):
         board.marked ^= {card["key"]}
         board.msg = f"{len(board.marked)} marked · M A P T S H L act on all of them · Esc clears" if board.marked else "No cards marked"
     elif keypress in (10, 13, ord("v"), ord(" ")):
-        details.show_details(screen, board, card)
+        details.show_details(screen, board, card["key"])
     elif keypress in (ord("J"), ord("K"), SHIFT_DOWN, SHIFT_UP):
         step = 1 if keypress in (ord("J"), SHIFT_DOWN) else -1
         at = items.index(card) + step
@@ -298,7 +300,7 @@ def handle_key(screen, board, boards, keypress):
     return board
 
 
-def run(screen):
+def run(screen: curses.window) -> None:
     curses.curs_set(0)
     curses.use_default_colors()
     for pair, color in enumerate(
@@ -313,11 +315,11 @@ def run(screen):
         1,
     ):
         curses.init_pair(pair, color, -1)
-    if curses.COLORS >= 256 and curses.COLOR_PAIRS > paint.LABEL_PAIR + len(paint.LABEL_PALETTE):
+    if curses.COLORS >= 256 and paint.LABEL_PAIR + len(paint.LABEL_PALETTE) < curses.COLOR_PAIRS:
         for n, color in enumerate(paint.LABEL_PALETTE):
             curses.init_pair(paint.LABEL_PAIR + n, color, -1)
         paint.LABEL_COLORS[:] = [paint.LABEL_PAIR + n for n in range(len(paint.LABEL_PALETTE))]
-    boards = {}
+    boards: navigate.OpenBoards = {}
     configured = [dict(cfg) for cfg in conf.PROJECTS]
     first_run = not os.path.exists(os.path.join(cache.cache_dir(), "last-project"))
     conf.background(cache.prune_cache)
@@ -384,7 +386,7 @@ def run(screen):
             dirty, before.hover = True, None
 
 
-def main():
+def main() -> None:
     """Runs a subcommand (login, my-tickets, clear-cache), or the board."""
     if sys.argv[1:] == ["login"]:
         sys.exit(onboarding.login())
@@ -422,10 +424,8 @@ def main():
         last = traceback.format_exc().splitlines()[-1]
         rexio.report_status("error", f"The board stopped: {last}"[:200])
         print(f"\nThe board stopped because of an error. The details are in {log}.\n{last}")
-        try:
+        with contextlib.suppress(EOFError, KeyboardInterrupt):
             input("Press Enter to close.")
-        except (EOFError, KeyboardInterrupt):
-            pass
         sys.exit(3)  # tells the plugin's start step that the error was shown already
     finally:
         os.write(1, paint.MOUSE_OFF)

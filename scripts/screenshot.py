@@ -27,7 +27,7 @@ THEMES = {  # Catppuccin Mocha and Latte: (background, foreground, the 16 termin
 BACKGROUND, FOREGROUND, BASE = THEMES[os.environ.get("JIRA_REX_THEME", "dark")]
 
 
-def palette():
+def palette() -> list[str]:
     """The 256 terminal colours: the 16 of the theme, the 6x6x6 colour cube and the grey ramp."""
     colours = list(BASE)
     steps = [0, 95, 135, 175, 215, 255]
@@ -36,10 +36,10 @@ def palette():
     return colours
 
 
-def restyle(html):
+def restyle(html: str) -> str:
     """Reversed text (which the capture draws with a CSS invert filter) as real colours: its own colour behind it."""
 
-    def swap(match):
+    def swap(match: re.Match[str]) -> str:
         style = match.group(1)
         if "invert(100%)" not in style:
             return match.group(0)
@@ -51,7 +51,7 @@ def restyle(html):
     return re.sub(r'style="([^"]*)"', swap, html)
 
 
-def page(capture):
+def page(capture: str) -> str:
     variables = "".join(f"--vt-palette-{n}: {colour};" for n, colour in enumerate(palette()))
     return f"""<!doctype html><meta charset="utf-8"><style>
 :root {{ {variables} }}
@@ -60,7 +60,7 @@ body > div {{ font-family: "{FONT}", monospace !important; font-size: 15px; line
 </style>{restyle(capture)}"""
 
 
-def main(session, out):
+def main(session: str, out: str) -> None:
     capture = subprocess.run(["rex", "capture", "-s", session, "--format", "html"], capture_output=True, text=True, check=True).stdout
     text = subprocess.run(["rex", "capture", "-s", session], capture_output=True, text=True, check=True).stdout.rstrip("\n").split("\n")
     rows, columns = len(text), max(len(line.rstrip()) for line in text)

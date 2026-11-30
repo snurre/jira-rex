@@ -2,8 +2,14 @@
 
 import curses
 import time
+from typing import TYPE_CHECKING, Any
 
 from . import actions, adf, attachments, cache, conf, jira, mainloop, measure, paint, popups, previews
+
+if TYPE_CHECKING:
+    from . import kanban
+
+Selection = tuple[tuple[int, int], tuple[int, int]]  # two (line, column) points
 
 DETAIL_KEYS = [
     ("", "Navigation"),
@@ -37,12 +43,12 @@ DETAIL_KEYS = [
 ]
 
 
-def section(title, width):
+def section(title: str, width: int) -> list["adf.Line"]:
     """A blank line, then a heading with a rule that fills the rest of the line."""
     return [[], [(title + " ", "heading"), ("─" * max(width - len(title) - 1, 0), "dim")]]
 
 
-def trimmed(lines):
+def trimmed(lines: list["adf.Line"]) -> list["adf.Line"]:
     """`lines` without blank lines at the start and the end."""
     while lines and not adf.plain(lines[0]).strip():
         lines = lines[1:]
@@ -51,7 +57,7 @@ def trimmed(lines):
     return lines
 
 
-def detail_lines(issue, width):
+def detail_lines(issue: dict[str, Any], width: int) -> list["adf.Line"]:
     """The lines of the details view for an issue from `acli jira workitem view --json`. Each line is a list of
     (text, style) spans."""
     f = issue.get("fields") or {}
@@ -165,13 +171,15 @@ def detail_lines(issue, width):
     return lines
 
 
-def card_for(board, key, issue):
+def card_for(board: "kanban.Board", key: str, issue: dict[str, Any] | None) -> conf.Card:
     """The card of ticket `key` for the keys of the details view: the board's own card when the board shows the ticket,
     so a change shows on the board too, else a card made from the loaded issue."""
-    return next((c for c in board.cards if c["key"] == key), None) or jira.to_card({"key": key, "fields": issue.get("fields") or {}})
+    return next((c for c in board.cards if c["key"] == key), None) or jira.to_card(
+        {"key": key, "fields": (issue or {}).get("fields") or {}}
+    )
 
 
-def pinned_rows(lines, page):
+def pinned_rows(lines: list["adf.Line"], page: int) -> int:
     """How many lines at the top of the details view stay in place while the rest scrolls: the key line, the summary
     and the blank line under it. None stay when they would take more than half of the `page` rows."""
     try:
@@ -181,19 +189,19 @@ def pinned_rows(lines, page):
     return pin if pin <= page // 2 else 0
 
 
-def view_rows(count, pin, top, page):
+def view_rows(count: int, pin: int, top: int, page: int) -> list[int]:
     """The line numbers that the `page` rows of the details view show: the `pin` pinned lines, then the lines from
     pin + top on."""
     return list(range(min(pin, count))) + list(range(pin + top, min(top + page, count)))
 
 
-def ticket_at(hits, x, y):
+def ticket_at(hits: list[tuple[int, int, int, str | None]], x: int, y: int) -> str | None:
     """The link (ticket key or "url:<address>") of the clickable span at screen cell (x, y), from the hits of the details
     view, or None."""
     return next((key for row, x0, x1, key in hits if row == y and x0 <= x < x1), None)
 
 
-def line_links(lines):
+def line_links(lines: list["adf.Line"]) -> list[tuple[int, int, int, str | None]]:
     """Every link in the details lines, in reading order, as (line, column, width, target)."""
     links = []
     for n, line in enumerate(lines):
@@ -205,7 +213,7 @@ def line_links(lines):
     return links
 
 
-def selection_span(lines, selection, n):
+def selection_span(lines: list["adf.Line"], selection: Selection | None, n: int) -> tuple[int, int] | None:
     """The characters [a, b) of details line `n` inside `selection`, a pair of (line, column) points in either order, both
     included. None when line `n` is outside it."""
     if not selection:
@@ -219,7 +227,7 @@ def selection_span(lines, selection, n):
     return (start, end) if start < end else None
 
 
-def selected_text(lines, selection):
+def selected_text(lines: list["adf.Line"], selection: Selection) -> str:
     """The text inside `selection` (see selection_span), one line per details line, without trailing spaces."""
     (l1, _), (l2, _) = sorted(selection)
     out = []
@@ -234,7 +242,7 @@ class Tickets:
     the background once per popup to bring it up to date. Results arrive in `arrived`, which `apply` takes in the main
     loop, so the popup never waits for Jira."""
 
-    def __init__(self, email):
+    def __init__(self, email: str) -> None:
         self.email = email
         self.issues = {}  # key: issue
         self.fetched = {}  # key: when the issue on show was fetched
@@ -247,13 +255,13 @@ class Tickets:
         self.preview_loading = set()
         self.previews_arrived = {}
 
-    def open_preview(self, url):
+    def open_preview(self, url: str) -> None:
         """Loads the web preview of `url` in the background, once per popup."""
         if url in self.previews or url in self.preview_loading or url in self.preview_errors:
             return
         self.preview_loading.add(url)
 
-        def work():
+        def work() -> None:
             try:
                 self.previews_arrived[url] = ("ok", previews.load_preview(self.email or jira.my_email(), url))
             except Exception as e:
@@ -261,7 +269,7 @@ class Tickets:
 
         conf.background(work)
 
-    def open(self, key):
+    def open(self, key: str) -> None:
         """Shows `key` from the cache if it is there, and loads it in the background unless this popup did already."""
         if key not in self.issues:
             saved = cache.read_ticket(key)
@@ -271,7 +279,7 @@ class Tickets:
             self.loading.add(key)
             self.errors.pop(key, None)
 
-            def work():
+            def work() -> None:
                 try:
                     issue = jira.load_issue(key, self.email)
                 except Exception as e:
@@ -282,12 +290,12 @@ class Tickets:
 
             conf.background(work)
 
-    def reload(self, key):
+    def reload(self, key: str) -> None:
         """Loads `key` again, for example after a subtask was added to it."""
         self.loaded.discard(key)
         self.open(key)
 
-    def apply(self):
+    def apply(self) -> list[str]:
         """Takes the loads that finished. Returns the ticket keys that failed."""
         for url in list(self.previews_arrived):
             kind, value = self.previews_arrived.pop(url)
@@ -308,7 +316,7 @@ class Tickets:
                 failed.append(key)
         return failed
 
-    def status(self, key):
+    def status(self, key: str) -> str:
         """The bottom line's note about `key`: how old the copy on show is while it refreshes, or why it failed."""
         if key in self.errors:
             return f"refresh failed: {self.errors[key]}" if key in self.issues else ""
@@ -317,7 +325,7 @@ class Tickets:
         return ""
 
 
-def waiting_lines(tickets, key, now):
+def waiting_lines(tickets: Tickets, key: str, now: float) -> list["adf.Line"]:
     """The lines the details view shows before a ticket has loaded: a spinner, or the reason it failed."""
     if key in tickets.errors:
         return [
@@ -330,7 +338,7 @@ def waiting_lines(tickets, key, now):
     return [[(paint.spinner(now), "bold")]]
 
 
-def details_tip(board, tickets, hover, h, w):
+def details_tip(board: "kanban.Board", tickets: Tickets, hover: tuple[str, int, int, float], h: int, w: int) -> curses.window:
     """The preview window of the link under the mouse in the details view, for `hover` as (link, x, y, since). A ticket
     link previews the ticket; a web link previews its Confluence page or pull request. The data loads in the background
     (through `tickets`), and the window shows a spinner or the error until it has."""
@@ -352,8 +360,8 @@ def details_tip(board, tickets, hover, h, w):
     )
 
 
-def show_details(screen, board, card):
-    """Shows a ticket's fields, description, subtasks, links, development, attachments and comments in a popup you can
+def show_details(screen: curses.window, board: "kanban.Board", ticket_key: str) -> None:
+    """Shows the ticket `ticket_key`: its fields, description, subtasks, links, development, attachments and comments in a popup you can
     scroll. The popup opens at once: a ticket opened before shows from the cache while it refreshes in the background, and
     a new one shows a spinner until it has loaded.
 
@@ -370,8 +378,8 @@ def show_details(screen, board, card):
     assignment it waits for Jira first. `?` lists the keys of this view.
     """
     tickets = Tickets(board.me)
-    tickets.open(card["key"])
-    history, at, tops, focus, note = [card["key"]], 0, {}, None, ""
+    tickets.open(ticket_key)
+    history, at, tops, focus, note = [ticket_key], 0, {}, None, ""
     anchor, selection = None, None  # where a drag started, and the (start, end) points it covers
     pressed_link = None  # the link under the mouse when the button went down
     hover = None  # (ticket key, x, y, since when) of the ticket link under the mouse
@@ -450,7 +458,7 @@ def show_details(screen, board, card):
             anchor, selection, hover = None, None, None
         if keypress in (ord("q"), ord("v")) or (keypress == ord(" ") and top + page >= len(lines)):
             break
-        elif keypress in (ord(" "), curses.KEY_NPAGE):
+        if keypress in (ord(" "), curses.KEY_NPAGE):
             tops[key], focus = top + page - pin, None
         elif keypress == curses.KEY_PPAGE:
             tops[key], focus = top - page + pin, None
@@ -548,6 +556,6 @@ def show_details(screen, board, card):
             history.append(target)
             at, focus = at + 1, None
     screen.timeout(-1)
-    first = card["key"]
+    first = ticket_key
     if first in tickets.errors and first not in tickets.issues:
         board.msg = f"Loading {first} failed: {tickets.errors[first]}"

@@ -1,15 +1,20 @@
 """Projects, boards, saved filters and views: what the board shows."""
 
+import contextlib
+import curses
 import json
 import os
 import re
 import threading
 import time
+from typing import Any
 
 from . import actions, cache, conf, images, jira, kanban, measure, onboarding, popups
 
+OpenBoards = dict[int | tuple[int, str], "kanban.Board"]  # the boards made so far, by project index or (index, "backlog")
 
-def forget(boards, configured):
+
+def forget(boards: OpenBoards, configured: list[conf.Settings]) -> "kanban.Board":
     """After the cache was cleared: drops the boards added during the session and every project's state, then starts
     the project on show again from nothing. Returns its board."""
     conf.PROJECTS[:] = [dict(cfg) for cfg in configured]
@@ -17,10 +22,10 @@ def forget(boards, configured):
     images._uploaded.clear()
     if images.KITTY:
         images.kitty_clear()
-    return show_project(boards, conf.CURRENT if conf.CURRENT < len(conf.PROJECTS) else 0)
+    return show_project(boards, conf.CURRENT if len(conf.PROJECTS) > conf.CURRENT else 0)
 
 
-def board_entries(boards, open_ids):
+def board_entries(boards: list[dict[str, Any]], open_ids: set[str | None]) -> list[dict[str, str]]:
     """Rows for the board list, by where the board lives and then its name. `open_ids` are the boards already open."""
     entries = [
         {
@@ -34,7 +39,7 @@ def board_entries(boards, open_ids):
     return sorted(entries, key=lambda e: (e["email"].lower(), e["name"].lower()))
 
 
-def refresh_boards():
+def refresh_boards() -> list[dict[str, Any]]:
     """Reads the board list and your saved filters again and saves them, keeping the saved board settings. Returns the
     board list."""
     boards = jira.load_boards()
@@ -57,13 +62,13 @@ MY_WORK = [
 ]
 
 
-def view_entries(filters):
+def view_entries(filters: list[dict[str, str]]) -> list[dict[str, str]]:
     """Rows for the board list: the "my work" views over every project, then your saved filters."""
     rows = [{"value": f"view:{n}", "name": name, "email": "My work", "detail": "every project"} for n, (name, _) in enumerate(MY_WORK)]
     return rows + [{"value": f"filter:{f['id']}", "name": f["name"], "email": "Saved filters", "detail": f["jql"][:60]} for f in filters]
 
 
-def view_settings(chosen, filters):
+def view_settings(chosen: str, filters: list[dict[str, str]]) -> conf.Settings | None:
     """The project settings for a chosen "my work" view or saved filter: its name and query. None for other rows."""
     if chosen.startswith("view:"):
         name, query = MY_WORK[int(chosen[5:])]
@@ -77,23 +82,21 @@ def view_settings(chosen, filters):
     return {"NAME": name, "JQL": query, "ADDED": "1"}
 
 
-def start_board_list():
+def start_board_list() -> threading.Thread | None:
     """Brings the saved board list up to date in the background when it is old, so `p` opens at once. Returns the thread, if any."""
     if time.time() - cache.read_boards_cache().get("fetched", 0) < cache.BOARDS_TTL:
         return None
 
-    def work():
-        try:
+    def work() -> None:
+        with contextlib.suppress(Exception):
             refresh_boards()
-        except Exception:
-            pass
 
     thread = threading.Thread(target=work, daemon=True)
     thread.start()
     return thread
 
 
-def cached_board_settings(email, board_id):
+def cached_board_settings(email: str, board_id: str) -> conf.Settings:
     """`board_settings`, saved for a day, because it takes two API calls."""
     data = cache.read_boards_cache()
     entry = (data.get("settings") or {}).get(str(board_id))
@@ -107,7 +110,7 @@ def cached_board_settings(email, board_id):
     return settings
 
 
-def has_query(cfg):
+def has_query(cfg: conf.Settings) -> bool:
     """Whether a project's settings give the board a query to load, that is a project key or a JQL query."""
     saved = dict(conf.ACTIVE)
     try:
@@ -117,7 +120,7 @@ def has_query(cfg):
         conf.use_project(saved)
 
 
-def project_entries():
+def project_entries() -> list[dict[str, str]]:
     """Rows for the board list for the projects in your settings that are not a board of their own."""
     return [
         {"value": f"project:{i}", "name": conf.project_name(cfg), "email": "Your settings", "detail": "✓ open" if i == conf.CURRENT else ""}
@@ -126,7 +129,7 @@ def project_entries():
     ]
 
 
-def listed_settings(board):
+def listed_settings(board: dict[str, Any]) -> conf.Settings | None:
     """Settings from a board list row alone, without the API token: the board's name and the project key in its location,
     such as "Web (WEB)". The board then shows the project's open issues instead of the board's own filter. None when the
     location names no project."""
@@ -134,7 +137,9 @@ def listed_settings(board):
     return {"NAME": board["name"], "PROJECT": found.group(1)} if found else None
 
 
-def browse_boards(screen, board, boards, title="Boards you can see", auth=None):
+def browse_boards(
+    screen: curses.window, board: "kanban.Board", boards: OpenBoards, title: str = "Boards you can see", auth: str | None = None
+) -> "kanban.Board":
     """Lists the projects in your settings and the boards you can see, and shows the chosen one. A board that is not in
     your settings is added as another project for this session. Returns the board on show.
 
@@ -202,7 +207,7 @@ def browse_boards(screen, board, boards, title="Boards you can see", auth=None):
     return shown
 
 
-def start_menu_title(first_run, cfg):
+def start_menu_title(first_run: bool, cfg: conf.Settings) -> str | None:
     """The title of the board list to show when the board starts, or None to show the project at once. The list opens on
     the very first start, when acli is missing and when the settings name no project."""
     if not onboarding.installed("acli"):
@@ -215,7 +220,7 @@ def start_menu_title(first_run, cfg):
 SAVED_BOARD_KEYS = {"NAME", "PROJECT", "JQL", "BACKLOG_JQL", "BOARD", "ADDED"}
 
 
-def last_project():
+def last_project() -> int:
     """The index in PROJECTS of the project that was on show when the board last closed, else 0.
 
     A board that was added with `p` (its settings have BOARD or ADDED) is added to PROJECTS again, from the settings saved
@@ -237,7 +242,7 @@ def last_project():
     return 0
 
 
-def last_backlog():
+def last_backlog() -> bool:
     """Whether the backlog was on show when the board last closed."""
     try:
         with open(os.path.join(cache.cache_dir(), "last-project")) as f:
@@ -246,7 +251,7 @@ def last_backlog():
         return False
 
 
-def save_view(board):
+def save_view(board: "kanban.Board") -> None:
     """Saves the view of `board`, so that it looks the same when the board opens again. Writes only when it changed."""
     state = board.view_state()
     if state == board.saved_view:
@@ -266,7 +271,7 @@ def save_view(board):
         pass
 
 
-def show_project(boards, index, backlog=False):
+def show_project(boards: OpenBoards, index: int, backlog: bool = False) -> "kanban.Board":
     """Puts project `index` on show, or its backlog, and returns its board. A board is made once, from its cache with a
     refresh behind it, and with the view it had when the board last closed."""
     conf.CURRENT = index

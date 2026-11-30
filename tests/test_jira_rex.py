@@ -17,11 +17,11 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-import importlib  # noqa: E402
-import pkgutil  # noqa: E402
-import types  # noqa: E402
+import importlib
+import pkgutil
+import types
 
-import jira_rex  # noqa: E402
+import jira_rex
 
 
 class Package:
@@ -687,7 +687,7 @@ def test_forget_drops_added_boards_and_every_projects_state():
             old[2].assignable = [{"accountId": "a", "displayName": "Amy"}]
             assert jb.CURRENT == 2 and len(jb.PROJECTS) == 3
             fresh = jb.forget(boards, configured)
-            assert jb.PROJECTS == configured and jb.CURRENT == 0 and jb.PROJECT == "WEB"
+            assert configured == jb.PROJECTS and jb.CURRENT == 0 and jb.PROJECT == "WEB"
             assert list(boards) == [0] and boards[0] is fresh and all(fresh is not board for board in old)
             assert fresh.assignable is None and fresh.cards == []
             jb.show_project(boards, 1)
@@ -1158,10 +1158,10 @@ def test_the_project_list_is_cached_for_a_day():
     answer = json.dumps([{"key": "ABC"}, {"key": "OPS"}])
     with isolated(PROJECT_KEYS=frozenset()), mock.patch.object(jb, "acli", lambda *a: calls.append(a) or answer):
         jb.load_project_keys(now=1000.0)
-        assert jb.PROJECT_KEYS == {"ABC", "OPS"} and len(calls) == 1
+        assert {"ABC", "OPS"} == jb.PROJECT_KEYS and len(calls) == 1
         jb.PROJECT_KEYS = frozenset()
         jb.load_project_keys(now=1000.0 + 3600)
-        assert jb.PROJECT_KEYS == {"ABC", "OPS"} and len(calls) == 1  # from the cache
+        assert {"ABC", "OPS"} == jb.PROJECT_KEYS and len(calls) == 1  # from the cache
         jb.load_project_keys(now=1000.0 + 2 * 86400)
         assert len(calls) == 2  # a day later it asks Jira again
 
@@ -1224,7 +1224,7 @@ def test_show_details_loads_the_ticket_and_closes_on_q():
     with mock.patch.object(jb, "curses", mock.MagicMock()), mock.patch.object(jb, "acli", fake_acli):
         s = screen()
         s.getch.side_effect = [ord("j"), ord(" "), ord("k"), ord("q")]
-        jb.show_details(s, b, b.cards[0])
+        jb.show_details(s, b, b.cards[0]["key"])
     assert calls[0][:4] == ("jira", "workitem", "view", "A-1") and b.msg == ""
 
     def failing_acli(*args):
@@ -1233,7 +1233,7 @@ def test_show_details_loads_the_ticket_and_closes_on_q():
     with isolated(), mock.patch.object(jb, "curses", mock.MagicMock()), mock.patch.object(jb, "acli", failing_acli):
         s = screen()
         s.getch.side_effect = [ord("q")]  # the popup opens at once and shows the error inside it
-        jb.show_details(s, b, b.cards[0])
+        jb.show_details(s, b, b.cards[0]["key"])
     assert "unauthorized" in b.msg
 
 
@@ -1657,7 +1657,7 @@ def test_resting_the_mouse_on_a_ticket_link_previews_that_ticket():
         mock.patch.object(jb, "read_mouse", lambda s: events.pop(0)),
         mock.patch.object(jb, "HOVER_DELAY", 0),
     ):
-        jb.show_details(s, b, b.cards[0])
+        jb.show_details(s, b, b.cards[0]["key"])
     assert views == ["A-1", "A-9"]  # the hovered parent loads, without opening it
     assert " A-9 " in titles and "Fix the login page" in titles
 
@@ -1681,7 +1681,7 @@ def test_the_summary_stays_on_top_while_the_details_scroll():
     s = screen()
     s.getch.side_effect = [ord("j")] * 10 + [ord("q")]
     with mock.patch.object(jb, "curses", fake), mock.patch.object(jb, "acli", lambda *a: json.dumps(issue)):
-        jb.show_details(s, b, b.cards[0])
+        jb.show_details(s, b, b.cards[0]["key"])
     summary_rows = [y for y, text in drawn if text == "login"]  # a word of the summary
     assert len(summary_rows) == 11 and set(summary_rows) == {3}  # every frame, on the same row
     assert any(set(text) == {"─"} for _, text in drawn)  # the rule under the pinned title
@@ -1720,7 +1720,7 @@ def test_resting_on_a_confluence_link_previews_the_page():
         mock.patch.object(jb, "read_mouse", lambda s: events.pop(0)),
         mock.patch.object(jb, "load_page", lambda email, page_key: loaded.append(page_key) or page),
     ):
-        jb.show_details(s, b, b.cards[0])
+        jb.show_details(s, b, b.cards[0]["key"])
     assert loaded == ["77"] and " Confluence " in drawn and "The plan" in drawn
 
 
@@ -1772,7 +1772,7 @@ def test_resting_on_a_pull_request_link_previews_it():
         mock.patch.object(jb, "read_mouse", lambda s: events.pop(0)),
         mock.patch.object(jb, "load_pull", lambda link: loaded.append(link) or pull),
     ):
-        jb.show_details(s, b, b.cards[0])
+        jb.show_details(s, b, b.cards[0]["key"])
     assert loaded == [url] and " GitHub " in drawn and "Ship it" in drawn
 
 
@@ -1797,7 +1797,7 @@ def test_a_click_after_a_preview_opens_the_link_even_when_the_mouse_moves_a_litt
         mock.patch.object(jb, "copy", lambda b, text: opened.append(("copied", text))),
         mock.patch.object(jb, "open_url", lambda b, link: opened.append(("opened", link))),
     ):
-        jb.show_details(s, b, b.cards[0])
+        jb.show_details(s, b, b.cards[0]["key"])
     assert opened == [("opened", url)]  # a click, not a copy of two letters
 
 
@@ -1823,7 +1823,7 @@ def test_details_open_a_clicked_ticket_and_go_back_and_forward():
         mock.patch.object(jb, "site", lambda: "https://acme"),
         mock.patch.object(jb, "open_page", lambda url: opened.append(url) or True),
     ):
-        jb.show_details(s, b, b.cards[0])
+        jb.show_details(s, b, b.cards[0]["key"])
     # A-1 opens, a click on the parent opens A-9, [ goes back, ] goes forward without loading A-9 again, a click outside closes.
     assert views == ["A-1", "A-9"]
     assert opened == ["https://acme/browse/A-9", "https://acme/browse/A-1", "https://acme/browse/A-9"]
@@ -1849,7 +1849,7 @@ def test_details_stay_on_the_ticket_when_a_clicked_one_fails_to_load():
         mock.patch.object(jb, "site", lambda: "https://acme"),
         mock.patch.object(jb, "open_page", lambda url: opened.append(url) or True),
     ):
-        jb.show_details(s, b, b.cards[0])
+        jb.show_details(s, b, b.cards[0]["key"])
     assert opened == ["https://acme/browse/A-1"]
 
 
@@ -1875,7 +1875,7 @@ def test_the_details_view_never_shows_the_board_without_the_popup():
     s = screen()
     s.getch.side_effect = [ord("j"), ord("j"), ord("k"), ord("q")]
     with mock.patch.object(jb, "curses", fake), mock.patch.object(jb, "acli", lambda *a: json.dumps(ISSUE)):
-        jb.show_details(s, b, b.cards[0])
+        jb.show_details(s, b, b.cards[0]["key"])
     # The popup opens at once, without a board-only "Loading…" frame first: one update per frame, each with the popup.
     assert fake.doupdate.call_count == 4 and not s.refresh.called
 
@@ -2371,7 +2371,7 @@ def test_clicking_an_attachment_in_the_details_opens_the_viewer():
         mock.patch.object(jb, "show_attachment", lambda screen, b, a: shown.append(a["id"])),
         mock.patch.object(jb, "load_issue", lambda key, email="": loaded.append(key) or issue),
     ):
-        jb.show_details(s, b, b.cards[0])
+        jb.show_details(s, b, b.cards[0]["key"])
     assert shown == ["51"]
     assert loaded == ["A-1"]  # resting on the attachment gave no ticket preview
 
@@ -2429,7 +2429,7 @@ def test_tab_moves_between_links_and_enter_opens_the_selected_one():
         mock.patch.object(jb, "site", lambda: "https://acme"),
         mock.patch.object(jb, "open_page", lambda url: opened.append(url) or True),
     ):
-        jb.show_details(s, b, b.cards[0])
+        jb.show_details(s, b, b.cards[0]["key"])
     assert views == ["A-1", "A-2"] and opened == ["https://acme/browse/A-2"]
 
 
@@ -2455,7 +2455,7 @@ def test_n_in_the_details_view_creates_a_subtask_and_reloads_the_ticket():
             mock.patch.object(jb, "pick", lambda s, title, options: "create"),
             mock.patch.object(b, "start_fetch", lambda note="", keep=False: None),
         ):
-            jb.show_details(s, b, b.cards[0])
+            jb.show_details(s, b, b.cards[0]["key"])
     assert views == ["A-1", "A-1"]
     assert created[0][:9] == ("jira", "workitem", "create", "--project", "A", "--type", "Sub-task", "--summary", "Write tests")
     assert created[0][9:11] == ("--parent", "A-1") and b.msg == "Created A-10"
@@ -2609,7 +2609,7 @@ def test_the_details_popup_opens_at_once_and_shows_a_spinner_until_the_ticket_lo
 
         s.getch.side_effect = next_key
         with mock.patch.object(jb, "acli", lambda *a: json.dumps(ISSUE)):
-            jb.show_details(s, b, b.cards[0])
+            jb.show_details(s, b, b.cards[0]["key"])
     assert frames == ["spinner", "spinner", "ticket"]
 
 
@@ -2702,7 +2702,7 @@ def test_enter_and_a_double_click_open_the_details_and_o_opens_the_browser():
     shown, opened = [], []
     b = keys_board()
     with (
-        mock.patch.object(jb, "show_details", lambda s, b, c: shown.append(c["key"])),
+        mock.patch.object(jb, "show_details", lambda s, b, ticket_key: shown.append(ticket_key)),
         mock.patch.object(jb, "site", lambda: "https://acme"),
         mock.patch.object(jb, "open_page", lambda url: opened.append(url) or True),
     ):
@@ -2725,7 +2725,7 @@ def details_with(keys, b, issue, extra=()):
         stack.enter_context(mock.patch.object(jb, "acli", lambda *a: json.dumps(issue) if a[2] == "view" else ""))
         for patch in extra:
             stack.enter_context(patch)
-        jb.show_details(s, b, {"key": issue["key"]})
+        jb.show_details(s, b, issue["key"])
 
 
 def test_selected_text_spans_lines_in_either_direction():
@@ -3112,7 +3112,7 @@ def test_the_board_list_offers_the_logins_that_are_needed():
 def start_script():
     """START_SCRIPT from the Rex plugin: the shell step that starts the board."""
     lua = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "rex", "lua", "jira-rex", "init.lua")).read()
-    found = re.search(r"local START_SCRIPT = \[\[\n(.*?)\]\]", lua, re.S)
+    found = re.search(r"local START_SCRIPT = \[\[\n(.*?)\]\]", lua, re.DOTALL)
     assert found, "START_SCRIPT is missing from init.lua"
     return found.group(1)
 
@@ -3151,7 +3151,7 @@ def test_waiting_for_slow_work_shows_a_spinner_and_esc_stops_waiting():
         mock.patch.object(jb, "read_mouse", lambda screen: None),
     ):
         try:
-            jb.wait_for(s, b, "Loading sprints…", lambda: [])
+            jb.wait_for(s, b, "Loading sprints…", list)
             raise AssertionError("Esc must stop the wait")
         except RuntimeError as e:
             assert str(e) == "cancelled" and b.msg.endswith("Loading sprints…")
@@ -3334,7 +3334,7 @@ def test_a_preview_that_needs_gh_offers_to_install_it_once_and_loads_again_after
         mock.patch.object(jb, "run_login", lambda s, kind: steps.append(kind) or True),
         mock.patch.object(jb, "draw", lambda *a, **k: None),
     ):
-        jb.show_details(s, b, b.cards[0])
+        jb.show_details(s, b, b.cards[0]["key"])
     assert asked == ["Pull request previews need gh. Install it now?"] and steps == ["gh"]  # at once, not through p
     assert loads == [url, url]  # the preview loads again after the install
 
@@ -3416,11 +3416,8 @@ def test_a_failed_install_stops_before_the_login():
 def test_has_query_keeps_the_project_on_show_when_it_fails():
     with isolated():
         jb.use_project({"PROJECT": "KEEP"})
-        with mock.patch.object(jb, "jql", lambda: 1 / 0):
-            try:
-                jb.has_query({"PROJECT": "OTHER"})
-            except ZeroDivisionError:
-                pass
+        with mock.patch.object(jb, "jql", lambda: 1 / 0), contextlib.suppress(ZeroDivisionError):
+            jb.has_query({"PROJECT": "OTHER"})
         assert jb.PROJECT == "KEEP"
 
 
@@ -3479,7 +3476,7 @@ def test_palette_requests_select_open_or_create_a_ticket():
         assert jb.take_request() is None
         b = board([card("AB-1", "In Dev"), card("AB-2", "Triage")])
         with (
-            mock.patch.object(jb, "show_details", lambda s, b, c: opened.append(c["key"])),
+            mock.patch.object(jb, "show_details", lambda s, b, ticket_key: opened.append(ticket_key)),
             mock.patch.object(jb, "create_ticket", lambda s, b: created.append(True)),
         ):
             jb.handle_request(None, b, {}, {"select": "AB-2"})

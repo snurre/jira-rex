@@ -11,6 +11,7 @@ import json
 import os
 import sys
 import tempfile
+from typing import Any, NoReturn
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
@@ -50,7 +51,9 @@ TICKETS = [
 ]
 
 
-def card(key, summary, status, kind, priority, who, labels, epic):
+def card(
+    key: str, summary: str, status: str, kind: str, priority: str, who: str | None, labels: list[str], epic: str | None
+) -> dict[str, Any]:
     return {
         "key": key,
         "summary": summary,
@@ -67,7 +70,7 @@ def card(key, summary, status, kind, priority, who, labels, epic):
 CARDS = [card(*ticket) for ticket in TICKETS]
 
 
-def fake_fetch_all(me, query, *args, **kwargs):
+def fake_fetch_all(me: str, query: str, *args: object, **kwargs: object) -> dict[str, Any]:
     end = (datetime.date.today() + datetime.timedelta(days=5)).isoformat()
     return {
         "cards": [dict(c) for c in CARDS],
@@ -83,7 +86,7 @@ def fake_fetch_all(me, query, *args, **kwargs):
 PAGE = "https://example.atlassian.net/wiki/spaces/SHOP/pages/1001/Checkout"
 
 
-def fake_issue(key, email=""):
+def fake_issue(key: str, email: str = "") -> dict[str, Any]:
     c = next((c for c in CARDS if c["key"] == key), None) or card(
         key, EPICS.get(key, "A ticket"), "In Progress", "Epic", "Medium", None, [], None
     )
@@ -126,7 +129,7 @@ def fake_issue(key, email=""):
     }
 
 
-def fake_pull(url):
+def fake_pull(url: str) -> dict[str, Any]:
     return {
         "name": "example/shop#42",
         "state": "OPEN",
@@ -144,7 +147,7 @@ def fake_pull(url):
     }
 
 
-def fake_page(email, page):
+def fake_page(email: str, page: str | None) -> dict[str, Any]:
     return {
         "title": "Checkout",
         "space": "Shop",
@@ -153,7 +156,7 @@ def fake_page(email, page):
     }
 
 
-def offline(*args, **kwargs):
+def offline(*args: object, **kwargs: object) -> NoReturn:
     raise RuntimeError("the demo has no Jira")
 
 

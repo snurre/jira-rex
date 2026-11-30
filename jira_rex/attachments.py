@@ -5,26 +5,30 @@ import os
 import re
 import struct
 import subprocess
+from typing import TYPE_CHECKING, Any
 
 from . import actions, adf, cache, images, jira, measure, paint, popups, system
+
+if TYPE_CHECKING:
+    from . import kanban
 
 IMAGE_TYPES = {"image/png", "image/jpeg", "image/gif", "image/webp", "image/bmp", "image/tiff"}
 TEXT_ENDINGS = (".md", ".markdown", ".txt", ".text", ".log")
 MAX_BYTES = {"image": 20_000_000, "text": 2_000_000}  # larger files open in the browser
 
 
-def attachment_span(attachment):
+def attachment_span(attachment: dict[str, Any]) -> "adf.Span":
     """The span of an attachment in the details view. A click opens it in the board's viewer when it can show it, else
     in the browser; the id is kept in the style as file=ID."""
     return (attachment.get("filename", "file"), f"link file={attachment.get('id', '')}")
 
 
-def file_of(style):
+def file_of(style: str) -> str | None:
     """The attachment id a span links to, or None."""
     return next((name[5:] for name in style.split() if name.startswith("file=")), None)
 
 
-def kind_of(attachment):
+def kind_of(attachment: dict[str, Any]) -> str | None:
     """How the board shows an attachment: "image", "text", or None when only the browser can."""
     mime = (attachment.get("mimeType") or "").split(";")[0].strip().lower()
     name = (attachment.get("filename") or "").lower()
@@ -35,22 +39,22 @@ def kind_of(attachment):
     return None
 
 
-def content_url(attachment):
+def content_url(attachment: dict[str, Any]) -> str:
     """The attachment's address on the Jira site, which works with the browser's login."""
     return f"{str(attachment.get('self', '')).split('/rest/')[0]}/rest/api/3/attachment/content/{attachment.get('id', '')}"
 
 
-def find(issue, attachment_id):
+def find(issue: dict[str, Any], attachment_id: str | int) -> dict[str, Any] | None:
     """The attachment `attachment_id` of a ticket from `acli jira workitem view`, or None."""
     return next((a for a in (issue.get("fields") or {}).get("attachment") or [] if str(a.get("id")) == str(attachment_id)), None)
 
 
-def saved_file(attachment, ending):
+def saved_file(attachment: dict[str, Any], ending: str) -> str:
     """The cache file of a downloaded attachment, by its id, which is a number, so no other path can be written."""
     return os.path.join(cache.cache_dir(), "attachments", f"{int(attachment['id'])}{ending}")
 
 
-def download(email, attachment):
+def download(email: str, attachment: dict[str, Any]) -> bytes:
     """The attachment's bytes, from the cache or from Jira. Needs the API token."""
     path = saved_file(attachment, ".bin")
     if os.path.exists(path):
@@ -65,7 +69,7 @@ def download(email, attachment):
     return data
 
 
-def png_file(attachment, data):
+def png_file(attachment: dict[str, Any], data: bytes) -> str:
     """A PNG file of an image attachment, for the terminal: the image itself when it is a PNG, else converted with sips
     (macOS). Raises RuntimeError when it cannot be shown."""
     if data.startswith(images.PNG_MAGIC):
@@ -74,20 +78,22 @@ def png_file(attachment, data):
     if not os.path.exists(path):
         if not system.is_mac():
             raise RuntimeError("only PNG images show here; press o to open it in the browser")
-        converted = subprocess.run(["sips", "-s", "format", "png", saved_file(attachment, ".bin"), "--out", path], capture_output=True)
+        converted = subprocess.run(
+            ["sips", "-s", "format", "png", saved_file(attachment, ".bin"), "--out", path], capture_output=True, check=False
+        )
         if converted.returncode or not os.path.exists(path):
             raise RuntimeError("this image could not be converted; press o to open it in the browser")
     return path
 
 
-def png_size(path):
+def png_size(path: str) -> tuple[int, int]:
     """The (width, height) in pixels of a PNG file."""
     with open(path, "rb") as f:
         head = f.read(24)
     return struct.unpack(">II", head[16:24])
 
 
-def fit_image(width, height, cols, rows):
+def fit_image(width: int, height: int, cols: int, rows: int) -> tuple[int, int]:
     """The (columns, rows) of screen cells that show a `width` by `height` image as large as fits in `cols` by `rows`,
     keeping its shape. A cell is about twice as tall as it is wide."""
     if not width or not height:
@@ -101,7 +107,7 @@ def fit_image(width, height, cols, rows):
 INLINE = re.compile(r"`([^`]+)`|\*\*(.+?)\*\*|__(.+?)__|(?<!\w)[*_](?!\s)(.+?)(?<!\s)[*_](?!\w)|!?\[([^\]]*)\]\(([^)\s]+)[^)]*\)")
 
 
-def inline_spans(text, style=""):
+def inline_spans(text: str, style: str = "") -> list["adf.Span"]:
     """Markdown inline text as spans: `code`, **bold**, *italic*, [links](address); ticket keys and web addresses in the
     rest become links, as in ticket text."""
     spans, at = [], 0
@@ -120,12 +126,12 @@ def inline_spans(text, style=""):
     return spans + (adf.linked_spans(text[at:], style) if at < len(text) else [])
 
 
-def markdown_lines(text, width):
+def markdown_lines(text: str, width: int) -> list["adf.Line"]:
     """Markdown (or plain text) as styled lines for the viewer: headings, lists, quotes, rules, code blocks, and the
     inline styles of inline_spans. Lines of one paragraph join, as Markdown does."""
     lines, paragraph, code = [], [], None
 
-    def flush():
+    def flush() -> None:
         if paragraph:
             lines.extend(adf.wrap_spans(inline_spans(" ".join(paragraph)), width))
             paragraph.clear()
@@ -175,7 +181,7 @@ def markdown_lines(text, width):
     return lines or [[("This file is empty.", "dim")]]
 
 
-def load(email, attachment):
+def load(email: str, attachment: dict[str, Any]) -> tuple[str, str]:
     """What the viewer shows for `attachment`: ("image", PNG path) or ("text", the text). Raises RuntimeError."""
     kind = kind_of(attachment)
     if not kind:
@@ -188,7 +194,7 @@ def load(email, attachment):
     return "text", data.decode("utf-8", errors="replace")
 
 
-def show_attachment(screen, board, attachment):
+def show_attachment(screen: curses.window, board: "kanban.Board", attachment: dict[str, Any]) -> None:
     """Shows an attachment in a popup: an image scaled to fit, or Markdown and text as styled lines that scroll. `o`
     opens it in the browser instead, and q, v or Esc closes the popup. A file the board cannot show opens in the
     browser at once."""

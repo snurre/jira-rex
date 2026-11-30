@@ -7,11 +7,16 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections.abc import Iterable, Sequence
+from typing import Any
 
 from . import cache, jira, measure, paint
 
+Span = tuple[str, str]  # text and style
+Line = list[Span]
 
-def plain_adf(node):
+
+def plain_adf(node: dict[str, Any] | None) -> bool:
     """Whether an ADF description is only paragraphs of unformatted text, so editing it as plain text loses nothing."""
     if not isinstance(node, dict):
         return True
@@ -24,7 +29,7 @@ MARK_STYLES = {"strong": "bold", "em": "italic", "code": "code", "underline": "u
 ADF_BLOCKS = {"doc", "panel", "expand", "nestedExpand", "layoutSection", "layoutColumn", "tableCell", "tableHeader", "blockquote"}
 
 
-def wrap_spans(spans, width, first=(), rest=()):
+def wrap_spans(spans: Iterable[Span], width: int, first: Sequence[Span] = (), rest: Sequence[Span] = ()) -> list[Line]:
     """Wraps (text, style) spans into lines no wider than `width`, keeping each span's style. Each line is a list of spans.
 
     The first line starts with the `first` spans, the lines after it with `rest`. Spaces break lines, a "\\n" starts a new
@@ -65,14 +70,15 @@ def wrap_spans(spans, width, first=(), rest=()):
                     used += measure.text_width(gap[0])
                     word = 0
                 gap = None
-                while blank and measure.text_width(token) > max(width - used, 1):
-                    piece = measure.clip(token, max(width - used, 1)) or token[0]
+                remaining = token
+                while blank and measure.text_width(remaining) > max(width - used, 1):
+                    piece = measure.clip(remaining, max(width - used, 1)) or remaining[0]
                     line.append((piece, style))
                     line, used = new_line()
                     start, word = len(line), 0
-                    token = token[len(piece) :]
-                line.append((token, style))
-                used += measure.text_width(token)
+                    remaining = remaining[len(piece) :]
+                line.append((remaining, style))
+                used += measure.text_width(remaining)
                 blank, word = False, word + 1
     lines.append(line)
     return lines
@@ -82,17 +88,17 @@ KEY_PATTERN = r"[A-Z][A-Z0-9_]+-\d+"  # a Jira ticket key, such as ABC-123
 TICKET_KEY = re.compile(rf"\b{KEY_PATTERN}\b")
 
 
-def ticket_span(key, style=""):
+def ticket_span(key: str, style: str = "") -> Span:
     """A span of a ticket key that the details view opens when you click it. The key is kept in the style as ticket=KEY."""
     return (key, " ".join(filter(None, [style, "link", f"ticket={key}"])))
 
 
-def ticket_of(style):
+def ticket_of(style: str) -> str | None:
     """The ticket key a span links to, or None."""
     return next((name[7:] for name in style.split() if name.startswith("ticket=")), None)
 
 
-def on_site(host):
+def on_site(host: str) -> bool:
     """Whether `host` is the Jira site's host. Before the site is known, any atlassian.net site counts."""
     site_host = urllib.parse.urlsplit(jira._site[0]).hostname if jira._site else None
     return host == site_host or (not site_host and host.endswith(".atlassian.net"))
@@ -101,14 +107,14 @@ def on_site(host):
 BROWSE_URL = re.compile(rf"https://([^/?#]+)/browse/({KEY_PATTERN})/?(?:[?#].*)?")
 
 
-def browse_key(url):
+def browse_key(url: str) -> str | None:
     """The ticket key of a link to a ticket on the Jira site, such as https://acme.atlassian.net/browse/ABC-1, or None.
     Before the site is known, any atlassian.net site counts."""
     match = BROWSE_URL.fullmatch(url)
     return match.group(2) if match and on_site(match.group(1)) else None
 
 
-def url_span(text, url, style=""):
+def url_span(text: str, url: str, style: str = "") -> Span:
     """A span that opens `url` in the browser when you click it in the details view. The URL is kept as url=URL. A link
     to a ticket on the Jira site is a ticket span instead, so it opens in the details view and has a preview."""
     key = browse_key(url)
@@ -117,7 +123,7 @@ def url_span(text, url, style=""):
     return (text, " ".join(filter(None, [style, "link", f"url={url}"])))
 
 
-def link_of(style):
+def link_of(style: str) -> str | None:
     """Where a span links to: a ticket key, "url:<address>" for a web link, "file:<id>" for an attachment, or None."""
     url = next((name[4:] for name in style.split() if name.startswith("url=")), None)
     attachment = next((name[5:] for name in style.split() if name.startswith("file=")), None)
@@ -132,7 +138,7 @@ PROJECT_KEYS: frozenset[str] = frozenset()  # every Jira project you can see; em
 PROJECTS_TTL = 86400  # seconds the saved project list counts as fresh
 
 
-def load_project_keys(now=None):
+def load_project_keys(now: float | None = None) -> None:
     """Sets PROJECT_KEYS from projects.json in the cache and, when that is a day old or missing, from `acli jira project
     list`. Runs in the background. PROJECT_KEYS is a lookup that only ever gets a new frozenset, so drawing can read it
     at any time."""
@@ -164,7 +170,7 @@ def load_project_keys(now=None):
         pass
 
 
-def linked_spans(text, style=""):
+def linked_spans(text: str, style: str = "") -> list[Span]:
     """`text` as spans of `style`, with every ticket key and web address in it as a link. A ticket key links only when
     its project is one of PROJECT_KEYS, so text such as UTF-8 stays text; before the projects are known, every key links.
     A web address loses trailing punctuation such as "." or ")", which usually ends the sentence around it."""
@@ -181,7 +187,7 @@ def linked_spans(text, style=""):
     return spans + ([(text[at:], style)] if at < len(text) or not spans else [])
 
 
-def adf_inline(node, style=""):
+def adf_inline(node: dict[str, Any] | str, style: str = "") -> list[Span]:
     """The inline content of an Atlassian Document Format node as (text, style) spans. A hard break is a "\\n" span.
     Ticket keys and links to tickets become spans that the details view can open."""
     if isinstance(node, str):
@@ -211,17 +217,17 @@ def adf_inline(node, style=""):
     return [span for child in node.get("content") or [] for span in adf_inline(child, style)]
 
 
-def prefixed(lines, first, rest):
+def prefixed(lines: list[Line], first: Sequence[Span], rest: Sequence[Span]) -> list[Line]:
     """`lines` with the `first` spans before the first line and the `rest` spans before every other line."""
     return [[*(first if n == 0 else rest), *line] for n, line in enumerate(lines)]
 
 
-def plain(line):
+def plain(line: Line) -> str:
     """The text of a line of spans."""
     return "".join(text for text, _ in line)
 
 
-def adf_blocks(children, width, gap=True):
+def adf_blocks(children: list[dict[str, Any]], width: int, gap: bool = True) -> list[Line]:
     """The lines of several ADF blocks, with a blank line between them when `gap` is set."""
     lines = []
     for child in children:
@@ -231,7 +237,7 @@ def adf_blocks(children, width, gap=True):
     return lines
 
 
-def adf_lines(node, width):
+def adf_lines(node: dict[str, Any] | str | None, width: int) -> list[Line]:
     """The lines of an Atlassian Document Format node, the format of descriptions and comments, wrapped to `width`.
 
     Each line is a list of (text, style) spans. Marks, mentions, links, status lozenges, lists, quotes, panels, code and
@@ -278,7 +284,7 @@ def adf_lines(node, width):
     return wrap_spans(adf_inline(node), width)
 
 
-def cell_spans(cell):
+def cell_spans(cell: dict[str, Any]) -> list[Span]:
     """The content of a table cell as one line of spans, with its links, and each run of spaces or lines as one space."""
     spans = []
     for line in adf_lines(cell, 10**6):
@@ -291,18 +297,18 @@ def cell_spans(cell):
     return [span for span in spans if span[0]]
 
 
-def fit_spans(spans, size):
+def fit_spans(spans: list[Span], size: int) -> list[Span]:
     """Spans cut to `size` screen cells and padded with spaces to fill them."""
     out, used = [], 0
     for text, style in spans:
-        text = measure.clip(text, size - used)
-        if text:
-            out.append((text, style))
-            used += measure.text_width(text)
+        shown = measure.clip(text, size - used)
+        if shown:
+            out.append((shown, style))
+            used += measure.text_width(shown)
     return out + ([(" " * (size - used), "")] if used < size else [])
 
 
-def adf_table(rows, width):
+def adf_table(rows: list[dict[str, Any]], width: int) -> list[Line]:
     """An ADF table as lines: cells in columns, a bold header row with a rule below it. Cells that do not fit are cut.
     Links in cells stay links."""
     table = [[(cell_spans(cell), cell.get("type") == "tableHeader") for cell in row.get("content") or []] for row in rows]
@@ -313,9 +319,9 @@ def adf_table(rows, width):
     room = width - 3 * (columns - 1)
     while sum(widths) > room and max(widths) > 4:
         widths[widths.index(max(widths))] -= 1
-    lines = []
+    lines: list[Line] = []
     for n, row in enumerate(table):
-        line = []
+        line: Line = []
         for i, size in enumerate(widths):
             spans, header = row[i] if i < len(row) else ([], False)
             spans = [(text, f"bold {style}".strip()) for text, style in spans] if header else spans

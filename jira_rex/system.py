@@ -8,19 +8,20 @@ import shutil
 import subprocess
 import sys
 import webbrowser
+from typing import IO, Any
 
 PLATFORM = sys.platform  # "darwin", "linux" or "win32"
 
 
-def is_mac():
+def is_mac() -> bool:
     return PLATFORM == "darwin"
 
 
-def is_windows():
+def is_windows() -> bool:
     return PLATFORM == "win32"
 
 
-def cache_base():
+def cache_base() -> str:
     """The folder that holds the cache folder: %LOCALAPPDATA% on Windows, else $XDG_CACHE_HOME or ~/.cache."""
     if os.environ.get("XDG_CACHE_HOME"):
         return os.environ["XDG_CACHE_HOME"]
@@ -29,7 +30,7 @@ def cache_base():
     return os.path.expanduser(os.path.join("~", ".cache"))
 
 
-def tool_folders():
+def tool_folders() -> list[str]:
     """Folders to look for tools in besides PATH: Homebrew's, which a terminal started from an app may not have."""
     if is_mac():
         return ["/opt/homebrew/bin", "/usr/local/bin"]
@@ -38,11 +39,11 @@ def tool_folders():
     return []
 
 
-def default_editor():
+def default_editor() -> str:
     return "notepad" if is_windows() else "vi"
 
 
-def open_page(url):
+def open_page(url: str) -> bool:
     """Opens a web address in the browser. Returns whether it could."""
     try:
         return webbrowser.open(url)
@@ -50,7 +51,7 @@ def open_page(url):
         return False
 
 
-def copy_text(text):
+def copy_text(text: str) -> None:
     """Puts `text` on the clipboard: pbcopy on macOS, Set-Clipboard on Windows, and on Linux wl-copy, xclip or xsel,
     else the terminal's clipboard code (OSC 52), which many terminals support. Raises OSError when nothing can."""
     if is_mac():
@@ -69,7 +70,7 @@ def copy_text(text):
     os.write(1, b"\x1b]52;c;" + base64.b64encode(text.encode()) + b"\x07")
 
 
-def lock(handle):
+def lock(handle: IO[Any]) -> None:
     """Locks the open file `handle` for this process, without waiting. Raises OSError when another process has it."""
     if sys.platform == "win32":
         import msvcrt
@@ -86,26 +87,28 @@ def lock(handle):
 SECRET_STORE = {"darwin": "the macOS Keychain", "win32": "the Windows Credential Manager"}.get(PLATFORM, "the Secret Service (secret-tool)")
 
 
-def read_secret(service, account):
+def read_secret(service: str, account: str) -> str | None:
     """The secret stored for `service` and `account`, or None when there is none. Raises OSError when the store cannot
     be read."""
     if is_mac():
-        r = subprocess.run(["security", "find-generic-password", "-s", service, "-a", account, "-w"], capture_output=True, text=True)
+        r = subprocess.run(
+            ["security", "find-generic-password", "-s", service, "-a", account, "-w"], capture_output=True, text=True, check=False
+        )
         return r.stdout.strip() if r.returncode == 0 else None
     if is_windows():
         return _windows_read(f"{service}:{account}")
     if not shutil.which("secret-tool"):
         raise OSError("secret-tool is not installed (it is in the libsecret-tools or libsecret package)")
-    r = subprocess.run(["secret-tool", "lookup", "service", service, "account", account], capture_output=True, text=True)
+    r = subprocess.run(["secret-tool", "lookup", "service", service, "account", account], capture_output=True, text=True, check=False)
     return r.stdout.strip() if r.returncode == 0 and r.stdout.strip() else None
 
 
-def store_secret(service, account, secret):
+def store_secret(service: str, account: str, secret: str) -> str:
     """Stores `secret` for `service` and `account`, replacing one stored before. Returns an error message, or "". The
     secret goes to the store on stdin or through the API, never on a command line, which other processes can read."""
     if is_mac():
         quoted = f'add-generic-password -U -s {service} -a "{account}" -w "{secret}"\n'  # callers check both for quotes
-        r = subprocess.run(["security", "-i"], input=quoted, text=True, capture_output=True)
+        r = subprocess.run(["security", "-i"], input=quoted, text=True, capture_output=True, check=False)
         return (r.stderr.strip() or "security failed") if r.returncode else ""
     if is_windows():
         return _windows_write(f"{service}:{account}", account, secret)
@@ -113,7 +116,11 @@ def store_secret(service, account, secret):
         return "secret-tool is not installed (it is in the libsecret-tools or libsecret package)"
     label = f"{service} API token for {account}"
     r = subprocess.run(
-        ["secret-tool", "store", "--label", label, "service", service, "account", account], input=secret, text=True, capture_output=True
+        ["secret-tool", "store", "--label", label, "service", service, "account", account],
+        input=secret,
+        text=True,
+        capture_output=True,
+        check=False,
     )
     return (r.stderr.strip() or "secret-tool failed") if r.returncode else ""
 
@@ -135,7 +142,7 @@ class _Credential(ctypes.Structure):
     ]
 
 
-def _windows_read(target):
+def _windows_read(target: str) -> str | None:
     """The secret of the generic credential `target` in the Windows Credential Manager, or None."""
     if sys.platform != "win32":
         raise OSError("the Credential Manager is only on Windows")
@@ -149,7 +156,7 @@ def _windows_read(target):
         api.CredFree(found)
 
 
-def _windows_write(target, account, secret):
+def _windows_write(target: str, account: str, secret: str) -> str:
     """Stores `secret` as the generic credential `target`. Returns an error message, or ""."""
     if sys.platform != "win32":
         return "the Credential Manager is only on Windows"
