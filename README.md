@@ -191,7 +191,7 @@ opts = {
 | `site` | the site that the token login stored, else the site of your `acli` login | Jira URL, for example `https://acme.atlassian.net`. |
 | `email` | the email that the token login stored, else the email of your `acli` login | The Atlassian account email that the API token belongs to. |
 | `auth` | `"auto"` | `"token"` never runs `acli`, for machines where `acli` is not allowed. The API token is then the only login. |
-| `refresh` | `120` | Seconds between automatic refreshes. `0` turns them off. |
+| `refresh` | `120` | Seconds between automatic refreshes. `0` turns them off. The board also refreshes about a second and a half after a change you make, once for several changes in a row. |
 | `visible` | `5` | Number of columns shown at once. `0` shows as many as fit. |
 | `icons` | `"nerd"` | `"nerd"` for Nerd Font icons, `"ascii"` for the first letter of the ticket type. |
 | `labels` | `false` | `true` shows each ticket's labels on its card. |

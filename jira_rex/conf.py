@@ -219,6 +219,7 @@ CATEGORY_ORDER = {"new": 0, "indeterminate": 1, "done": 2}
 MIN_COL, MIN_WIDTH = 24, 12
 DOUBLE_CLICK = 0.4
 POLL_MS = 150
+REFRESH_DEBOUNCE = 1.5  # seconds without another change before the refresh that a change asked for starts
 CACHE_VERSION = 3
 HOVER_DELAY = 0.15  # seconds the mouse rests on a ticket link before its preview shows
 

@@ -579,7 +579,7 @@ def new_ticket(screen: curses.window, board: "workboard.Board", parent: str | No
         return
     if key is None:
         board.msg = "Created a ticket, but Jira did not say its key"
-        board.start_fetch(board.msg, keep=True)
+        board.refresh_soon(None, keep=True)
         return
     email = board.me or jira.my_email()
     try:
@@ -591,7 +591,7 @@ def new_ticket(screen: curses.window, board: "workboard.Board", parent: str | No
     except RuntimeError:
         problems = ["not waited for; they are being set"]
     board.msg = f"Created {key}" + (f" · not set: {'; '.join(problems)}" if problems else "")
-    board.start_fetch(board.msg, keep=True)
+    board.refresh_soon(None, keep=True)
 
 
 def copy_menu(screen: curses.window, board: "workboard.Board", card: conf.Card) -> None:

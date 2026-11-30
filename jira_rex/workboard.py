@@ -123,6 +123,8 @@ class Board:
         self.sprints = []
         self.failed = False
         self.tried = 0.0  # when the last refresh started, so a failing one is not tried again at once
+        self.refresh_due = 0.0  # when the refresh that a change asked for (refresh_soon) starts, or 0 when none is waiting
+        self.refresh_asked: tuple[str | None, bool] = (None, False)  # the note of that refresh (None: the status line then) and keep
         self.wanted = ""  # a card to select after the first refresh, from the view saved when the board last closed
         self.saved_view = None  # the view as last saved, so it is written only when it changes
         self.facets = {}
@@ -154,6 +156,7 @@ class Board:
             return
         if self.worker:
             return
+        self.refresh_due = 0.0  # this refresh answers a request that was waiting
         self.tried = time.time()
         self.snapshot = json.dumps(self.cards)
         self.msg, self.fetch_note = note, None if keep else note
@@ -166,6 +169,14 @@ class Board:
 
         self.worker = threading.Thread(target=work, daemon=True)
         self.worker.start()
+
+    def refresh_soon(self, note: str | None = "Refreshing…", keep: bool = False) -> None:
+        """Asks for a refresh that starts REFRESH_DEBOUNCE seconds after the last such request, so that several changes in a
+        row cause one refresh, after the last of them. While a refresh runs, the new one waits for it to end. `poll()` starts
+        it. `note` and `keep` are those of start_fetch(); a `note` of None is the status line as it is when the refresh
+        starts, for a message that a later change may have replaced."""
+        self.refresh_due = time.time() + conf.REFRESH_DEBOUNCE
+        self.refresh_asked = (note, keep)
 
     def start_people(self) -> None:
         """Loads the people a ticket can be assigned to in the background. Does nothing while a load is running."""
@@ -221,7 +232,7 @@ class Board:
                             self.overlay[key] = {**fields, "until": time.time() + OVERLAY_SECONDS}
                     self.msg = message
                 if self.query and (refresh == "always" or (refresh == "on error" and error)):
-                    self.start_fetch(self.msg, keep=True)
+                    self.refresh_soon(None, keep=True)
                 continue
             if kind == "transition":
                 results, record, prefix = rest
@@ -255,7 +266,7 @@ class Board:
                 if record:
                     self.undo = ("assign", before)
                 if who is not None and person is None:
-                    self.start_fetch()  # an email or account ID typed in: the refresh brings the person's name
+                    self.refresh_soon()  # an email or account ID typed in: the refresh brings the person's name
                 else:
                     for key in keys:
                         if key in cards:
@@ -269,6 +280,10 @@ class Board:
         """Applies finished background work: moves and assignments, people, and refreshes. Returns True when something
         changed."""
         changed = self.apply_finished()
+        if self.refresh_due and self.query and not self.worker and time.time() >= self.refresh_due:
+            note, keep = self.refresh_asked
+            self.start_fetch(self.msg if note is None else note, keep=keep)
+            changed = True
         if self.agents_pending is not None:
             changed = changed or self.agents != self.agents_pending
             self.agents, self.agents_pending = self.agents_pending, None
@@ -292,7 +307,7 @@ class Board:
             return True
         self.error = ""
         if json.dumps(self.cards) != self.snapshot:
-            self.start_fetch(self.msg, keep=self.fetch_note is None)
+            self.refresh_soon(None, keep=self.fetch_note is None)
             return True
         key = (self.current() or {}).get("key")
         if self.fetched:

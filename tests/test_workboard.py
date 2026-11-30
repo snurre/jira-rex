@@ -2,6 +2,8 @@
 
 import json
 import os
+import threading
+import time
 from unittest import mock
 
 from support import ISSUE, ME, OTHER, board, card, isolated, jb, refresh_result, run, screen
@@ -81,14 +83,89 @@ def test_poll_applies_a_refresh_and_keeps_the_selected_card():
 
 
 def test_poll_discards_a_refresh_that_a_local_change_made_stale():
-    with isolated(fetch_all=lambda *args: refresh_result([])):
+    done = threading.Event()
+    with isolated(fetch_all=lambda *args: done.set() or refresh_result([])):
         b = board([card("A-1", "In Dev")])
         b.snapshot = "[]"
         b.pending = ("ok", refresh_result([card("A-9", "In Dev")]))
         assert b.poll()
         assert [c["key"] for c in b.cards] == ["A-1"]
-        b.worker.join()
-        assert b.pending[0] == "ok"
+        assert b.worker is None and b.refresh_due  # the refresh that follows is scheduled, not started at once
+        b.refresh_due = time.time() - 1
+        assert b.poll()
+        assert done.wait(5)  # the refresh that the stale one asked for runs
+
+
+def test_changes_in_a_row_cause_one_refresh_after_the_last_of_them():
+    fetched, done = [], threading.Event()
+
+    def fetch(*args):
+        fetched.append(args)
+        done.set()
+        return refresh_result([])
+
+    with isolated(fetch_all=fetch):
+        b = board([card("A-1", "In Dev")])
+        now = time.time()
+        for _ in range(3):  # three writes confirmed in quick succession
+            b.refresh_soon(None, keep=True)
+        assert b.refresh_due >= now + jb.REFRESH_DEBOUNCE - 0.1
+        assert not b.poll() and b.worker is None and fetched == []  # not yet
+        b.refresh_due = time.time() - 1
+        b.poll()
+        assert done.wait(5) and b.refresh_due == 0  # one refresh starts
+        b.poll()  # its result lands
+        assert len(fetched) == 1 and b.worker is None  # and nothing is left waiting
+
+
+def test_a_refresh_asked_for_while_one_runs_waits_for_it_to_end():
+    started, release, fetched = threading.Event(), threading.Event(), []
+
+    def slow_fetch(*args):
+        fetched.append(args)
+        started.set()
+        release.wait(5)
+        return refresh_result([])
+
+    with isolated(fetch_all=slow_fetch):
+        b = board([card("A-1", "In Dev")])
+        b.start_fetch()
+        started.wait(5)
+        first = b.worker
+        b.refresh_soon(None, keep=True)
+        b.refresh_due = time.time() - 1
+        b.poll()
+        assert b.worker is first and len(fetched) == 1 and b.refresh_due  # no second refresh beside the running one
+        release.set()
+        first.join()
+        b.poll()  # the result of the first lands
+        assert b.worker is None and b.refresh_due  # the request still waits: that result may not hold the change
+        b.poll()  # the waiting refresh starts, and with this fake it ends before poll() returns
+        assert len(fetched) == 2 and b.refresh_due == 0
+
+
+def test_a_refresh_that_starts_answers_the_waiting_request_and_r_is_not_delayed():
+    done = threading.Event()
+    with isolated(fetch_all=lambda *args: done.set() or refresh_result([])):
+        b = board([card("A-1", "In Dev")])
+        b.refresh_soon()
+        b.start_fetch()  # the key r
+        assert b.refresh_due == 0
+        assert done.wait(5)
+
+
+def test_a_write_that_finished_schedules_a_refresh_with_the_message_it_has_then():
+    done = threading.Event()
+    with isolated(fetch_all=lambda *args: done.set() or refresh_result([])):
+        b = board([card("A-1", "In Dev")])
+        b.finished.append(("change", ["A-1"], {}, {}, "", "Labelled A-1", "Labelling A-1", "always"))
+        b.apply_finished()
+        assert b.worker is None and b.refresh_due and b.msg == "Labelled A-1"
+        b.msg = "Labelled A-1, then A-2"
+        b.refresh_due = time.time() - 1
+        b.poll()
+        assert done.wait(5) and b.msg == "Labelled A-1, then A-2" and b.fetch_note is None  # kept: the refresh does not erase it
+        b.poll()
 
 
 def test_poll_reports_a_failed_refresh_and_keeps_the_cards():
