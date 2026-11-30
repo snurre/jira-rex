@@ -13,9 +13,11 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from collections.abc import Callable
-from typing import Any
+from typing import Any, TypeVar
 
 from . import conf, system
+
+T = TypeVar("T")
 
 TOOL_TIMEOUT = 120  # seconds a command-line tool may take; a hung one must not stop refreshes for good
 
@@ -702,27 +704,57 @@ def watch_ticket(email: str, key: str, account: str = "") -> bool:
 def load_link_types() -> list[str]:
     """The names of the site's link types, such as "Blocks"."""
     try:
-        return [t["name"] for t in json.loads(acli("jira", "workitem", "link", "type", "--json"))["issueLinkTypes"]]
+        answer = either(
+            lambda: acli("jira", "workitem", "link", "type", "--json"),
+            lambda: rest(my_email(), "GET", "/rest/api/3/issueLinkType"),
+        )
+        return [t["name"] for t in json.loads(answer)["issueLinkTypes"]]
     except (ValueError, KeyError, TypeError) as e:
         raise RuntimeError(f"could not read the link types: {e}") from e
 
 
 def link_tickets(out_key: str, in_key: str, link_type: str) -> None:
-    """Links two tickets with the link type, `out_key` as the outward ticket."""
-    acli("jira", "workitem", "link", "create", "--out", out_key, "--in", in_key, "--type", link_type)
+    """Links two tickets with the link type, `out_key` as the outward ticket. Through `acli`, or through the REST API when
+    the board does not run acli. The way is chosen first and never changed after a failure, so a link is not made twice."""
+    if uses_acli():
+        acli("jira", "workitem", "link", "create", "--out", out_key, "--in", in_key, "--type", link_type)
+        return
+    body = {"type": {"name": link_type}, "outwardIssue": {"key": out_key}, "inwardIssue": {"key": in_key}}
+    rest(my_email(), "POST", "/rest/api/3/issueLink", body)
 
 
 def load_description(key: str) -> dict[str, Any] | None:
     """A ticket's description as ADF, or None when it has none."""
-    out = acli("jira", "workitem", "view", key, "--fields", "description", "--json")
+    out = either(
+        lambda: acli("jira", "workitem", "view", key, "--fields", "description", "--json"),
+        lambda: rest(my_email(), "GET", f"/rest/api/3/issue/{urllib.parse.quote(key)}?fields=description"),
+    )
     try:
         return (json.loads(out).get("fields") or {}).get("description")
     except ValueError as e:
         raise RuntimeError(str(e)) from e
 
 
+def text_doc(text: str) -> dict[str, Any] | None:
+    """Plain text as an ADF document: a paragraph for each block between blank lines, and a hard break for each line break
+    inside a block, as the details view draws a description. None for empty text, which clears the description."""
+    paragraphs = []
+    for block in re.split(r"\n\s*\n", text.strip("\n")):
+        if not block.strip():
+            continue
+        content: list[dict[str, Any]] = []
+        for n, line in enumerate(block.split("\n")):
+            content += ([{"type": "hardBreak"}] if n else []) + ([{"type": "text", "text": line}] if line else [])
+        paragraphs.append({"type": "paragraph", "content": content})
+    return {"type": "doc", "version": 1, "content": paragraphs} if paragraphs else None
+
+
 def save_description(key: str, text: str) -> None:
-    """Replaces a ticket's description with plain text."""
+    """Replaces a ticket's description with plain text. Through `acli`, or through the REST API when the board does not run
+    acli, as for link_tickets()."""
+    if not uses_acli():
+        rest(my_email(), "PUT", f"/rest/api/3/issue/{urllib.parse.quote(key)}", {"fields": {"description": text_doc(text)}})
+        return
     with tempfile.NamedTemporaryFile("w", suffix=".txt", prefix=f"{key}-", delete=False) as f:
         f.write(text + "\n")
     try:
@@ -732,12 +764,26 @@ def save_description(key: str, text: str) -> None:
 
 
 def load_project(project: str) -> dict[str, Any]:
-    """The project as `acli jira project view` describes it, with its ticket types. Empty when acli's answer is not JSON."""
-    out = acli("jira", "project", "view", "--key", project, "--json")
+    """The project as `acli jira project view` or the REST API describes it, with its ticket types (`issueTypes`). Empty
+    when the answer is not JSON."""
+    out = either(
+        lambda: acli("jira", "project", "view", "--key", project, "--json"),
+        lambda: rest(my_email(), "GET", f"/rest/api/3/project/{urllib.parse.quote(project)}"),
+    )
     try:
         return json.loads(out)
     except ValueError:
         return {}
+
+
+def load_projects() -> list[dict[str, Any]]:
+    """Every project the user can see, as dicts with a `key`, from `acli jira project list` or the REST API."""
+
+    def with_acli() -> list[dict[str, Any]]:
+        data = json.loads(acli("jira", "project", "list", "--paginate", "--json"))
+        return data if isinstance(data, list) else []
+
+    return either(with_acli, lambda: get_pages(my_email(), "/rest/api/3/project/search"))
 
 
 def create_args(project: str, kind: str, summary: str, draft: dict[str, Any]) -> list[str]:
@@ -754,9 +800,36 @@ def create_args(project: str, kind: str, summary: str, draft: dict[str, Any]) ->
     return [*args, "--json"]
 
 
+def create_fields(email: str, project: str, kind: str, summary: str, draft: dict[str, Any]) -> dict[str, Any]:
+    """The REST `fields` of a new ticket, from the same draft as create_args(). Raises RuntimeError when the assignee
+    cannot be turned into an account ID, before anything is created. "default" leaves the assignee to the project."""
+    fields: dict[str, Any] = {"project": {"key": project}, "issuetype": {"name": kind}, "summary": summary}
+    if draft["description"]:
+        fields["description"] = text_doc(draft["description"])
+    who = draft["assignee"][0] if draft["assignee"] else ""
+    if who == "@me":
+        who = my_account(email)
+        if not who:
+            raise RuntimeError("could not find your account ID to assign the ticket to you")
+    if "@" in who:
+        raise RuntimeError(f"cannot assign to {who}: without acli, choose the person from the list")
+    if who and who != "default":
+        fields["assignee"] = {"accountId": who}
+    if draft["labels"]:
+        fields["labels"] = draft["labels"]
+    if draft["parent"]:
+        fields["parent"] = {"key": draft["parent"]}
+    return fields
+
+
 def create_ticket(project: str, kind: str, summary: str, draft: dict[str, Any]) -> str | None:
-    """Creates a ticket from the draft (see create_args) and returns its key, or None when acli does not say it."""
-    out = acli(*create_args(project, kind, summary, draft))
+    """Creates a ticket from the draft (see create_args) and returns its key, or None when Jira does not say it. Through
+    `acli`, or through the REST API when the board does not run acli, so a ticket is not created twice."""
+    if uses_acli():
+        out = acli(*create_args(project, kind, summary, draft))
+    else:
+        email = my_email()
+        out = rest(email, "POST", "/rest/api/3/issue", {"fields": create_fields(email, project, kind, summary, draft)})
     try:
         return json.loads(out)["key"]
     except (ValueError, KeyError):
@@ -785,10 +858,49 @@ def finish_new_ticket(email: str, key: str, draft: dict[str, Any]) -> list[str]:
     return problems
 
 
+def either(with_acli: Callable[[], T], with_rest: Callable[[], T]) -> T:
+    """Reads through `with_acli` when the board runs acli, else through `with_rest`, which needs the API token. When acli
+    fails and a token is stored, `with_rest` runs instead, so a logged-out acli does not stop a read. For reads only: a
+    write that fails must not run twice."""
+    if not uses_acli():
+        return with_rest()
+    try:
+        return with_acli()
+    except RuntimeError:
+        try:
+            usable = has_token(my_email())
+        except RuntimeError:
+            usable = False
+        if not usable:
+            raise
+        return with_rest()
+
+
+def get_pages(email: str, path: str) -> list[Any]:
+    """Every item of a paged REST list, one request per page, that answers {"values": [...], "isLast": bool}. Needs the
+    API token."""
+    items: list[Any] = []
+    while True:
+        page = json.loads(rest(email, "GET", f"{path}?maxResults=50&startAt={len(items)}"))
+        found = page.get("values") or []
+        items += found
+        if page.get("isLast", True) or not found:
+            return items
+
+
 def load_boards() -> list[dict[str, Any]]:
-    """Every board the user can see, from `acli jira board search`."""
-    data = json.loads(acli("jira", "board", "search", "--paginate", "--json"))
-    return data.get("values", []) if isinstance(data, dict) else data
+    """Every board the user can see, as {id, name, type, location}, from `acli jira board search` or, with the API
+    token, the agile REST API."""
+
+    def with_rest() -> list[dict[str, Any]]:
+        found = get_pages(my_email(), "/rest/agile/1.0/board")
+        return [{**b, "location": (b.get("location") or {}).get("displayName", "")} for b in found]  # acli's location is the text
+
+    def with_acli() -> list[dict[str, Any]]:
+        data = json.loads(acli("jira", "board", "search", "--paginate", "--json"))
+        return data.get("values", []) if isinstance(data, dict) else data
+
+    return either(with_acli, with_rest)
 
 
 def board_jql(kind: str, filter_id: str | int, sub_query: str = "") -> str:
@@ -815,11 +927,19 @@ def board_settings(email: str, board_id: str) -> conf.Settings:
 
 
 def load_filters() -> list[dict[str, str]]:
-    """Your own and your favourite saved Jira filters, as {id, name, jql}, from `acli jira filter list`, both lists side
-    by side."""
+    """Your own and your favourite saved Jira filters, as {id, name, jql}, from `acli jira filter list` or, with the API
+    token, the REST API, both lists side by side."""
+
+    def with_acli() -> list[list[dict[str, Any]]]:
+        answers = conf.side_by_side(lambda flag: json.loads(acli("jira", "filter", "list", flag, "--json")), ["--my", "--favourite"])
+        return [found.get("values") or [] for found in answers]
+
+    def with_rest() -> list[list[dict[str, Any]]]:
+        return get_all(my_email(), ["/rest/api/3/filter/my", "/rest/api/3/filter/favourite"])
+
     filters = {}
-    for found in conf.side_by_side(lambda flag: json.loads(acli("jira", "filter", "list", flag, "--json")), ["--my", "--favourite"]):
-        for f in found.get("values") or []:
+    for found in either(with_acli, with_rest):
+        for f in found:
             if f.get("jql"):
                 filters[str(f["id"])] = {"id": str(f["id"]), "name": f.get("name") or f"Filter {f['id']}", "jql": f["jql"]}
     return list(filters.values())
@@ -829,7 +949,15 @@ def my_tickets() -> list[dict[str, str]]:
     """The user's open tickets in every project, newest change first, as [{key, summary, status}], for the plugin's
     "Jira: My Tickets" action."""
     query = "assignee = currentUser() AND statusCategory != Done ORDER BY updated DESC"
-    issues = json.loads(acli("jira", "workitem", "search", "--jql", query, "--fields", "key,summary,status", "--limit", "100", "--json"))
+
+    def with_acli() -> list[dict[str, Any]]:
+        return json.loads(acli("jira", "workitem", "search", "--jql", query, "--fields", "key,summary,status", "--limit", "100", "--json"))
+
+    def with_rest() -> list[dict[str, Any]]:
+        path = f"/rest/api/3/search/jql?jql={urllib.parse.quote(query)}&fields=summary,status&maxResults=100"
+        return json.loads(rest(my_email(), "GET", path)).get("issues") or []
+
+    issues = either(with_acli, with_rest)
     return [{"key": i["key"], "summary": i["fields"]["summary"], "status": i["fields"]["status"]["name"]} for i in issues]
 
 

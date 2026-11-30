@@ -138,8 +138,8 @@ PROJECTS_TTL = 86400  # seconds the saved project list counts as fresh
 
 
 def load_project_keys(now: float | None = None) -> None:
-    """Sets PROJECT_KEYS from projects.json in the cache and, when that is a day old or missing, from `acli jira project
-    list`. Runs in the background. PROJECT_KEYS is a lookup that only ever gets a new frozenset, so drawing can read it
+    """Sets PROJECT_KEYS from projects.json in the cache and, when that is a day old or missing, from the project
+    list. Runs in the background. PROJECT_KEYS is a lookup that only ever gets a new frozenset, so drawing can read it
     at any time."""
     global PROJECT_KEYS
     path = os.path.join(cache.cache_dir(), "projects.json")
@@ -153,10 +153,10 @@ def load_project_keys(now: float | None = None) -> None:
     except (OSError, ValueError, KeyError, TypeError):
         pass
     try:
-        data = json.loads(jira.acli("jira", "project", "list", "--paginate", "--json"))
+        data = jira.load_projects()
     except (RuntimeError, ValueError):
         return
-    keys = sorted({p["key"] for p in data if isinstance(p, dict) and isinstance(p.get("key"), str)} if isinstance(data, list) else set())
+    keys = sorted({p["key"] for p in data if isinstance(p, dict) and isinstance(p.get("key"), str)})
     if not keys:
         return
     PROJECT_KEYS = frozenset(keys)

@@ -4118,6 +4118,186 @@ def test_delete_secret_treats_a_missing_secret_as_done_and_reports_a_refusal():
         assert system.delete_secret("rex-jira", "me@example.com") == "denied"
 
 
+def test_the_board_list_the_filters_and_my_tickets_come_from_rest_without_acli():
+    boards = {
+        "values": [{"id": 7, "name": "Seven", "type": "kanban", "location": {"displayName": "Abc (ABC)", "projectKey": "ABC"}}],
+        "isLast": False,
+    }
+    more = {"values": [{"id": 8, "name": "Eight", "type": "scrum"}], "isLast": True}  # a board without a project has no location
+    pages = iter([boards, more])
+    calls = []
+
+    def rest(email, method, path, body=None):
+        calls.append(path)
+        if path.startswith("/rest/agile/1.0/board"):
+            return json.dumps(next(pages))
+        if path == "/rest/api/3/filter/my":
+            return json.dumps([{"id": "5", "name": "Mine", "jql": "assignee = me"}, {"id": "6", "name": "No query"}])
+        if path == "/rest/api/3/filter/favourite":
+            return json.dumps([{"id": "5", "name": "Mine", "jql": "assignee = me"}])
+        return json.dumps({"issues": [{"key": "AB-1", "fields": {"summary": "Fix it", "status": {"name": "In Dev"}}}]})
+
+    with isolated(_email=["me@example.com"], rest=rest), mock.patch.dict(os.environ, {"JIRA_BOARD_AUTH": "token"}):
+        assert jb.load_boards() == [
+            {"id": 7, "name": "Seven", "type": "kanban", "location": "Abc (ABC)"},  # the text that acli gives
+            {"id": 8, "name": "Eight", "type": "scrum", "location": ""},
+        ]
+        assert "startAt=0" in calls[0] and "startAt=1" in calls[1]
+        assert jb.load_filters() == [{"id": "5", "name": "Mine", "jql": "assignee = me"}]
+        assert jb.my_tickets() == [{"key": "AB-1", "summary": "Fix it", "status": "In Dev"}]
+        assert "assignee%20%3D%20currentUser" in calls[-1]
+
+
+def test_link_types_descriptions_projects_and_the_project_list_come_from_rest_without_acli():
+    doc = {"type": "doc", "version": 1, "content": []}
+    answers = {
+        ("GET", "/rest/api/3/issueLinkType"): {"issueLinkTypes": [{"name": "Blocks"}, {"name": "Relates"}]},
+        ("GET", "/rest/api/3/issue/AB-1"): {"fields": {"description": doc}},
+        ("GET", "/rest/api/3/issue/AB-2"): {"fields": {"description": None}},
+        ("GET", "/rest/api/3/project/AB"): {"key": "AB", "issueTypes": [{"name": "Task"}, {"name": "Sub-task", "subtask": True}]},
+        ("GET", "/rest/api/3/project/search"): {"values": [{"key": "AB"}, {"key": "OPS"}], "isLast": True},
+    }
+    calls = []
+    with (
+        isolated(_email=["me@example.com"], rest=fake_rest(answers, calls), PROJECT_KEYS=frozenset()),
+        mock.patch.dict(os.environ, {"JIRA_BOARD_AUTH": "token"}),
+    ):
+        assert jb.load_link_types() == ["Blocks", "Relates"]
+        assert jb.load_description("AB-1") == doc and jb.load_description("AB-2") is None
+        assert jb.ticket_types(jb.load_project("AB"), "Task") == ["Task"]
+        assert jb.ticket_types(jb.load_project("AB"), "Task", subtasks=True) == ["Sub-task"]
+        jb.load_project_keys(now=1000.0)
+        assert {"AB", "OPS"} == jb.PROJECT_KEYS
+        assert ("GET", "/rest/api/3/issue/AB-1?fields=description", None) in calls
+
+
+def test_a_link_and_a_description_are_written_through_rest_without_acli_and_through_acli_with_it():
+    calls, ran = [], []
+    answers = {("POST", "/rest/api/3/issueLink"): {}, ("PUT", "/rest/api/3/issue/AB-1"): {}}
+    text = "First line\nsecond line\n\nNext paragraph"
+    with isolated(_email=["me@example.com"], rest=fake_rest(answers, calls)):
+        with mock.patch.dict(os.environ, {"JIRA_BOARD_AUTH": "token"}):
+            jb.link_tickets("AB-1", "AB-2", "Blocks")
+            jb.save_description("AB-1", text)
+            jb.save_description("AB-1", "")
+        assert calls[0] == (
+            "POST",
+            "/rest/api/3/issueLink",
+            {"type": {"name": "Blocks"}, "outwardIssue": {"key": "AB-1"}, "inwardIssue": {"key": "AB-2"}},
+        )
+        assert calls[1][2] == {"fields": {"description": jb.text_doc(text)}} and calls[2][2] == {"fields": {"description": None}}
+        with mock.patch.object(jb, "acli", lambda *a: ran.append(a) or ""):
+            jb.link_tickets("AB-1", "AB-2", "Blocks")
+            jb.save_description("AB-1", text)
+        assert ran[0][:3] == ("jira", "workitem", "link") and ran[1][:3] == ("jira", "workitem", "edit") and len(calls) == 3
+
+
+def test_a_description_written_as_a_document_reads_back_as_the_same_text():
+    text = "First line\nsecond line\n\nMiddle\n\nLast"
+    doc = jb.text_doc(text)
+    assert [c["type"] for c in doc["content"]] == ["paragraph"] * 3
+    assert jb.plain_adf(doc)  # only paragraphs of plain text, so the editor opens it without a warning
+    assert "\n".join(jb.plain(line) for line in jb.adf_lines(doc, 10**6)) == text
+    assert jb.text_doc("") is None and jb.text_doc("\n\n  \n") is None
+
+
+def test_a_ticket_is_created_through_rest_without_acli_and_through_acli_with_it():
+    draft = {
+        "description": "Why",
+        "assignee": ("a2", "Other"),
+        "priority": None,
+        "labels": ["x", "y"],
+        "parent": "AB-1",
+        "sprint": None,
+        "status": None,
+    }
+    jira_api = importlib.import_module("jira_rex.jira")  # jb.create_ticket is the view function of the same name
+    calls, ran = [], []
+    answers = {("POST", "/rest/api/3/issue"): {"id": "10", "key": "AB-9"}, ("GET", "/rest/api/3/myself"): {"accountId": "a1"}}
+    with isolated(_email=["me@example.com"], _account=[], rest=fake_rest(answers, calls)):
+        with mock.patch.dict(os.environ, {"JIRA_BOARD_AUTH": "token"}):
+            assert jira_api.create_ticket("AB", "Task", "Fix it", draft) == "AB-9"
+            fields = calls[0][2]["fields"]
+            assert fields == {
+                "project": {"key": "AB"},
+                "issuetype": {"name": "Task"},
+                "summary": "Fix it",
+                "description": jb.text_doc("Why"),
+                "assignee": {"accountId": "a2"},
+                "labels": ["x", "y"],
+                "parent": {"key": "AB-1"},
+            }
+            mine = {**draft, "assignee": ("@me", "Me"), "description": "", "labels": [], "parent": None}
+            jira_api.create_ticket("AB", "Task", "Mine", mine)
+            assert calls[-1][2]["fields"]["assignee"] == {"accountId": "a1"}
+            auto = {**mine, "assignee": ("default", "Automatic")}
+            jira_api.create_ticket("AB", "Task", "Auto", auto)
+            assert "assignee" not in calls[-1][2]["fields"]
+            before = len(calls)
+            try:
+                jira_api.create_ticket("AB", "Task", "Mail", {**mine, "assignee": ("other@example.com", "other@example.com")})
+                raise AssertionError("an email address needs acli")
+            except RuntimeError as e:
+                assert "choose the person from the list" in str(e) and len(calls) == before  # nothing was created
+        with mock.patch.object(jb, "acli", lambda *a: ran.append(a) or json.dumps({"key": "AB-10"})):
+            assert jira_api.create_ticket("AB", "Task", "Fix it", draft) == "AB-10" and ran[0][:3] == ("jira", "workitem", "create")
+
+
+def test_a_token_only_user_lists_the_boards_and_creates_a_ticket_from_the_board():
+    answers = {
+        ("GET", "/rest/agile/1.0/board"): {
+            "values": [{"id": 7, "name": "Seven", "type": "kanban", "location": {"displayName": "Abc (ABC)"}}]
+        },
+        ("GET", "/rest/api/3/filter/my"): [{"id": "5", "name": "Mine", "jql": "assignee = me"}],
+        ("GET", "/rest/api/3/filter/favourite"): [],
+        ("POST", "/rest/api/3/issue"): {"key": "A-11"},
+    }
+    calls, shown = [], []
+    env = {"JIRA_BOARD_AUTH": "token", "JIRA_BOARD_EMAIL": "me@example.com"}
+    with (
+        isolated(PROJECTS=[{"PROJECT": "WEB"}], CURRENT=0, fetch_all=lambda *a: refresh_result([]), load_assignable=lambda *a: []),
+        isolated(_email=[], _site=["https://acme.atlassian.net"], rest=fake_rest(answers, calls), has_token=lambda email: True),
+        mock.patch.dict(os.environ, env),
+    ):
+        b = jb.show_project({}, 0)
+        with (
+            mock.patch.object(jb, "pick_person", lambda s, title, entries, **k: shown.append([e["value"] for e in entries])),
+            mock.patch.object(jb, "start_board_list", lambda: None),
+        ):
+            jb.browse_boards(None, b, {})
+        assert shown == [["project:0", "view:0", "view:1", "view:2", "filter:5", "7"]]  # boards and filters, and no login step
+    with (
+        isolated(
+            PROJECT="A", _email=[], _site=["https://acme.atlassian.net"], rest=fake_rest(answers, calls), has_token=lambda email: True
+        ),
+        mock.patch.dict(os.environ, env),
+    ):
+        b = board([])
+        b.project_info = {"issueTypes": [{"name": "Task"}]}
+        with (
+            mock.patch.object(jb, "ask", lambda *a, **k: "Fix it"),
+            mock.patch.object(jb, "pick", lambda *a: "create"),
+            mock.patch.object(jb, "draw", lambda *a, **k: None),
+            mock.patch.object(b, "start_fetch", lambda note="", keep=False: None),
+        ):
+            jb.create_ticket(None, b)
+        assert calls[-1][:2] == ("POST", "/rest/api/3/issue") and calls[-1][2]["fields"]["summary"] == "Fix it" and b.msg == "Created A-11"
+
+
+def test_a_read_falls_back_to_rest_when_acli_fails_and_there_is_a_token_but_not_without_one():
+    answer = {"values": [{"id": 7, "name": "Seven", "type": "kanban"}], "isLast": True}
+    rest = lambda email, method, path, body=None: json.dumps(answer)  # noqa: E731
+    with isolated(_email=["me@example.com"], rest=rest):
+        with mock.patch.object(jb, "has_token", lambda email: True):
+            assert jb.load_boards()[0]["name"] == "Seven"  # acli is no_jira here: it fails
+        with mock.patch.object(jb, "has_token", lambda email: False):
+            try:
+                jb.load_boards()
+                raise AssertionError("without a token the acli error stands")
+            except RuntimeError as e:
+                assert "tests never call Jira" in str(e)
+
+
 def test_my_tickets_lists_the_users_open_tickets():
     issues = [{"key": "AB-1", "fields": {"summary": "Fix it", "status": {"name": "In Dev"}}}]
     seen = []

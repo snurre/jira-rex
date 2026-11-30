@@ -97,6 +97,8 @@ Press `cmd+shift+j`. The first time, the board gets ready in a few steps. Each s
 2. **`acli`**, Atlassian's command-line tool, which reads and changes tickets. You can skip it and use an API token instead (see below). If it is missing, the board offers **Install acli and log in**: it installs `acli` with Homebrew and logs you in to Jira in your browser.
 3. **The Jira login.** If `acli` is logged out, the board offers **Log in to Jira**.
 
+If your company does not allow `acli`, use the API token alone: set `auth = "token"` and choose **Store a Jira API token**. Without `acli`, the step also asks for your Atlassian email and your Jira site, and keeps them in `~/.config/jira-rex/login.json`. You can set `email` and `site` yourself instead. Cards, ticket details, moves, assignments, comments, ranking and the other REST features work with the token alone. The list of Jira boards, your saved filters, "My Tickets", ticket types and link types, and reading a description also use the token. Creating tickets and links and saving a description use it as well, so nothing needs `acli`. Without `acli`, assign a new ticket to someone chosen from the list: the REST API does not take an email address.
+
 Then the board lists your projects, the Jira boards you can see and your saved filters. Type to search, and press Enter to open one. Press `?` at any time to see the keys of the view you are in.
 
 Two more steps are optional. The board offers them at the end of its board list (`p`), and asks at once when a feature needs one:

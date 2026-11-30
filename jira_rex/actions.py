@@ -578,7 +578,7 @@ def create_ticket(screen: curses.window, board: "workboard.Board", parent: str |
         board.msg = f"Creating ticket failed: {e}"
         return
     if key is None:
-        board.msg = "Created a ticket, but acli did not say its key"
+        board.msg = "Created a ticket, but Jira did not say its key"
         board.start_fetch(board.msg, keep=True)
         return
     email = board.me or jira.my_email()

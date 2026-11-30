@@ -71,7 +71,8 @@ at a time (board.lock in the cache): a second one offers to go to the session of
 `jira_rex/__main__.py my-tickets` prints the user's open tickets as JSON (the action jira_my_tickets uses it).
 
 Some features call the Jira REST API, because acli cannot do them or is slow: loading the cards, re-ranking, priority,
-flags, sprints, watchers, the board settings, epics, the development panel, web links and Confluence previews. Store an
+flags, sprints, watchers, the board settings, epics, the development panel, web links and Confluence previews. Where acli
+is not allowed or not installed, the board list, the saved filters and my-tickets use it too. Store an
 API token once with `jira_rex/__main__.py login`
 (https://id.atlassian.com/manage-profile/security/api-tokens); it lives in the system's secret store as service rex-jira.
 Previews of GitHub pull requests use `gh`.
