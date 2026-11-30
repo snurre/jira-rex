@@ -2197,6 +2197,7 @@ def test_a_redirect_does_not_carry_the_api_token():
 
 
 def test_text_is_measured_in_screen_cells():
+    assert jb.text_width("abc") == 3 and jb.text_width("ab日") == 4
     assert jb.text_width("日本") == 4 and jb.text_width("é") == 1
     assert jb.clip("日本語", 5) == "日本" and jb.fit("日本", 5) == "日本 "
     assert all(jb.text_width(line) <= 6 for line in jb.wrap_text("修正 日本語のテキスト ok", 6))

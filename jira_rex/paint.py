@@ -3,6 +3,7 @@
 import contextlib
 import curses
 import datetime
+import functools
 import os
 import time
 import zlib
@@ -39,7 +40,13 @@ def put(screen: curses.window, y: int, x: int, text: str, attr: int = 0) -> None
 
 
 def summary_lines(card: conf.Card, width: int) -> list[str]:
-    return measure.wrap_text(card["summary"], width) or [""]
+    return wrapped_summary(card["summary"], width)
+
+
+@functools.lru_cache(maxsize=4096)
+def wrapped_summary(summary: str, width: int) -> list[str]:
+    """`summary` wrapped to `width`. Kept, because each frame measures the height of every card in the visible columns."""
+    return measure.wrap_text(summary, width) or [""]
 
 
 def card_height(card: conf.Card, width: int) -> int:

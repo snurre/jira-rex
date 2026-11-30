@@ -18,6 +18,8 @@ def cell_width(ch: str) -> int:
 
 def text_width(text: str) -> int:
     """The screen cells that `text` takes."""
+    if text.isascii():  # one cell per character, and most text is ASCII: the board measures every card on each frame
+        return len(text)
     return sum(map(cell_width, text))
 
 
