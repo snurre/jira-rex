@@ -1394,25 +1394,36 @@ def test_fetch_all_marks_the_flagged_cards_and_survives_a_missing_token():
             assert len(jb.fetch_all("me@example.com", "q", True, "")["cards"]) == 2
 
 
-def test_the_cards_come_through_rest_with_their_epics_and_acli_is_the_fallback():
-    def issue(key, parent=None):
-        fields = {"summary": "s", "status": {"name": "To Do"}, "issuetype": {"name": "Task"}}
+def test_the_cards_come_through_rest_with_their_epics_and_flags_and_acli_is_the_fallback():
+    def issue(key, parent=None, flag=None):
+        fields = {"summary": "s", "status": {"name": "To Do"}, "issuetype": {"name": "Task"}, "customfield_9": flag}
         return {"key": key, "fields": {**fields, "parent": parent} if parent else fields}
 
     pages = [
-        {"issues": [issue("A-1", {"key": "E-1", "fields": {"summary": "One"}})], "nextPageToken": "t2", "isLast": False},
+        {
+            "issues": [issue("A-1", {"key": "E-1", "fields": {"summary": "One"}}, [{"value": "Impediment"}])],
+            "nextPageToken": "t2",
+            "isLast": False,
+        },
         {"issues": [issue("A-2")], "isLast": True},
     ]
     paths = []
 
     def rest(email, method, path, body=None):
+        if path == "/rest/api/3/field":
+            return json.dumps([{"id": "summary", "name": "Summary"}, {"id": "customfield_9", "name": "Flagged"}])
         paths.append(path)
-        return json.dumps({"issues": []} if "Flagged" in path else pages[len(paths) - 1])
+        return json.dumps(pages[len(paths) - 1])
 
-    with mock.patch.object(jb, "rest", rest), mock.patch.object(jb, "fetch", mock.Mock(side_effect=AssertionError("acli is not needed"))):
+    with (
+        isolated(_flag_field=[]),
+        mock.patch.object(jb, "rest", rest),
+        mock.patch.object(jb, "fetch", mock.Mock(side_effect=AssertionError("acli is not needed"))),
+    ):
         cards = jb.load_cards("me@example.com", "project = A")
-    assert [(c["key"], c["parent"]) for c in cards] == [("A-1", {"key": "E-1", "summary": "One"}), ("A-2", None)]
-    assert "nextPageToken=t2" in paths[1] and "fields=" in paths[0] and "parent" in paths[0]
+    assert [(c["key"], c["parent"], c["flagged"]) for c in cards] == [("A-1", {"key": "E-1", "summary": "One"}, True), ("A-2", None, False)]
+    assert len(paths) == 2, "the flags come with the cards, without a search of their own"
+    assert "nextPageToken=t2" in paths[1] and "parent" in paths[0] and "customfield_9" in paths[0]
     acli_card = jb.to_card(issue("B-1"))
     with (
         mock.patch.object(jb, "fetch", lambda q: [acli_card]),

@@ -112,6 +112,15 @@ def flag_field(email: str) -> str:
     return _flag_field[0]
 
 
+def rest_card_fields(email: str) -> str:
+    """The fields of a REST card search: CARD_FIELDS and the "Flagged" field, so the flags come with the cards and need
+    no search of their own. Without the "Flagged" field, CARD_FIELDS alone. Needs the API token."""
+    try:
+        return f"{CARD_FIELDS},{flag_field(email)}"
+    except (RuntimeError, ValueError, KeyError, TypeError, AttributeError):  # cards without flags, rather than no cards
+        return CARD_FIELDS
+
+
 def set_flagged(email: str, key: str, flagged: bool) -> None:
     """Flags a ticket as an impediment, or removes its flag. Needs the API token."""
     value = [{"value": FLAG_VALUE}] if flagged else []
@@ -131,7 +140,7 @@ def to_card(issue: dict[str, Any], group: str = "") -> conf.Card:
         "subtask": bool(fields["issuetype"].get("subtask")),
         "priority": (fields.get("priority") or {}).get("name"),
         "labels": fields.get("labels") or [],
-        "flagged": bool(issue.get("flagged")),
+        "flagged": bool(issue.get("flagged") or (_flag_field and fields.get(_flag_field[0]))),
         "parent": {"key": parent["key"], "summary": (parent.get("fields") or {}).get("summary", "")} if parent else None,
     }
     if group:
@@ -142,9 +151,9 @@ def to_card(issue: dict[str, Any], group: str = "") -> conf.Card:
 def agile_issues(email: str, path: str, group: str) -> list[conf.Card]:
     """The open issues of an agile REST list (`/board/N/backlog`, `/sprint/N/issue`), in rank order, as cards of `group`."""
     query = urllib.parse.quote("statusCategory != Done")
-    cards, start = [], 0
+    cards, start, fields = [], 0, rest_card_fields(email)
     while True:
-        page = json.loads(rest(email, "GET", f"{path}?startAt={start}&maxResults=100&fields={CARD_FIELDS}&jql={query}"))
+        page = json.loads(rest(email, "GET", f"{path}?startAt={start}&maxResults=100&fields={fields}&jql={query}"))
         cards += [to_card(i, group) for i in page["issues"]]
         start += len(page["issues"])
         if not page["issues"] or start >= page["total"]:
@@ -228,13 +237,13 @@ def site() -> str:
 
 
 def fetch_rest(email: str, query: str) -> list[conf.Card]:
-    """The cards of `query`, with their epics, through the REST API. About five times faster than `acli`. Needs the API
-    token."""
-    cards, token = [], ""
+    """The cards of `query`, with their epics and flags, through the REST API. About five times faster than `acli`. Needs
+    the API token."""
+    cards, token, fields = [], "", rest_card_fields(email)
     while True:
         page = f"&nextPageToken={urllib.parse.quote(token)}" if token else ""
         data = json.loads(
-            rest(email, "GET", f"/rest/api/3/search/jql?jql={urllib.parse.quote(query)}&fields={CARD_FIELDS}&maxResults=100{page}")
+            rest(email, "GET", f"/rest/api/3/search/jql?jql={urllib.parse.quote(query)}&fields={fields}&maxResults=100{page}")
         )
         cards += [to_card(issue) for issue in data.get("issues") or []]
         token = data.get("nextPageToken") or ""
@@ -255,7 +264,7 @@ def load_cards(email: str, query: str) -> list[conf.Card]:
                 card["parent"] = parents.get(card["key"])
         except (RuntimeError, ValueError, KeyError):
             pass  # without the API token, cards have no epic: epic filters and lanes then put every card under "no epic"
-    mark_flagged(email, cards)
+        mark_flagged(email, cards)
     return cards
 
 
@@ -287,7 +296,6 @@ def fetch_all(me: str, query: str, own_columns: bool, board: str, backlog: str =
         if backlog:
             try:
                 result["cards"] = fetch_backlog(result["me"], backlog)
-                mark_flagged(result["me"], result["cards"])
                 loaded = True
             except (RuntimeError, ValueError, KeyError) as e:
                 result["note"] = f"Jira's backlog is unavailable ({e}); showing the issues the board leaves out"
