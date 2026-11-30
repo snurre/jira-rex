@@ -1,7 +1,8 @@
 """jira-rex: Jira in the terminal, for a Rex floating window: a board and a backlog, ticket details with previews, and
-coding agents per ticket. Built on acli. When acli is missing or logged out, the board list
-offers to install it (with Homebrew on macOS) and to log in (needed_logins, setup_step). macOS is tested; Linux and
-Windows are not (see system.py).
+coding agents per ticket. It logs in with acli or with an API token alone (JIRA_BOARD_AUTH=token, for machines where
+acli is not allowed). When there is no login, the board list offers to install acli (with Homebrew on macOS), to log
+in with it, and to store an API token (needed_logins, setup_step). macOS is tested; Linux and Windows are not (see
+system.py).
 
 Keys: lowercase keys leave Jira unchanged, uppercase keys change it.
   arrows or h/j/k/l select, enter/v/space details, g go to a ticket by key, / search, f filter, s swimlanes, b backlog,
@@ -41,7 +42,9 @@ Tab switch between them; the settings of the project on show win over the plain 
   JIRA_BOARD_JQL      query; default is the project's open issues. ORDER BY Rank ASC is added when missing
   JIRA_BOARD_DONE_DAYS  with the default query, also load issues resolved in the last N days (for a Done column);
                         boards opened with p show the last N days of finished work too (default 7)
-  JIRA_BOARD_SITE     https://<site>.atlassian.net; default is the site of the acli login
+  JIRA_BOARD_SITE     https://<site>.atlassian.net; default is the site that `login` stored, else the site of the acli login
+  JIRA_BOARD_EMAIL    account email of the API token; default is the email that `login` stored, else the acli login's
+  JIRA_BOARD_AUTH     auto (default) or token: token never runs acli, so the API token is the only login
   JIRA_BOARD_BACKLOG_JQL  query of the backlog view (`b`); default is the project's open issues that JQL leaves out
   JIRA_BOARD_COLUMNS  "Title:Status,Status|Title|..." (a bare title is a column with the status of that name)
   JIRA_BOARD_BOARD    board id: its columns when COLUMNS is unset, its WIP limits, active sprint and sprints for S
@@ -62,6 +65,8 @@ ticket of the current git branch, my tickets, new ticket) reach it through reque
 its state to Rex with OSC 7501, and shows on each card the state of the ticket's agent session. Only one board runs
 at a time (board.lock in the cache): a second one offers to go to the session of the first and ends.
 
+`jira_rex/__main__.py logout` removes the API token, the email and site that `login` stored, and the saved Jira data
+(it does not log acli out), so that `login` can store another account or site.
 `jira_rex/__main__.py clear-cache` removes everything the board saved (the Rex action jira_clear_cache runs it).
 `jira_rex/__main__.py my-tickets` prints the user's open tickets as JSON (the action jira_my_tickets uses it).
 

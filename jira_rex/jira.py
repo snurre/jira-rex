@@ -37,6 +37,10 @@ def run_tool(name: str, *args: str) -> str:
 
 
 def acli(*args: str) -> str:
+    """Runs acli. Raises RuntimeError without running it when the `auth` option turns acli off, so a fallback to acli fails
+    at once."""
+    if not acli_allowed():
+        raise RuntimeError("acli is turned off by the auth option")
     return run_tool("acli", *args)
 
 
@@ -181,8 +185,73 @@ def fetch_backlog(email: str, board: str) -> list[conf.Card]:
         return [card for cards in conf.side_by_side(sprint_issues, sprints) for card in cards] + backlog.result()
 
 
+NO_LOGIN = "no Jira login: press p and choose Store a Jira API token"
+
+
+def acli_allowed() -> bool:
+    """Whether the `auth` option leaves acli on. With "token", the board never runs acli, for example where policy forbids it."""
+    return os.environ.get("JIRA_BOARD_AUTH", "").strip().lower() != "token"
+
+
+def uses_acli() -> bool:
+    """Whether the board runs acli: the `auth` option allows it and it is installed."""
+    return acli_allowed() and system.installed("acli")
+
+
+def login_file() -> str:
+    return os.path.join(system.config_base(), "jira-rex", "login.json")
+
+
+def stored_login() -> dict[str, str]:
+    """The email and site that `login` stored when acli could not tell them, or {}."""
+    try:
+        with open(login_file()) as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    return {name: data[name] for name in ("email", "site") if isinstance(data.get(name), str)} if isinstance(data, dict) else {}
+
+
+def store_login(email: str, site_url: str) -> None:
+    """Keeps the email and site of a login without acli, so that the next run finds the API token."""
+    path = login_file()
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(f"{path}.tmp", "w") as f:
+        json.dump({"email": email, "site": site_url}, f)
+    os.replace(f"{path}.tmp", path)
+
+
+def normalize_site(text: str) -> str:
+    """The https address of the Jira site that the user typed, such as "acme.atlassian.net", or "" when it has no host."""
+    host = urllib.parse.urlsplit(text if "//" in text else f"//{text.strip()}").hostname
+    return f"https://{host}" if host else ""
+
+
+def configured_email() -> str:
+    """The email that needs no acli: the `email` option, else the one `login` stored."""
+    return os.environ.get("JIRA_BOARD_EMAIL", "").strip() or stored_login().get("email", "")
+
+
+def token_ready() -> bool:
+    """Whether an API token is stored for the email that needs no acli."""
+    return has_token(configured_email())
+
+
+def login_available() -> bool:
+    """Whether the board has a login to use: acli, or an API token for a known email."""
+    return uses_acli() or token_ready()
+
+
+def use_login(email: str, site_url: str) -> None:
+    """Makes `email` and `site_url` the login of this run, before they are stored."""
+    _email[:] = [email]
+    _site[:] = [site_url]
+
+
 def login_field(name: str) -> str:
-    """A field of `acli jira auth status`, such as Email or Site."""
+    """A field of `acli jira auth status`, such as Email or Site. Raises RuntimeError when the board does not run acli."""
+    if not uses_acli():
+        raise RuntimeError(NO_LOGIN)
     for line in acli("jira", "auth", "status").splitlines():
         if line.strip().startswith(f"{name}:"):
             return line.split(":", 1)[1].strip()
@@ -193,9 +262,10 @@ _email = []  # the email of the acli login, found once per run: each `acli jira 
 
 
 def my_email() -> str:
-    """The email of the acli login. Found once per run, until reset_login()."""
+    """The email of the account: the `email` option, else the one `login` stored, else the acli login. Found once per run,
+    until reset_login()."""
     if not _email:
-        _email.append(login_field("Email"))
+        _email.append(configured_email() or login_field("Email"))
     return _email[0]
 
 
@@ -241,16 +311,18 @@ def my_name(email: str) -> str:
 
 def auth_kind(message: str) -> str | None:
     """Which login an error message asks for: "acli" when acli is logged out, "token" when the API token is missing or
-    rejected, else None."""
+    rejected or the account is unknown without acli, else None."""
     text = message.lower()
-    if "no api token" in text or "http 401" in text:  # a REST error; its text can say "Unauthorized" too
+    if "no api token" in text or "no jira login" in text or "http 401" in text:  # a REST error; its text can say "Unauthorized" too
         return "token"
     return "acli" if "unauthorized" in text or "auth login" in text else None
 
 
 def check_login() -> str | None:
     """ "acli" when acli is not logged in, else None. Some acli errors, such as "failed to fetch work item details", do not
-    say that the login is the cause, so this asks acli directly."""
+    say that the login is the cause, so this asks acli directly. None when the board does not run acli."""
+    if not uses_acli():
+        return None
     try:
         acli("jira", "auth", "status")
     except RuntimeError:
@@ -262,10 +334,10 @@ _site = []
 
 
 def site() -> str:
-    """The Jira site URL: JIRA_BOARD_SITE, else the site of the acli login. The site is one option for all projects, so
-    this reads the environment, not the project on show, and threads may call it."""
+    """The Jira site URL: JIRA_BOARD_SITE, else the one `login` stored, else the site of the acli login. The site is one
+    option for all projects, so this reads the environment, not the project on show, and threads may call it."""
     if not _site:
-        url = os.environ.get("JIRA_BOARD_SITE") or f"https://{login_field('Site')}"
+        url = os.environ.get("JIRA_BOARD_SITE") or stored_login().get("site") or f"https://{login_field('Site')}"
         _site.append(re.sub(r"^http://", "https://", url))  # the API token goes to this site, so never over plain http
     return _site[0].rstrip("/")
 

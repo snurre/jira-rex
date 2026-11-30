@@ -10,7 +10,7 @@ import time
 import traceback
 from typing import Any, cast
 
-from . import actions, adf, agents, cache, conf, details, images, jira, navigate, onboarding, paint, popups, rexio, system, workboard
+from . import actions, adf, agents, cache, conf, details, images, jira, navigate, onboarding, paint, popups, rexio, workboard
 
 KEYS = [
     ("", "Navigation"),
@@ -348,6 +348,7 @@ def run(screen: curses.window) -> None:
     first_run = not os.path.exists(os.path.join(cache.cache_dir(), "last-project"))
     conf.background(cache.prune_cache)
     conf.background(adf.load_project_keys)
+    conf.background(cache.remember_site)
     board = navigate.show_project(boards, navigate.last_project(), backlog=navigate.last_backlog())
     navigate.start_board_list()
     title = navigate.start_menu_title(first_run, conf.PROJECTS[conf.CURRENT])
@@ -380,10 +381,10 @@ def run(screen: curses.window) -> None:
         rexio.report_status(*rexio.board_status(board))
         if board.failed:
             board.failed = False
-            auth = jira.auth_kind(board.msg) or (jira.check_login() if system.installed("acli") else "install-acli")
+            auth = jira.auth_kind(board.msg) or jira.check_login()
             title = f"{board.name} did not load. {'Log in, or choose' if auth else 'Choose'} a board"
-            if not system.installed("acli"):
-                title = "Install acli to start"
+            if not jira.login_available():
+                title = "Log in to start"
             board = navigate.browse_boards(screen, board, boards, title, auth)
             dirty = True
             continue
@@ -411,9 +412,14 @@ def run(screen: curses.window) -> None:
 
 
 def main() -> None:
-    """Runs a subcommand (login, my-tickets, clear-cache), or the board."""
+    """Runs a subcommand (login, logout, my-tickets, clear-cache), or the board."""
     if sys.argv[1:] == ["login"]:
-        sys.exit(onboarding.login())
+        code = onboarding.login()
+        if code == 0:
+            onboarding.switch_login()
+        sys.exit(code)
+    if sys.argv[1:] == ["logout"]:
+        sys.exit(onboarding.logout())
     if sys.argv[1:] == ["my-tickets"]:
         try:
             print(json.dumps(jira.my_tickets()))

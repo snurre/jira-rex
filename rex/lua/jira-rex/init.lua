@@ -32,7 +32,9 @@
 ---@field picker? "auto"|"tui"|"rex" Where `A` asks who to assign to. "tui" is the board's own list with avatars, "rex" the command palette (no avatars). Default "auto": "tui" when the terminal shows images, else "rex".
 ---@field default_type? string Ticket type offered first when `N` creates a ticket. Default "Task".
 ---@field jql? string Query for the cards. Default: the project's open issues. ORDER BY Rank ASC is added when missing.
----@field site? string Jira URL such as https://acme.atlassian.net. Default: the site of the acli login.
+---@field site? string Jira URL such as https://acme.atlassian.net. Default: the site that the token login stored, else the site of the acli login.
+---@field email? string Atlassian account email, where the API token is stored. Default: the email that the token login stored, else the email of the acli login.
+---@field auth? "auto"|"token" "token" never runs acli, for machines where acli is not allowed; the API token is then the only login. Default "auto".
 ---@field backlog_jql? string Query for the backlog view (`b`). Default: the project's open issues that `jql` leaves out. ORDER BY Rank ASC is added when missing.
 ---@field columns? (string|{ [1]: string, [2]: string[] })[] Columns in order: a status name, or { title, { status, ... } }.
 ---@field board? number Board id whose columns to use when `columns` is unset. Needs an API token (the board's Store a Jira API token step).
@@ -96,6 +98,8 @@ end
 local function environment(opts)
     local values = {
         SITE = opts.site,
+        EMAIL = opts.email,
+        AUTH = opts.auth,
         PICKER = opts.picker,
         VISIBLE = opts.visible and tostring(opts.visible),
         REFRESH = opts.refresh and tostring(opts.refresh),

@@ -139,6 +139,22 @@ def store_secret(service: str, account: str, secret: str) -> str:
     return (r.stderr.strip() or "secret-tool failed") if r.returncode else ""
 
 
+def delete_secret(service: str, account: str) -> str:
+    """Removes the secret stored for `service` and `account`. Returns an error message, or "". A secret that is not there
+    is not an error."""
+    if is_mac():
+        r = subprocess.run(
+            ["security", "delete-generic-password", "-s", service, "-a", account], capture_output=True, text=True, check=False
+        )
+        return "" if r.returncode in (0, 44) else (r.stderr.strip() or "security failed")  # 44: nothing stored
+    if is_windows():
+        return _windows_delete(f"{service}:{account}")
+    if not shutil.which("secret-tool"):
+        return "secret-tool is not installed (it is in the libsecret-tools or libsecret package)"
+    r = subprocess.run(["secret-tool", "clear", "service", service, "account", account], capture_output=True, text=True, check=False)
+    return (r.stderr.strip() or "secret-tool failed") if r.returncode else ""
+
+
 class _Credential(ctypes.Structure):
     _fields_ = [
         ("Flags", ctypes.c_uint32),
@@ -180,6 +196,16 @@ def _windows_write(target: str, account: str, secret: str) -> str:
     credential.CredentialBlob = ctypes.cast(ctypes.create_string_buffer(blob, len(blob)), ctypes.POINTER(ctypes.c_char))
     if not ctypes.WinDLL("advapi32", use_last_error=True).CredWriteW(ctypes.byref(credential), 0):
         return f"the Credential Manager refused the token (error {ctypes.get_last_error()})"
+    return ""
+
+
+def _windows_delete(target: str) -> str:
+    """Removes the generic credential `target`. Returns an error message, or ""."""
+    if sys.platform != "win32":
+        return "the Credential Manager is only on Windows"
+    api = ctypes.WinDLL("advapi32", use_last_error=True)
+    if not api.CredDeleteW(target, 1, 0) and ctypes.get_last_error() != 1168:  # 1168: no such credential
+        return f"the Credential Manager refused to remove the token (error {ctypes.get_last_error()})"
     return ""
 
 

@@ -50,7 +50,7 @@ def env(name: str, default: str = "") -> str:
 # top level; the inherited ones do, as in the plugin.
 PROJECT_OPTIONS = ("name", "project", "jql", "backlog_jql", "board", "columns")
 INHERITED_OPTIONS = ("done", "done_days", "repo", "default_type")
-GLOBAL_OPTIONS = ("site", "picker", "visible", "refresh", "agent", "agent_layout", "prompt", "icons", "labels")
+GLOBAL_OPTIONS = ("site", "email", "auth", "picker", "visible", "refresh", "agent", "agent_layout", "prompt", "icons", "labels")
 PLUGIN_OPTIONS = ("key", "bounds", "label", "script", "uv")  # for the Rex plugin only; the board ignores them
 
 

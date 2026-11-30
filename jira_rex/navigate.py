@@ -9,7 +9,7 @@ import threading
 import time
 from typing import Any
 
-from . import actions, cache, conf, images, jira, measure, onboarding, popups, system, workboard
+from . import actions, cache, conf, images, jira, measure, onboarding, popups, workboard
 
 OpenBoards = dict[int | tuple[int, str], "workboard.Board"]  # the boards made so far, by project index or (index, "backlog")
 
@@ -168,7 +168,7 @@ def browse_boards(
     filters = cache.read_boards_cache().get("filters") or []
     views = view_entries(filters) if listed or not auth else []
     entries = logins + project_entries() + views + board_entries(listed, {cfg.get("BOARD") for cfg in conf.PROJECTS}) + later
-    if not system.installed("acli"):  # no board opens without acli, so the step that gets it is the only choice
+    if not jira.login_available():  # no board opens without a login, so the steps that give one are the only choice
         entries = logins
     chosen = popups.pick_person(screen, f"{title}{note}", entries, allow_text=False)
     if chosen is None:
@@ -209,9 +209,9 @@ def browse_boards(
 
 def start_menu_title(first_run: bool, cfg: conf.Settings) -> str | None:
     """The title of the board list to show when the board starts, or None to show the project at once. The list opens on
-    the very first start, when acli is missing and when the settings name no project."""
-    if not system.installed("acli"):
-        return "Welcome. Install acli to start"
+    the very first start, when there is no login and when the settings name no project."""
+    if not jira.login_available():
+        return "Welcome. Log in to start"
     if not has_query(cfg):
         return "No project is set. Choose a board"
     return "Welcome. Choose a board to start with" if first_run else None

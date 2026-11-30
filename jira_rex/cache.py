@@ -199,6 +199,32 @@ def write_ticket(key: str, issue: dict[str, Any]) -> None:
         pass
 
 
+def cached_site() -> str:
+    """The Jira site whose data the cache holds, or "" when that is not recorded."""
+    try:
+        with open(os.path.join(cache_dir(), "site")) as f:
+            return f.read().strip()
+    except OSError:
+        return ""
+
+
+def note_site(site: str) -> None:
+    """Records the Jira site whose data the cache holds, so that a login to another site clears it."""
+    private_dir(cache_dir())
+    path = os.path.join(cache_dir(), "site")
+    with open(f"{path}.tmp", "w") as f:
+        f.write(site)
+    os.replace(f"{path}.tmp", path)
+
+
+def remember_site() -> None:
+    """Records the site of the login when the cache has no record yet. Runs in the background, and does nothing when the
+    site is not known."""
+    with contextlib.suppress(RuntimeError, OSError):
+        if not cached_site():
+            note_site(jira.site())
+
+
 def clear_cache() -> int:
     """Removes everything the board saved: cards, tickets, views, board list and settings, avatars and the last project.
 

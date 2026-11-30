@@ -94,7 +94,7 @@ The board reads the file only when no `JIRA_BOARD_*` variable is set, so in Rex 
 Press `cmd+shift+j`. The first time, the board gets ready in a few steps. Each step is one Enter:
 
 1. **`uv`**, which runs the board's Python script. If it is missing, the window offers to install it with Homebrew.
-2. **`acli`**, Atlassian's command-line tool, which reads and changes tickets. If it is missing, the board offers **Install acli and log in**: it installs `acli` with Homebrew and logs you in to Jira in your browser.
+2. **`acli`**, Atlassian's command-line tool, which reads and changes tickets. You can skip it and use an API token instead (see below). If it is missing, the board offers **Install acli and log in**: it installs `acli` with Homebrew and logs you in to Jira in your browser.
 3. **The Jira login.** If `acli` is logged out, the board offers **Log in to Jira**.
 
 Then the board lists your projects, the Jira boards you can see and your saved filters. Type to search, and press Enter to open one. Press `?` at any time to see the keys of the view you are in.
@@ -184,7 +184,9 @@ opts = {
 | `done` | `{ "Done" }` | Statuses that mean finished. Their cards are hidden unless a column contains them. |
 | `done_days` | none | Also load the tickets finished in the last N days, so a Done column has cards. Works only with the default `jql`. |
 | `backlog_jql` | open issues that `jql` does not show | Query for the backlog (`b`). |
-| `site` | the site of your `acli` login | Jira URL, for example `https://acme.atlassian.net`. |
+| `site` | the site that the token login stored, else the site of your `acli` login | Jira URL, for example `https://acme.atlassian.net`. |
+| `email` | the email that the token login stored, else the email of your `acli` login | The Atlassian account email that the API token belongs to. |
+| `auth` | `"auto"` | `"token"` never runs `acli`, for machines where `acli` is not allowed. The API token is then the only login. |
 | `refresh` | `120` | Seconds between automatic refreshes. `0` turns them off. |
 | `visible` | `5` | Number of columns shown at once. `0` shows as many as fit. |
 | `icons` | `"nerd"` | `"nerd"` for Nerd Font icons, `"ascii"` for the first letter of the ticket type. |
@@ -209,7 +211,8 @@ opts = {
 | A message says a tool or a login is missing | Press `p`. The board list starts with the step that fixes it. |
 | "The board stopped because of an error" | The details are in `~/.cache/jira-rex/error.log`. Please [open an issue](https://github.com/snurre/jira-rex/issues) with them. |
 | `HTTP 401` errors | The API token is wrong or expired. Press `p` and choose **Store a Jira API token**. |
-| Loading the board or a ticket, or a change, takes many seconds | The board has no API token, so it uses `acli`, which is slow. Press `p` and choose **Store a Jira API token**. |
+| You need another account or Jira site with the token login | Run `jira_rex/__main__.py logout`, then `login`. `logout` removes the stored token, email and site, and the saved Jira data. It does not log `acli` out. |
+| Loading the board or a ticket, or a change, takes many seconds | The board has no API token, so it uses `acli`, which is slow (it works without `acli` when `auth` is `"token"`). Press `p` and choose **Store a Jira API token**. |
 | `!` fails for a project | The project does not show the **Flagged** field on its edit screen, so Jira refuses the change. Ask a Jira admin to add it. |
 | A `?` or a box instead of type icons | Install a Nerd Font, or set `icons = "ascii"`. |
 | The board shows old data | Press `r`, or run **Jira: Clear Cache**. |

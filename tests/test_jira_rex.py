@@ -68,6 +68,7 @@ def no_jira(*args, **kwargs):
     raise RuntimeError("the tests never call Jira; replace this function in the test")
 
 
+REAL_ACLI = jb.acli
 REAL_REST = jb.rest  # for the test of rest() itself, which fakes the network below it
 REAL_API_TOKEN = jb.api_token
 jb.rest = jb.acli = jb.api_token = no_jira  # no test reads the real Keychain either
@@ -78,6 +79,7 @@ importlib.import_module(
 ).PLATFORM = "darwin"  # the tests are of macOS, wherever they run; a test of another platform patches this
 jb.background = lambda work: work()  # background loads finish at once, so a test sees their result on the next frame
 os.environ["XDG_CACHE_HOME"] = tempfile.mkdtemp(prefix="jira-rex-tests-")  # never the real cache, also outside isolated()
+os.environ["XDG_CONFIG_HOME"] = tempfile.mkdtemp(prefix="jira-rex-tests-config-")  # nor the real stored login
 
 
 def card(key, status, assignee=None, category="indeterminate"):
@@ -161,8 +163,8 @@ def isolated(**patched):
     saved = {name: getattr(jb, name) for name in patched}
     active = dict(jb.ACTIVE)  # show_project and use_project change the settings of the project on show
     with tempfile.TemporaryDirectory() as directory:
-        os.environ["XDG_CACHE_HOME"] = directory
-        for name in ("JIRA_BOARD_COLUMNS", "JIRA_BOARD_BOARD"):
+        os.environ["XDG_CACHE_HOME"] = os.environ["XDG_CONFIG_HOME"] = directory
+        for name in ("JIRA_BOARD_COLUMNS", "JIRA_BOARD_BOARD", "JIRA_BOARD_EMAIL", "JIRA_BOARD_AUTH"):
             os.environ.pop(name, None)
         jb.PROJECT = "ABC"
         for name, value in patched.items():
@@ -3438,9 +3440,13 @@ def test_the_token_is_read_once_and_the_site_is_always_https():
 
 def test_storing_a_token_while_acli_is_logged_out_says_so_and_does_not_stop_the_board():
     printed = []
-    with mock.patch.object(jb, "_email", []), mock.patch("builtins.print", lambda *a, **k: printed.append(" ".join(map(str, a)))):
-        assert jb.login() == 1  # acli is no_jira here, as when it is logged out
-    assert "Log in to Jira first" in printed[0]
+    with (
+        isolated(_email=[], _site=[]),
+        mock.patch("builtins.input", lambda prompt: "not an email"),
+        mock.patch("builtins.print", lambda *a, **k: printed.append(" ".join(map(str, a)))),
+    ):
+        assert jb.login() == 1  # acli is no_jira here, as when it is logged out, so the email is asked for
+    assert "not usable" in printed[0]
     with (
         mock.patch.object(jb, "curses", mock.MagicMock()),
         mock.patch.object(jb.os, "write", lambda *a: None),
@@ -3465,6 +3471,7 @@ def test_login_stores_the_token_for_a_checked_and_quoted_email():
         assert jb.login() == 1  # an email with a quote never reaches the security command
     with (
         mock.patch.object(jb, "_email", ["me@example.com"]),
+        mock.patch.object(jb, "_site", ["https://acme.atlassian.net"]),
         mock.patch.object(jb, "_token", {}),
         mock.patch.object(jb, "api_token", REAL_API_TOKEN),
         mock.patch.object(jb.getpass, "getpass", lambda prompt: "tok-123"),
@@ -3474,6 +3481,71 @@ def test_login_stores_the_token_for_a_checked_and_quoted_email():
     ):
         assert jb.login() == 0
     assert sent[0] == 'add-generic-password -U -s rex-jira -a "me@example.com" -w "tok-123"\n'
+
+
+def typed_login(answers, token="tok-123", rejected=False):
+    """Runs `login()` with acli failing, `answers` typed to input() and `token` pasted. Returns (exit code, what was stored)."""
+    stored = []
+    answers = iter(answers)
+
+    def my_name(email):
+        if rejected:
+            raise RuntimeError("HTTP 401")
+        return "Me"
+
+    with (
+        isolated(_email=[], _site=[], _token={}),
+        mock.patch("builtins.input", lambda prompt: next(answers)),
+        mock.patch.object(jb.getpass, "getpass", lambda prompt: token),
+        mock.patch.object(jb, "store_secret", lambda service, account, secret: stored.append((account, secret)) and ""),
+        mock.patch.object(jb, "api_token", lambda email: token),
+        mock.patch.object(jb, "my_name", my_name),
+        mock.patch("builtins.print", lambda *a, **k: None),
+    ):
+        code = jb.login()
+        return code, stored, jb.stored_login(), list(jb._email), list(jb._site)
+
+
+def test_login_without_acli_asks_for_the_email_and_the_site_and_keeps_them_once_the_token_works():
+    code, stored, kept, _, _ = typed_login(["me@example.com", "acme.atlassian.net/"])
+    assert code == 0 and stored == [("me@example.com", "tok-123")]
+    assert kept == {"email": "me@example.com", "site": "https://acme.atlassian.net"}  # the next run needs no acli
+
+
+def test_a_rejected_token_keeps_neither_the_typed_login_nor_the_found_one():
+    code, stored, kept, email, site = typed_login(["me@example.com", "https://acme.atlassian.net"], rejected=True)
+    assert code == 1 and kept == {} and email == [] and site == []
+    code, stored, kept, _, _ = typed_login(["me@example.com", "///"])
+    assert code == 1 and stored == [] and kept == {}  # not a site address: no token is asked for
+
+
+def test_the_token_alone_is_a_login_when_acli_is_off_or_missing():
+    b = board([])
+    with isolated(_email=[], _site=[], _token={}), mock.patch.object(jb, "api_token", lambda email: "tok"):
+        jb.store_login("me@example.com", "https://acme.atlassian.net")
+        with mock.patch.dict(os.environ, {"JIRA_BOARD_AUTH": "token"}):
+            assert not jb.uses_acli() and jb.login_available() and jb.check_login() is None
+            assert jb.my_email() == "me@example.com" and jb.site() == "https://acme.atlassian.net"  # acli is no_jira: it is never asked
+            assert jb.needed_logins(b, "acli") == []  # an acli step is never offered
+        jb.reset_login()
+        with mock.patch.object(jb, "installed", lambda tool: tool != "acli"):
+            assert jb.login_available() and jb.needed_logins(b) == []  # no acli, but a token: nothing to install
+            assert jb.start_menu_title(False, {"PROJECT": "ABC"}) is None
+
+
+def test_without_a_login_the_token_is_the_only_step_when_the_auth_option_turns_acli_off():
+    b = board([])
+    with isolated(_email=[], _site=[], _token={}), mock.patch.object(jb, "has_token", lambda email: False):
+        with mock.patch.dict(os.environ, {"JIRA_BOARD_AUTH": "token"}):
+            assert jb.needed_logins(b) == [("token", False)]
+            assert jb.start_menu_title(False, {"PROJECT": "ABC"}) == "Welcome. Log in to start"
+            try:
+                jb.my_email()
+                raise AssertionError("no email without acli")
+            except RuntimeError as e:
+                assert jb.auth_kind(str(e)) == "token"
+        with mock.patch.dict(os.environ, {"JIRA_BOARD_EMAIL": "me@example.com"}):
+            assert jb.my_email() == "me@example.com"  # the option wins, with or without acli
 
 
 def test_a_rejected_token_is_read_again_once_from_the_keychain():
@@ -3728,10 +3800,10 @@ def test_a_new_user_without_acli_is_offered_one_step_that_installs_it_and_logs_i
     b.me = "me@example.com"
     tools = {"brew"}
     with mock.patch.object(jb, "installed", lambda tool: tool in tools), mock.patch.object(jb, "has_token", lambda email: False):
-        assert jb.needed_logins(b, "acli") == [("install-acli", False)]  # alone: nothing else works without acli
-        assert jb.start_menu_title(False, {"PROJECT": "ABC"}) == "Welcome. Install acli to start"
+        assert jb.needed_logins(b, "acli") == [("install-acli", False), ("token", False)]  # either login lets the board start
+        assert jb.start_menu_title(False, {"PROJECT": "ABC"}) == "Welcome. Log in to start"
         tools.clear()
-        assert jb.needed_logins(b) == [("brew", False)]  # without Homebrew, getting Homebrew comes first
+        assert jb.needed_logins(b) == [("brew", False), ("token", False)]  # without Homebrew, getting Homebrew comes first
         tools.update({"brew", "acli"})
         assert jb.needed_logins(b) == [("token", True), ("gh", True)]  # the optional steps, last
     ran = []
@@ -3750,7 +3822,7 @@ def test_a_new_user_without_acli_is_offered_one_step_that_installs_it_and_logs_i
     ]
 
 
-def test_without_acli_the_board_list_shows_only_the_step_that_installs_it():
+def test_without_a_login_the_board_list_shows_only_the_steps_that_give_one():
     shown = []
 
     def fake_pick(s, title, entries, **kwargs):
@@ -3764,7 +3836,7 @@ def test_without_acli_the_board_list_shows_only_the_step_that_installs_it():
             mock.patch.object(jb, "start_board_list", lambda: None),
         ):
             jb.browse_boards(None, board([]), {})
-    assert shown == [["login:install-acli"]]  # not the saved boards, which cannot open without acli
+    assert shown == [["login:install-acli", "login:token"]]  # not the saved boards, which cannot open without a login
 
 
 def test_a_pull_request_preview_says_how_to_fix_a_missing_or_logged_out_gh():
@@ -3885,7 +3957,7 @@ def test_on_linux_and_windows_the_install_steps_open_the_install_page():
         mock.patch.object(jb, "open_page", lambda url: opened.append(url) or True),
         mock.patch("builtins.print", lambda *a, **k: None),
     ):
-        assert jb.needed_logins(b) == [("install-acli", False)]  # not "Get Homebrew": there is no Homebrew step here
+        assert jb.needed_logins(b) == [("install-acli", False), ("token", False)]  # not "Get Homebrew": there is no Homebrew step here
         assert jb.login_entry("install-acli")["name"] == "→ Get acli"
         assert not jb.setup_step("install-acli") and opened == [jb.INSTALL_PAGES["acli"]]
 
@@ -3975,6 +4047,75 @@ def test_palette_requests_select_open_or_create_a_ticket():
             jb.handle_request(None, b, {}, {"new": True})
             jb.handle_request(None, b, {}, {"open": "../../etc"})
         assert created == [True] and opened == ["AB-9"] and "Not a ticket key" in b.msg
+
+
+def test_the_auth_option_stops_every_acli_call_even_in_a_fallback():
+    ran = []
+    with (
+        mock.patch.object(jb.subprocess, "run", lambda cmd, **k: ran.append(cmd)),
+        mock.patch.dict(os.environ, {"JIRA_BOARD_AUTH": "token"}),
+    ):
+        try:
+            REAL_ACLI("jira", "auth", "status")
+            raise AssertionError("acli must not run")
+        except RuntimeError as e:
+            assert "turned off" in str(e) and ran == []
+
+
+def test_a_login_to_another_site_clears_the_cache_by_the_site_it_recorded():
+    cleared = []
+    with (
+        isolated(_site=[], _email=[]),
+        mock.patch.object(jb, "clear_cache", lambda: cleared.append(True) or 0),
+        mock.patch.dict(os.environ, {"JIRA_BOARD_SITE": "https://new.atlassian.net"}),
+    ):
+        jb.remember_site()
+        assert jb.cached_site() == "https://new.atlassian.net"
+        with mock.patch.dict(os.environ, {"JIRA_BOARD_SITE": "https://other.atlassian.net"}):
+            jb.remember_site()
+            assert jb.cached_site() == "https://new.atlassian.net"  # a record is not replaced at start
+            jb.reset_login()
+            jb.switch_login()  # the login is to another site than the one the cache holds, though this run never saw the old one
+            assert cleared == [True] and jb.cached_site() == "https://other.atlassian.net"
+            jb.switch_login()
+            assert cleared == [True]  # the same site again: the cache stays
+
+
+def test_logout_removes_the_token_the_stored_login_and_the_saved_data():
+    removed, cleared = [], []
+    with (
+        isolated(_email=[], _site=[]),
+        mock.patch.object(jb, "delete_secret", lambda service, account: removed.append((service, account)) or ""),
+        mock.patch.object(jb, "clear_cache", lambda: cleared.append(True) or 0),
+        mock.patch("builtins.print", lambda *a, **k: None),
+    ):
+        assert jb.logout() == 0 and removed == []  # nothing is stored
+        jb.store_login("me@example.com", "https://acme.atlassian.net")
+        assert jb.logout() == 0
+        assert removed == [("rex-jira", "me@example.com")] and cleared == [True] and not os.path.exists(jb.login_file())
+        assert jb.stored_login() == {}
+    with (
+        isolated(_email=[], _site=[]),
+        mock.patch.object(jb, "delete_secret", lambda service, account: "denied"),
+        mock.patch("builtins.print", lambda *a, **k: None),
+    ):
+        jb.store_login("me@example.com", "https://acme.atlassian.net")
+        assert jb.logout() == 1 and os.path.exists(jb.login_file())  # a token that stays keeps the login that finds it
+
+
+def test_delete_secret_treats_a_missing_secret_as_done_and_reports_a_refusal():
+    system = importlib.import_module("jira_rex.system")
+    answers = iter(
+        [
+            subprocess.CompletedProcess([], 44, "", ""),
+            subprocess.CompletedProcess([], 0, "", ""),
+            subprocess.CompletedProcess([], 1, "", "denied"),
+        ]
+    )
+    with mock.patch.object(jb.subprocess, "run", lambda *a, **k: next(answers)):
+        assert system.delete_secret("rex-jira", "me@example.com") == ""
+        assert system.delete_secret("rex-jira", "me@example.com") == ""
+        assert system.delete_secret("rex-jira", "me@example.com") == "denied"
 
 
 def test_my_tickets_lists_the_users_open_tickets():
