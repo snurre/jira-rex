@@ -1,11 +1,12 @@
 """Settings from the environment (set by the Rex plugin from its options), projects, and constants."""
 
+import concurrent.futures
 import json
 import os
 import re
 import threading
-from collections.abc import Callable
-from typing import Any, NotRequired, TypedDict, cast
+from collections.abc import Callable, Iterable
+from typing import Any, NotRequired, TypedDict, TypeVar, cast
 
 from . import system
 
@@ -153,3 +154,20 @@ def background(work: Callable[[], object]) -> threading.Thread:
     thread = threading.Thread(target=work, daemon=True)
     thread.start()
     return thread
+
+
+SIDE_BY_SIDE = 4  # calls at a time: enough to hide the wait for Jira, few enough that Jira does not answer 429
+
+
+Item = TypeVar("Item")
+Result = TypeVar("Result")
+
+
+def side_by_side(work: Callable[[Item], Result], items: Iterable[Item]) -> list[Result]:
+    """`work` for each of `items`, SIDE_BY_SIDE at a time, as a list in the order of `items`. When a call raises, raises
+    that error after every call has ended."""
+    items = list(items)
+    if len(items) < 2:
+        return [work(item) for item in items]
+    with concurrent.futures.ThreadPoolExecutor(max_workers=SIDE_BY_SIDE) as pool:
+        return list(pool.map(work, items))

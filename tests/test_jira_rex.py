@@ -1432,6 +1432,22 @@ def test_the_cards_come_through_rest_with_their_epics_and_flags_and_acli_is_the_
         assert [(c["key"], c["parent"]) for c in jb.load_cards("me@example.com", "q")] == [("B-1", {"key": "E-2"})]
 
 
+def test_changes_to_marked_cards_run_side_by_side_and_name_every_failure():
+    started = threading.Barrier(3, timeout=5)  # fails unless the three changes run at the same time
+
+    def change(key):
+        started.wait()
+        if key != "A-2":
+            raise RuntimeError("refused")
+
+    try:
+        jb.each_key(["A-1", "A-2", "A-3"], change)
+    except RuntimeError as e:
+        assert str(e) == "A-1: refused; A-3: refused"
+    else:
+        raise AssertionError("each_key did not raise")
+
+
 def test_fetch_all_reads_the_account_and_the_board_side_by_side_with_the_cards():
     started = threading.Barrier(3, timeout=5)  # fails unless the account, the board and the cards run at the same time
 

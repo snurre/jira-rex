@@ -9,6 +9,7 @@ All notable changes are listed here. The project uses [semantic versioning](http
 - A refresh reads the account, the board's columns and sprints, and the cards side by side.
 - The board draws a frame in about 1 ms instead of 9 ms for 300 cards, and the ticket details no longer render the ticket again on every mouse move.
 - A refresh reads the flags with the cards, without a search of its own.
+- Changes to marked cards, and the moves they allow, load four at a time: the allowed moves of 8 tickets take 0.7 s instead of 2.9 s.
 
 ## 0.1.0
 

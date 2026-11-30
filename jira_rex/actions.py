@@ -51,15 +51,16 @@ def transition(
     board.msg = f"Moving {planned[0][0]} → {planned[0][2]}…" if len(planned) == 1 else f"Moving {len(planned)} tickets…"
     email = board.me or jira.my_email()
 
+    def move(step: tuple[str, str, str]) -> tuple[str, str, str, str | None]:
+        key, old, status = step
+        try:
+            jira.transition_ticket(email, key, status)
+            return key, old, status, None
+        except RuntimeError as e:
+            return key, old, status, str(e)
+
     def work() -> None:
-        results = []
-        for key, old, status in planned:
-            try:
-                jira.transition_ticket(email, key, status)
-                results.append((key, old, status, None))
-            except RuntimeError as e:
-                results.append((key, old, status, str(e)))
-        board.finished.append(("transition", results, record, prefix))
+        board.finished.append(("transition", conf.side_by_side(move, planned), record, prefix))
 
     conf.background(work)
     board.apply_finished()
@@ -78,7 +79,10 @@ def allowed_moves(screen: curses.window, board: "workboard.Board", cards: list[c
     if missing:
         try:
             loaded = wait_for(
-                screen, board, "Loading transitions…", lambda: {pair: jira.allowed_statuses(email, pair[0]) for pair in missing}
+                screen,
+                board,
+                "Loading transitions…",
+                lambda: dict(zip(missing, conf.side_by_side(lambda pair: jira.allowed_statuses(email, pair[0]), missing), strict=True)),
             )
         except (RuntimeError, ValueError, KeyError) as e:
             board.msg = f"Could not load transitions: {e}"
@@ -213,7 +217,7 @@ def assign(
     record: bool = True,
     prefix: str = "",
 ) -> None:
-    """Assigns `cards` one by one (see jira.assign_ticket), in the background. The cards show a spinner in place of their
+    """Assigns `cards`, a few side by side (see jira.assign_ticket), in the background. The cards show a spinner in place of their
     assignee until Jira confirms. `who` is an assignee (an account ID, @me, default or an email), or None to unassign;
     `person` is the record shown on the cards. With `record`, `U` can undo it. `prefix` starts the message, such as
     "Undone: "."""
@@ -723,13 +727,17 @@ def choose_priority(screen: curses.window, board: "workboard.Board", title: str,
 
 
 def each_key(keys: list[str], change: Callable[[str], object]) -> None:
-    """Runs `change` for each key. Raises one RuntimeError that names every key that failed, after trying all of them."""
-    failed = []
-    for key in keys:
+    """Runs `change` for each key, a few side by side. Raises one RuntimeError that names every key that failed, after
+    trying all of them."""
+
+    def attempt(key: str) -> str:
         try:
             change(key)
+            return ""
         except RuntimeError as e:
-            failed.append(f"{key}: {e}" if len(keys) > 1 else str(e))
+            return f"{key}: {e}" if len(keys) > 1 else str(e)
+
+    failed = [error for error in conf.side_by_side(attempt, keys) if error]
     if failed:
         raise RuntimeError("; ".join(failed))
 

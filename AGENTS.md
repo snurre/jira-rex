@@ -125,7 +125,7 @@ If the key works on an empty board, add it to `EMPTY_BOARD_KEYS`.
 
 | Module | Holds |
 | --- | --- |
-| `conf` | Settings from `JIRA_BOARD_*` (`env()`), projects, and constants such as `POLL_MS`. `background()` starts threads. `Card`, the typed dict of a ticket, and `set_fields()` for a change whose field names are known only at run time. |
+| `conf` | Settings from `JIRA_BOARD_*` (`env()`), projects, and constants such as `POLL_MS`. `background()` starts threads, and `side_by_side()` runs independent calls a few at a time. `Card`, the typed dict of a ticket, and `set_fields()` for a change whose field names are known only at run time. |
 | `system` | What differs between macOS, Linux and Windows: `open_page()`, `copy_text()`, `read_secret()` and `store_secret()`, `lock()`, the editor and the cache folder. |
 | `measure` | Text in screen cells: `text_width()`, `clip()`, `fit()`, `wrap_text()`. |
 | `jira` | `acli`, `rest()`, the API token, the site and the login state, and every load from Jira. |
