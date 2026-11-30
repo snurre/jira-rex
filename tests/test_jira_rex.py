@@ -581,6 +581,22 @@ def test_board_jql_limits_scrum_boards_to_the_open_sprint():
     assert jb.board_jql("kanban", 203) == "filter = 203 AND (statusCategory != Done OR (statusCategory = Done AND resolved >= -7d))"
 
 
+def test_board_jql_adds_the_sub_query_of_a_kanban_board():
+    query = "fixVersion in unreleasedVersions() OR fixVersion is EMPTY"
+    assert jb.board_jql("kanban", 77, query) == (
+        f"filter = 77 AND ({query}) AND (statusCategory != Done OR (statusCategory = Done AND resolved >= -7d))"
+    )
+
+
+def test_board_settings_apply_the_sub_query_of_the_board_configuration():
+    answers = {
+        "/rest/agile/1.0/board/77": {"type": "kanban", "name": "Platform"},
+        "/rest/agile/1.0/board/77/configuration": {"filter": {"id": "10"}, "subQuery": {"query": "fixVersion is EMPTY"}},
+    }
+    with mock.patch.object(jb, "rest", lambda email, method, path, body=None: json.dumps(answers[path])):
+        assert jb.board_settings("me@example.com", 77)["JQL"] == jb.board_jql("kanban", "10", "fixVersion is EMPTY")
+
+
 def test_board_settings_name_the_project_when_the_board_has_one():
     answers = {
         "/rest/agile/1.0/board/104": {"type": "scrum", "name": "SAL board", "location": {"projectKey": "SAL"}},
@@ -1283,6 +1299,8 @@ def test_board_columns_read_wip_limits_only_when_the_board_enforces_them():
         assert limits == {"columns": {"In Dev": [1, 3]}, "subtasks": False}
         config["columnConfig"]["constraintType"] = "none"
         assert jb.board_columns("me@example.com", 7)[1] == {}
+        config["type"] = "simple"  # a team-managed board always says "none", so its numbers count
+        assert jb.board_columns("me@example.com", 7)[1] == {"columns": {"In Dev": [1, 3]}, "subtasks": False}
 
 
 def test_wip_counts_every_card_in_the_column_and_skips_subtasks_when_the_board_does():

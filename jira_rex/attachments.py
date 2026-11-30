@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Any
 from . import actions, adf, cache, images, jira, measure, paint, popups, system
 
 if TYPE_CHECKING:
-    from . import kanban
+    from . import workboard
 
 IMAGE_TYPES = {"image/png", "image/jpeg", "image/gif", "image/webp", "image/bmp", "image/tiff"}
 TEXT_ENDINGS = (".md", ".markdown", ".txt", ".text", ".log")
@@ -194,7 +194,7 @@ def load(email: str, attachment: dict[str, Any]) -> tuple[str, str]:
     return "text", data.decode("utf-8", errors="replace")
 
 
-def show_attachment(screen: curses.window, board: "kanban.Board", attachment: dict[str, Any]) -> None:
+def show_attachment(screen: curses.window, board: "workboard.Board", attachment: dict[str, Any]) -> None:
     """Shows an attachment in a popup: an image scaled to fit, or Markdown and text as styled lines that scroll. `o`
     opens it in the browser instead, and q, v or Esc closes the popup. A file the board cannot show opens in the
     browser at once."""

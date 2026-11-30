@@ -10,7 +10,7 @@ import time
 import traceback
 from typing import Any, cast
 
-from . import actions, adf, agents, cache, conf, details, images, jira, kanban, navigate, onboarding, paint, popups, rexio
+from . import actions, adf, agents, cache, conf, details, images, jira, navigate, onboarding, paint, popups, rexio, workboard
 
 KEYS = [
     ("", "Navigation"),
@@ -50,7 +50,7 @@ KEYS = [
 ]
 
 
-def mouse(screen: curses.window, board: "kanban.Board", kind: str, x: int, y: int) -> None:
+def mouse(screen: curses.window, board: "workboard.Board", kind: str, x: int, y: int) -> None:
     if kind == "move":
         board.moved = True
         target = board.at(x, y)
@@ -107,7 +107,9 @@ TICKET_KEYS = CHANGING_KEYS | {ord(ch) for ch in "yuoi"}
 EMPTY_BOARD_KEYS = {ord(ch) for ch in "rf/NU?bpq"} | {9, curses.KEY_BTAB, 27}
 
 
-def handle_request(screen: curses.window, board: "kanban.Board", boards: "navigate.OpenBoards", request: dict[str, Any]) -> "kanban.Board":
+def handle_request(
+    screen: curses.window, board: "workboard.Board", boards: "navigate.OpenBoards", request: dict[str, Any]
+) -> "workboard.Board":
     """Acts on a palette request: "select" selects a card (after the first refresh, when it is not loaded yet), "open"
     opens a ticket in the details view, also one that is not on the board, and "new" starts a new ticket. Returns the
     board on show."""
@@ -124,27 +126,27 @@ def handle_request(screen: curses.window, board: "kanban.Board", boards: "naviga
     return board
 
 
-def animating(board: "kanban.Board") -> bool:
+def animating(board: "workboard.Board") -> bool:
     """Whether something on the board moves on its own: a spinner for a refresh, a card Jira works on, or the first load.
     A working agent's spinner turns with the redraw once a second: agents can work for hours, also while the board is
     hidden, and drawing the board 7 times a second all that time costs too much."""
     return bool(board.worker or board.busy)
 
 
-def should_draw(dirty: bool, board: "kanban.Board", now: float, drawn_at: float) -> bool:
+def should_draw(dirty: bool, board: "workboard.Board", now: float, drawn_at: float) -> bool:
     """Whether the main loop draws this time: after a change (`dirty`), while something moves, and once a second for the
     age of the data. Drawing 7 times a second with nothing to show costs time on a large board."""
     return dirty or animating(board) or now - drawn_at >= 1.0 or (paint.hover_resting(board, now) and not board.hover_drawn)
 
 
-def due_for_refresh(board: "kanban.Board", now: float) -> bool:
+def due_for_refresh(board: "workboard.Board", now: float) -> bool:
     """Whether the board on show should refresh by itself: REFRESH seconds after its last refresh or try."""
     return bool(
         conf.REFRESH and board.query and board.fetched and not board.worker and now - max(board.fetched, board.tried) >= conf.REFRESH
     )
 
 
-def ticket_action(screen: curses.window, board: "kanban.Board", card: conf.Card, many: list[conf.Card], keypress: int) -> bool:
+def ticket_action(screen: curses.window, board: "workboard.Board", card: conf.Card, many: list[conf.Card], keypress: int) -> bool:
     """The keys that act on a ticket, the same on the board and in the details view: copy (y, u), open in the browser (o),
     start the agent (i), and the uppercase keys that change it in Jira. `many` is what M, A, P, T, S, H and L change: the
     marked cards on the board, or just `card`. Returns whether `keypress` is one of these keys.
@@ -153,7 +155,7 @@ def ticket_action(screen: curses.window, board: "kanban.Board", card: conf.Card,
     asks anything, so that no text the user types is thrown away."""
     changing = many if keypress in MANY_KEYS else [card]
     if keypress in CHANGING_KEYS and changing and all(c["key"] in board.busy for c in changing):
-        board.msg = f"Jira is still working on {kanban.busy_names(changing)}. Try again in a moment."
+        board.msg = f"Jira is still working on {workboard.busy_names(changing)}. Try again in a moment."
         return True
     if keypress == ord("y"):
         actions.copy_menu(screen, board, card)
@@ -220,7 +222,7 @@ def ticket_action(screen: curses.window, board: "kanban.Board", card: conf.Card,
     return True
 
 
-def handle_key(screen: curses.window, board: "kanban.Board", boards: "navigate.OpenBoards", keypress: int) -> "kanban.Board | None":
+def handle_key(screen: curses.window, board: "workboard.Board", boards: "navigate.OpenBoards", keypress: int) -> "workboard.Board | None":
     """Applies `keypress` (a key code from getch) to `board`, drawn on the curses `screen`. `boards` holds the boards
     made so far, by project index (and (index, "backlog") for a backlog). Returns the board on show, which the keys
     `b`, `p`, Tab and the board list can change, or None when the key closes the board."""
@@ -229,7 +231,7 @@ def handle_key(screen: curses.window, board: "kanban.Board", boards: "navigate.O
         return board
     items = cols[min(board.ci, len(cols) - 1)].cards if cols else []
     card = board.current()
-    many = kanban.targets(board, card) if card else []
+    many = workboard.targets(board, card) if card else []
     # Lowercase keys: select, filter and views. Nothing here changes Jira.
     if keypress == ord("q"):
         return None
@@ -258,7 +260,7 @@ def handle_key(screen: curses.window, board: "kanban.Board", boards: "navigate.O
         if board.flat:
             board.msg = "The backlog has no swimlanes"
         else:
-            board.lanes = kanban.LANES[(kanban.LANES.index(board.lanes) + 1) % len(kanban.LANES)]
+            board.lanes = workboard.LANES[(workboard.LANES.index(board.lanes) + 1) % len(workboard.LANES)]
             board.lane_top, board.msg = 0, f"Swimlanes by {board.lanes}" if board.lanes else "No swimlanes"
     elif keypress == ord("b"):
         if not board.flat and not (conf.PROJECT or conf.env("BACKLOG_JQL")):

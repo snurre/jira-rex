@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Any
 from . import adf, conf, details, jira, measure, onboarding, paint, popups
 
 if TYPE_CHECKING:
-    from . import kanban
+    from . import workboard
 
 PAGE_URL = re.compile(r"https://([^/?#]+)/wiki/spaces/[^/?#]+/pages/(\d+)(?:[/?#].*)?")
 
@@ -142,7 +142,7 @@ def fix_for(error: str) -> str | None:
     return "token" if onboarding.auth_kind(error) == "token" else None
 
 
-def offer_fix(screen: curses.window, board: "kanban.Board", tickets: "details.Tickets") -> bool:
+def offer_fix(screen: curses.window, board: "workboard.Board", tickets: "details.Tickets") -> bool:
     """Asks once per run to run the setup step that fixes a failed web preview, such as installing gh for pull
     requests, and runs it on a yes. After it works, the failed previews load again. Returns whether it ran a step."""
     for error in list(tickets.preview_errors.values()):
@@ -208,7 +208,7 @@ def board_preview_lines(card: conf.Card, issue: dict[str, Any] | None, width: in
     return rows
 
 
-def preview_card(board: "kanban.Board", tickets: "details.Tickets", key: str) -> conf.Card | None:
+def preview_card(board: "workboard.Board", tickets: "details.Tickets", key: str) -> conf.Card | None:
     """The card a hover preview shows for `key`: the board's own, else one made from the ticket loaded or saved."""
     issue = tickets.issues.get(key)
     try:

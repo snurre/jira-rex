@@ -9,12 +9,12 @@ import threading
 import time
 from typing import Any
 
-from . import actions, cache, conf, images, jira, kanban, measure, onboarding, popups
+from . import actions, cache, conf, images, jira, measure, onboarding, popups, workboard
 
-OpenBoards = dict[int | tuple[int, str], "kanban.Board"]  # the boards made so far, by project index or (index, "backlog")
+OpenBoards = dict[int | tuple[int, str], "workboard.Board"]  # the boards made so far, by project index or (index, "backlog")
 
 
-def forget(boards: OpenBoards, configured: list[conf.Settings]) -> "kanban.Board":
+def forget(boards: OpenBoards, configured: list[conf.Settings]) -> "workboard.Board":
     """After the cache was cleared: drops the boards added during the session and every project's state, then starts
     the project on show again from nothing. Returns its board."""
     conf.PROJECTS[:] = [dict(cfg) for cfg in configured]
@@ -138,8 +138,8 @@ def listed_settings(board: dict[str, Any]) -> conf.Settings | None:
 
 
 def browse_boards(
-    screen: curses.window, board: "kanban.Board", boards: OpenBoards, title: str = "Boards you can see", auth: str | None = None
-) -> "kanban.Board":
+    screen: curses.window, board: "workboard.Board", boards: OpenBoards, title: str = "Boards you can see", auth: str | None = None
+) -> "workboard.Board":
     """Lists the projects in your settings and the boards you can see, and shows the chosen one. A board that is not in
     your settings is added as another project for this session. Returns the board on show.
 
@@ -251,7 +251,7 @@ def last_backlog() -> bool:
         return False
 
 
-def save_view(board: "kanban.Board") -> None:
+def save_view(board: "workboard.Board") -> None:
     """Saves the view of `board`, so that it looks the same when the board opens again. Writes only when it changed."""
     state = board.view_state()
     if state == board.saved_view:
@@ -271,14 +271,14 @@ def save_view(board: "kanban.Board") -> None:
         pass
 
 
-def show_project(boards: OpenBoards, index: int, backlog: bool = False) -> "kanban.Board":
+def show_project(boards: OpenBoards, index: int, backlog: bool = False) -> "workboard.Board":
     """Puts project `index` on show, or its backlog, and returns its board. A board is made once, from its cache with a
     refresh behind it, and with the view it had when the board last closed."""
     conf.CURRENT = index
     conf.use_project(conf.PROJECTS[index])
     key = (index, "backlog") if backlog else index
     if key not in boards:
-        board = kanban.Board(columns=None if backlog else conf.parse_columns(conf.env("COLUMNS")) or None, backlog=backlog)
+        board = workboard.Board(columns=None if backlog else conf.parse_columns(conf.env("COLUMNS")) or None, backlog=backlog)
         if backlog:
             board.sibling = boards.get(index)
         cached = board.load_cache()

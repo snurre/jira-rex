@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, Any
 from . import conf, jira, onboarding
 
 if TYPE_CHECKING:
-    from . import kanban
+    from . import workboard
 
 STATUS: bool = False  # set when the board runs in a Rex terminal; it then reports its state with OSC 7501
 _status = [None]  # the last state reported, so a report goes out only when it changes
@@ -39,7 +39,7 @@ def report_status(state: str, msg: str = "", kind: str = "") -> None:
         os.write(1, status_report(state, msg, kind))
 
 
-def board_status(board: "kanban.Board") -> tuple[str, str, str]:
+def board_status(board: "workboard.Board") -> tuple[str, str, str]:
     """The state the board reports to Rex, as (state, msg, kind): working while it loads or Jira works on a card, blocked
     when a login is needed, error when the last refresh failed, else idle."""
     if board.busy:
@@ -143,7 +143,7 @@ def look_at_agents(keys: Iterable[str]) -> dict[str, str]:
     return found
 
 
-def start_agent_look(board: "kanban.Board", now: float) -> None:
+def start_agent_look(board: "workboard.Board", now: float) -> None:
     """Looks at the agent sessions of the cards in the background, every AGENTS_EVERY seconds, inside Rex only."""
     if not os.environ.get("REX_BLOCK") or now - board.agents_at < AGENTS_EVERY or not board.cards:
         return

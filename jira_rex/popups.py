@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Any, Literal, TypeVar, overload
 from . import images, mainloop, measure, paint, rexio
 
 if TYPE_CHECKING:
-    from . import kanban
+    from . import workboard
 
 T = TypeVar("T")
 
@@ -19,7 +19,7 @@ IDLE_MS = 500  # how long a popup waits for a key before the board does its idle
 LIVE_BOARD: list = []  # the board on show, for the idle work while a popup is open
 
 
-def idle_work(board: "kanban.Board") -> None:
+def idle_work(board: "workboard.Board") -> None:
     """What the board does while it waits for a key, also behind a popup: applies the writes and agent states that
     finished, starts a refresh when one is due, looks at the agent sessions and reports its state to Rex. A refresh that
     lands while a popup is open waits until the popup closes, because the popup may hold cards that it would replace."""

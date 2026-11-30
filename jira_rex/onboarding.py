@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING
 from . import cache, jira, paint, system
 
 if TYPE_CHECKING:
-    from . import kanban
+    from . import workboard
 
 
 def switch_login() -> None:
@@ -149,7 +149,7 @@ def run_login(screen: curses.window, kind: str) -> bool:
     return ok
 
 
-def needed_logins(board: "kanban.Board", auth: str | None = None) -> list[tuple[str, bool]]:
+def needed_logins(board: "workboard.Board", auth: str | None = None) -> list[tuple[str, bool]]:
     """The setup steps the board list offers, as (kind, optional): getting acli when it is missing (alone, as nothing
     works without it); else `auth`, the login the last error asks for and the acli login when acli is logged out; then
     the API token when the Keychain has none, and gh when it is missing. The token and gh are optional, so they come

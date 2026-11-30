@@ -14,12 +14,12 @@ import urllib.request
 from collections.abc import Callable
 from typing import Any, TypeVar
 
-from . import adf, agents, conf, images, jira, kanban, paint, popups, rexio, system
+from . import adf, agents, conf, images, jira, paint, popups, rexio, system, workboard
 
 T = TypeVar("T")
 
 
-def open_url(board: "kanban.Board", url: str) -> None:
+def open_url(board: "workboard.Board", url: str) -> None:
     """Opens a web address in the browser. Only http and https: a ticket's text can hold any link, and `open` would also
     start apps for file:// or custom schemes."""
     if not re.match(r"https?://", url or ""):
@@ -30,7 +30,7 @@ def open_url(board: "kanban.Board", url: str) -> None:
 
 
 def transition(
-    screen: curses.window, board: "kanban.Board", moves: list[tuple[conf.Card, str]], record: bool = True, prefix: str = ""
+    screen: curses.window, board: "workboard.Board", moves: list[tuple[conf.Card, str]], record: bool = True, prefix: str = ""
 ) -> None:
     """Moves each card to its status, for `moves` as [(card, status)], in the background. The cards move on the board at
     once and show a spinner until Jira confirms; a move that Jira refuses goes back. With `record`, `U` can undo the moves
@@ -39,7 +39,7 @@ def transition(
     moves = [(c, status) for c, status in moves if c["status"] != status and c["key"] not in board.busy]
     if not moves:
         if waiting:
-            board.msg = f"Jira is still working on {kanban.busy_names(waiting)}. Try again in a moment."
+            board.msg = f"Jira is still working on {workboard.busy_names(waiting)}. Try again in a moment."
         return
     planned = [(c["key"], c["status"], status) for c, status in moves]
     for card, status in moves:
@@ -64,7 +64,7 @@ def transition(
     board.apply_finished()
 
 
-def allowed_moves(screen: curses.window, board: "kanban.Board", cards: list[conf.Card]) -> dict[str, set[str]] | None:
+def allowed_moves(screen: curses.window, board: "workboard.Board", cards: list[conf.Card]) -> dict[str, set[str]] | None:
     """The statuses each card may move to, as {key: {status names}}: its own and those its workflow allows now. Without
     the API token, every status of the board, and Jira decides. Loads what `board.transitions` does not hold yet.
     Returns None when the load fails or is cancelled."""
@@ -88,9 +88,9 @@ def allowed_moves(screen: curses.window, board: "kanban.Board", cards: list[conf
     return allowed
 
 
-def drop(screen: curses.window, board: "kanban.Board", card: conf.Card, ci: int) -> None:
+def drop(screen: curses.window, board: "workboard.Board", card: conf.Card, ci: int) -> None:
     title, statuses, _ = board.columns()[ci]
-    many = kanban.targets(board, card)
+    many = workboard.targets(board, card)
     allowed = allowed_moves(screen, board, many)
     if allowed is None:
         return
@@ -103,7 +103,7 @@ def drop(screen: curses.window, board: "kanban.Board", card: conf.Card, ci: int)
         transition(screen, board, [(card, status) for card in many])
 
 
-def undo(screen: curses.window, board: "kanban.Board") -> None:
+def undo(screen: curses.window, board: "workboard.Board") -> None:
     """`U`: reverts the last move or assignment, also of several cards. There is one step of undo."""
     if not board.undo:
         board.msg = "Nothing to undo"
@@ -120,7 +120,7 @@ def undo(screen: curses.window, board: "kanban.Board") -> None:
 
 
 def change_in_background(
-    board: "kanban.Board",
+    board: "workboard.Board",
     cards: list[conf.Card],
     changes: dict[str, dict[str, Any]],
     work: Callable[[], object],
@@ -135,7 +135,7 @@ def change_in_background(
     waiting = [c for c in cards if c["key"] in board.busy]
     cards = [c for c in cards if c["key"] not in board.busy]
     if not cards:
-        board.msg = f"Jira is still working on {kanban.busy_names(waiting)}. Try again in a moment."
+        board.msg = f"Jira is still working on {workboard.busy_names(waiting)}. Try again in a moment."
         return
     keys = [c["key"] for c in cards]
     by_key = {c["key"]: c for c in cards}
@@ -160,7 +160,7 @@ def change_in_background(
     board.apply_finished()
 
 
-def wait_for(screen: curses.window, board: "kanban.Board", note: str, work: Callable[[], T]) -> T:
+def wait_for(screen: curses.window, board: "workboard.Board", note: str, work: Callable[[], T]) -> T:
     """Runs `work` in the background and returns what it returns, while the status line shows `note` after a turning
     spinner, so the board never looks frozen. Esc stops waiting: this raises RuntimeError("cancelled"), and the work
     finishes in the background with nobody using its result. An error in `work` is raised here."""
@@ -193,7 +193,7 @@ def wait_for(screen: curses.window, board: "kanban.Board", note: str, work: Call
     return value
 
 
-def run_acli(screen: curses.window, board: "kanban.Board", note: str, *args: str) -> str | None:
+def run_acli(screen: curses.window, board: "workboard.Board", note: str, *args: str) -> str | None:
     """Runs acli under a status message with a spinner (see wait_for). Returns its output, or None after showing the
     error."""
     try:
@@ -205,7 +205,7 @@ def run_acli(screen: curses.window, board: "kanban.Board", note: str, *args: str
 
 def assign(
     screen: curses.window,
-    board: "kanban.Board",
+    board: "workboard.Board",
     cards: list[conf.Card],
     who: str | None,
     person: dict[str, Any] | None,
@@ -266,7 +266,9 @@ def assignee_entries(me_email: str, people: dict[str, Any], counts: dict[str, in
     return entries
 
 
-def resolve_assignee(board: "kanban.Board", value: str | None, people: dict[str, Any]) -> tuple[str | None, dict[str, Any] | None] | None:
+def resolve_assignee(
+    board: "workboard.Board", value: str | None, people: dict[str, Any]
+) -> tuple[str | None, dict[str, Any] | None] | None:
     """Turns a picker's answer into (acli assignee, person record or None). None when nothing was chosen."""
     if value is None:
         return None
@@ -282,7 +284,7 @@ def resolve_assignee(board: "kanban.Board", value: str | None, people: dict[str,
     return (value, people.get(value))
 
 
-def choose_assignee(screen: curses.window, board: "kanban.Board", title: str) -> tuple[str | None, dict[str, Any] | None] | None:
+def choose_assignee(screen: curses.window, board: "workboard.Board", title: str) -> tuple[str | None, dict[str, Any] | None] | None:
     """Asks who to assign to. Returns (acli assignee, person record or None), or None when cancelled.
 
     With JIRA_BOARD_PICKER=auto, the board's own list with avatars is used when the terminal shows images, and the Rex command
@@ -307,14 +309,14 @@ def choose_assignee(screen: curses.window, board: "kanban.Board", title: str) ->
     return resolve_assignee(board, picked, people) if picked else None
 
 
-def person_with(board: "kanban.Board", **match: object) -> dict[str, Any] | None:
+def person_with(board: "workboard.Board", **match: object) -> dict[str, Any] | None:
     return next(
         (c["assignee"] for c in board.cards if c["assignee"] and all(c["assignee"].get(k) == v for k, v in match.items())),
         None,
     )
 
 
-def comment(screen: curses.window, board: "kanban.Board", card: conf.Card) -> None:
+def comment(screen: curses.window, board: "workboard.Board", card: conf.Card) -> None:
     """`C`: adds a comment, in the background."""
     text = popups.ask(screen, f"{card['key']}: comment")
     if text:
@@ -322,7 +324,7 @@ def comment(screen: curses.window, board: "kanban.Board", card: conf.Card) -> No
         change_in_background(board, [card], {}, work, f"Comment added to {card['key']}", f"Commenting on {card['key']}")
 
 
-def edit_summary(screen: curses.window, board: "kanban.Board", card: conf.Card) -> None:
+def edit_summary(screen: curses.window, board: "workboard.Board", card: conf.Card) -> None:
     """`E`: changes the summary, at once on the card and in the background in Jira."""
     text = popups.ask(screen, f"{card['key']}: summary", card["summary"])
     if text and text != card["summary"]:
@@ -332,7 +334,7 @@ def edit_summary(screen: curses.window, board: "kanban.Board", card: conf.Card) 
         )
 
 
-def label_entries(board: "kanban.Board", cards: list[conf.Card]) -> list[dict[str, str]]:
+def label_entries(board: "workboard.Board", cards: list[conf.Card]) -> list[dict[str, str]]:
     """The rows of the label picker: the labels the cards have first (choosing one removes it from them), then the other
     labels on the board, most used first (choosing one adds it to every card)."""
     counts = {}
@@ -347,7 +349,7 @@ def label_entries(board: "kanban.Board", cards: list[conf.Card]) -> list[dict[st
     return rows
 
 
-def edit_labels(screen: curses.window, board: "kanban.Board", cards: list[conf.Card]) -> None:
+def edit_labels(screen: curses.window, board: "workboard.Board", cards: list[conf.Card]) -> None:
     """Adds or removes one label on `cards`. Typing a name that is not listed adds it as a new label."""
     title = f"{cards[0]['key']} labels" if len(cards) == 1 else f"Labels of {len(cards)} tickets"
     chosen = popups.pick_person(screen, title, label_entries(board, cards), typed=("Add the label “{}”", "A new label"))
@@ -372,7 +374,7 @@ def edit_labels(screen: curses.window, board: "kanban.Board", cards: list[conf.C
     change_in_background(board, changed, changes, work, f"{who}: {'removed' if remove else 'added'} the label {label}", f"Labelling {who}")
 
 
-def move_to_sprint(screen: curses.window, board: "kanban.Board", cards: list[conf.Card]) -> None:
+def move_to_sprint(screen: curses.window, board: "workboard.Board", cards: list[conf.Card]) -> None:
     """Moves the tickets into an active or future sprint of the project's board, or back to the backlog, in one call.
     Needs the API token."""
     card = cards[0]
@@ -402,7 +404,7 @@ def move_to_sprint(screen: curses.window, board: "kanban.Board", cards: list[con
     change_in_background(board, cards, changes, work, f"{who} moved to {target}", f"Moving {who} to {target}", refresh="always")
 
 
-def toggle_watch(screen: curses.window, board: "kanban.Board", card: conf.Card) -> None:
+def toggle_watch(screen: curses.window, board: "workboard.Board", card: conf.Card) -> None:
     """Starts or stops watching the ticket. Needs the API token, because acli cannot add a watcher."""
     me, key, known = board.me or jira.my_email(), card["key"], board.account_id
 
@@ -430,7 +432,7 @@ def link_entries(types: list[str], key: str) -> list[dict[str, str]]:
     return rows
 
 
-def link_ticket(screen: curses.window, board: "kanban.Board", card: conf.Card) -> None:
+def link_ticket(screen: curses.window, board: "workboard.Board", card: conf.Card) -> None:
     """Links the ticket to another one: choose the link type and direction, then type the other ticket's key."""
     if not board.link_types:
         out = run_acli(screen, board, "Loading link types…", "jira", "workitem", "link", "type", "--json")
@@ -455,7 +457,7 @@ def link_ticket(screen: curses.window, board: "kanban.Board", card: conf.Card) -
     change_in_background(board, [card], {}, work, f"Linked {out_key} → {in_key} ({name})", f"Linking {out_key} → {in_key}")
 
 
-def edit_description(screen: curses.window, board: "kanban.Board", card: conf.Card) -> None:
+def edit_description(screen: curses.window, board: "workboard.Board", card: conf.Card) -> None:
     """Edits the description in $EDITOR as plain text. Asks first when the description has formatting that plain text
     would lose."""
     out = run_acli(screen, board, f"Loading {card['key']}…", "jira", "workitem", "view", card["key"], "--fields", "description", "--json")
@@ -538,7 +540,7 @@ def create_args(project: str, kind: str, summary: str, draft: dict[str, Any]) ->
     return [*args, "--json"]
 
 
-def create_ticket(screen: curses.window, board: "kanban.Board", parent: str | None = None) -> None:
+def create_ticket(screen: curses.window, board: "workboard.Board", parent: str | None = None) -> None:
     """`N`: asks for the type and the summary, then shows a menu to add a description, assignee, priority, labels, parent,
     sprint and status before it creates the ticket. With `parent`, it creates a subtask of that ticket."""
     if not conf.PROJECT:
@@ -651,7 +653,7 @@ def create_ticket(screen: curses.window, board: "kanban.Board", parent: str | No
     board.start_fetch(board.msg, keep=True)
 
 
-def copy_menu(screen: curses.window, board: "kanban.Board", card: conf.Card) -> None:
+def copy_menu(screen: curses.window, board: "workboard.Board", card: conf.Card) -> None:
     """`y`: copies the ticket's key, URL, a branch name or a Markdown link, chosen from a menu. The key comes first, so
     `y` then Enter copies it."""
     url = f"{jira.site()}/browse/{card['key']}"
@@ -664,7 +666,7 @@ def copy_menu(screen: curses.window, board: "kanban.Board", card: conf.Card) -> 
         copy(board, chosen)
 
 
-def copy(board: "kanban.Board", text: str) -> None:
+def copy(board: "workboard.Board", text: str) -> None:
     try:
         system.copy_text(text)
     except (OSError, subprocess.CalledProcessError) as e:
@@ -673,7 +675,7 @@ def copy(board: "kanban.Board", text: str) -> None:
     board.msg = f"Copied {text}"
 
 
-def search_board(screen: curses.window, board: "kanban.Board") -> None:
+def search_board(screen: curses.window, board: "workboard.Board") -> None:
     """Edits the search on the status line and filters the board while you type. Enter keeps the search, Esc restores the old one."""
     before, text = board.search, board.search
     curses.curs_set(1)
@@ -703,7 +705,7 @@ def search_board(screen: curses.window, board: "kanban.Board") -> None:
         curses.curs_set(0)
 
 
-def choose_priority(screen: curses.window, board: "kanban.Board", title: str, current: str | None = None) -> str | None:
+def choose_priority(screen: curses.window, board: "workboard.Board", title: str, current: str | None = None) -> str | None:
     """Asks for a priority, loading the site's priorities once. Returns the name, or None when cancelled or unavailable."""
     try:
         if not board.priorities:
@@ -715,7 +717,7 @@ def choose_priority(screen: curses.window, board: "kanban.Board", title: str, cu
     return popups.pick(screen, title, [(f"{name}  (current)" if name == current else name, name) for name in board.priorities])
 
 
-def set_priority(screen: curses.window, board: "kanban.Board", cards: list[conf.Card]) -> None:
+def set_priority(screen: curses.window, board: "workboard.Board", cards: list[conf.Card]) -> None:
     """Asks for a priority and sets it on `cards` through the Jira API, which acli cannot do."""
     title = f"{cards[0]['key']} priority" if len(cards) == 1 else f"Priority of {len(cards)} tickets"
     chosen = choose_priority(screen, board, title, cards[0]["priority"] if len(cards) == 1 else None)
@@ -742,7 +744,7 @@ def set_priority(screen: curses.window, board: "kanban.Board", cards: list[conf.
     change_in_background(board, todo, {k: {"priority": chosen} for k in keys}, work, done, f"{who} priority", refresh="on error")
 
 
-def rank(screen: curses.window, board: "kanban.Board", card: conf.Card, neighbour: conf.Card, before: bool) -> None:
+def rank(screen: curses.window, board: "workboard.Board", card: conf.Card, neighbour: conf.Card, before: bool) -> None:
     """`J` and `K`: moves the card above or below `neighbour` at once, and ranks it in Jira in the background. When Jira
     refuses, a refresh brings back the order Jira has."""
     if card["key"] in board.busy:
@@ -761,30 +763,30 @@ def rank(screen: curses.window, board: "kanban.Board", card: conf.Card, neighbou
     )
 
 
-def reorder(screen: curses.window, board: "kanban.Board", card: conf.Card, ci: int, target_row: int) -> None:
+def reorder(screen: curses.window, board: "workboard.Board", card: conf.Card, ci: int, target_row: int) -> None:
     items = board.columns()[ci].cards
     if card in items and target_row < len(items) and items[target_row] is not card:
         rank(screen, board, card, items[target_row], target_row < items.index(card))
 
 
-def filter_menu(board: "kanban.Board") -> list[tuple[str, str]]:
+def filter_menu(board: "workboard.Board") -> list[tuple[str, str]]:
     """The rows of the `f` menu as (label, kind): each filter with its values, then "Clear all filters" when one is on."""
     rows = []
-    for kind, title in kanban.FACETS.items():
+    for kind, title in workboard.FACETS.items():
         values = board.facets.get(kind) or []
-        shown = board.who() if kind == "assignee" else ", ".join(kanban.facet_label(board, kind, v) for v in values) or "any"
+        shown = board.who() if kind == "assignee" else ", ".join(workboard.facet_label(board, kind, v) for v in values) or "any"
         rows.append((f"{title}: {shown}", kind))
     return rows + ([("Clear all filters", "clear")] if any(board.facets.values()) else [])
 
 
-def choose_filter(screen: curses.window, board: "kanban.Board") -> None:
+def choose_filter(screen: curses.window, board: "workboard.Board") -> None:
     """The `f` key: picks a filter, then its values from a checklist. Several values of one filter show the cards that
     have any of them; different filters work together."""
     kind = popups.pick(screen, "Filter", filter_menu(board))
     if kind == "clear":
         board.facets.clear()
     elif kind:
-        values = popups.pick_many(screen, kanban.FACETS[kind], kanban.facet_options(board, kind), board.facets.get(kind) or [])
+        values = popups.pick_many(screen, workboard.FACETS[kind], workboard.facet_options(board, kind), board.facets.get(kind) or [])
         if values is None:
             return
         if values:

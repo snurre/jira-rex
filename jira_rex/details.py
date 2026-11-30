@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Any
 from . import actions, adf, attachments, cache, conf, jira, mainloop, measure, paint, popups, previews
 
 if TYPE_CHECKING:
-    from . import kanban
+    from . import workboard
 
 Selection = tuple[tuple[int, int], tuple[int, int]]  # two (line, column) points
 
@@ -171,7 +171,7 @@ def detail_lines(issue: dict[str, Any], width: int) -> list["adf.Line"]:
     return lines
 
 
-def card_for(board: "kanban.Board", key: str, issue: dict[str, Any] | None) -> conf.Card:
+def card_for(board: "workboard.Board", key: str, issue: dict[str, Any] | None) -> conf.Card:
     """The card of ticket `key` for the keys of the details view: the board's own card when the board shows the ticket,
     so a change shows on the board too, else a card made from the loaded issue."""
     return next((c for c in board.cards if c["key"] == key), None) or jira.to_card(
@@ -338,7 +338,7 @@ def waiting_lines(tickets: Tickets, key: str, now: float) -> list["adf.Line"]:
     return [[(paint.spinner(now), "bold")]]
 
 
-def details_tip(board: "kanban.Board", tickets: Tickets, hover: tuple[str, int, int, float], h: int, w: int) -> curses.window:
+def details_tip(board: "workboard.Board", tickets: Tickets, hover: tuple[str, int, int, float], h: int, w: int) -> curses.window:
     """The preview window of the link under the mouse in the details view, for `hover` as (link, x, y, since). A ticket
     link previews the ticket; a web link previews its Confluence page or pull request. The data loads in the background
     (through `tickets`), and the window shows a spinner or the error until it has."""
@@ -360,7 +360,7 @@ def details_tip(board: "kanban.Board", tickets: Tickets, hover: tuple[str, int, 
     )
 
 
-def show_details(screen: curses.window, board: "kanban.Board", ticket_key: str) -> None:
+def show_details(screen: curses.window, board: "workboard.Board", ticket_key: str) -> None:
     """Shows the ticket `ticket_key`: its fields, description, subtasks, links, development, attachments and comments in a popup you can
     scroll. The popup opens at once: a ticket opened before shows from the cache while it refreshes in the background, and
     a new one shows a spinner until it has loaded.

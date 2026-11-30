@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING
 from . import cache, conf, paint, popups, rexio
 
 if TYPE_CHECKING:
-    from . import kanban
+    from . import workboard
 
 AGENT_MARKS = {"working": ("", 6), "blocked": ("?", 1), "error": ("!", 2), "done": ("✓", 4), "idle": ("◆", 5), "open": ("◆", 5)}
 
@@ -60,7 +60,7 @@ def installed_agents() -> list[str]:
     return [name for name, (_, argv) in AGENT_TOOLS.items() if shutil.which(argv[0])]
 
 
-def choose_agent(screen: curses.window, board: "kanban.Board") -> str | None:
+def choose_agent(screen: curses.window, board: "workboard.Board") -> str | None:
     """The agent `i` starts. The `agent` option when it names one; with "auto", the one installed agent, or, with several,
     the one chosen from a list that starts with the agent used last. Returns None when there is none or it is cancelled."""
     setting = agent_setting()
@@ -86,7 +86,7 @@ def agent_prompt(card: conf.Card, extra: str = "") -> str:
     return f"{prompt}\n\nAdditional instructions: {extra}" if extra else prompt
 
 
-def start_agent(screen: curses.window, board: "kanban.Board", card: conf.Card) -> None:
+def start_agent(screen: curses.window, board: "workboard.Board", card: conf.Card) -> None:
     """`i`: switches to the agent session of the ticket, a Rex session (or, with agent_layout "tab", a tab) named after
     it. Starts it first when there is none: it asks which agent when that is not settled, then for optional extra
     instructions."""

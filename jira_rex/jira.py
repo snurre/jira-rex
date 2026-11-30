@@ -377,17 +377,20 @@ def load_boards() -> list[dict[str, Any]]:
     return data.get("values", []) if isinstance(data, dict) else data
 
 
-def board_jql(kind: str, filter_id: str | int) -> str:
-    """What a board shows: its filter, limited to the open sprint on a scrum board, and what finished recently."""
+def board_jql(kind: str, filter_id: str | int, sub_query: str = "") -> str:
+    """What a board shows: its filter and the board's extra query (`sub_query`, which a Kanban board can have), limited to
+    the open sprint on a scrum board, and what finished recently."""
     current = "sprint in openSprints()" if kind == "scrum" else "statusCategory != Done"
-    return f"filter = {filter_id} AND ({current} OR (statusCategory = Done AND resolved >= -{conf.DONE_DAYS or 7}d))"
+    scope = f"filter = {filter_id}" + (f" AND ({sub_query})" if sub_query else "")
+    return f"{scope} AND ({current} OR (statusCategory = Done AND resolved >= -{conf.DONE_DAYS or 7}d))"
 
 
 def board_settings(email: str, board_id: str) -> conf.Settings:
     """Settings for a project that shows one Jira board: its name, columns, query and project key. Needs the API token."""
     info = json.loads(rest(email, "GET", f"/rest/agile/1.0/board/{board_id}"))
     config = json.loads(rest(email, "GET", f"/rest/agile/1.0/board/{board_id}/configuration"))
-    settings = {"NAME": info["name"], "BOARD": str(board_id), "JQL": board_jql(info["type"], config["filter"]["id"])}
+    sub_query = (config.get("subQuery") or {}).get("query") or ""
+    settings = {"NAME": info["name"], "BOARD": str(board_id), "JQL": board_jql(info["type"], config["filter"]["id"], sub_query)}
     key = (info.get("location") or {}).get("projectKey")
     return {**settings, "PROJECT": key} if key else settings
 
@@ -413,8 +416,9 @@ def my_tickets() -> list[dict[str, str]]:
 def board_columns(email: str, board: str) -> tuple[list[tuple[str, list[str]]], dict[str, Any]]:
     """The columns of a Jira board as [(title, [status names])], and its WIP limits. Needs the API token.
 
-    The limits are {"columns": {title: [min, max]}, "subtasks": whether subtasks count}. They are empty when the board does
-    not enforce them (constraint type "none"), even when columns have numbers set.
+    The limits are {"columns": {title: [min, max]}, "subtasks": whether subtasks count}. They are empty when a classic board
+    does not enforce them (constraint type "none"), even when columns have numbers set. A team-managed board (type "simple")
+    has no constraint type and always says "none", so its numbers count: someone set them.
     """
     config = json.loads(rest(email, "GET", f"/rest/agile/1.0/board/{board}/configuration"))
     names = {s["id"]: s["name"] for s in json.loads(rest(email, "GET", "/rest/api/3/status"))}
@@ -422,7 +426,8 @@ def board_columns(email: str, board: str) -> tuple[list[tuple[str, list[str]]], 
     layout = [(c["name"], [names[s["id"]] for s in c["statuses"] if s["id"] in names]) for c in columns]
     constraint = config["columnConfig"].get("constraintType") or "none"
     limits = {c["name"]: [c.get("min"), c.get("max")] for c in columns if c.get("min") is not None or c.get("max") is not None}
-    return layout, {"columns": limits, "subtasks": constraint == "issueCount"} if constraint != "none" and limits else {}
+    enforced = constraint != "none" or config.get("type") == "simple"
+    return layout, {"columns": limits, "subtasks": constraint == "issueCount"} if enforced and limits else {}
 
 
 def active_sprints(email: str, board: str) -> list[dict[str, str]]:
