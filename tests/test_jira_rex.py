@@ -2360,8 +2360,9 @@ def test_moves_offer_only_the_statuses_the_workflow_allows():
     first, second = card("A-1", "In Dev"), card("A-2", "Backlog")
     b = board([first, second])
     answers = {
-        ("GET", "/rest/api/3/issue/A-1/transitions"): {"transitions": [{"to": {"name": "Backlog"}}]},
-        ("GET", "/rest/api/3/issue/A-2/transitions"): {"transitions": [{"to": {"name": "Triage"}}]},
+        ("GET", "/rest/api/3/issue/A-1/transitions"): {"transitions": [{"id": "2", "to": {"name": "Backlog"}}]},
+        ("GET", "/rest/api/3/issue/A-2/transitions"): {"transitions": [{"id": "5", "to": {"name": "Triage"}}]},
+        ("POST", "/rest/api/3/issue/A-2/transitions"): {},
     }
     rest_calls, acli_calls, offered = [], [], []
     with (
@@ -2379,7 +2380,72 @@ def test_moves_offer_only_the_statuses_the_workflow_allows():
         assert second["status"] == "Backlog" and b.msg == "The workflow does not allow a move to In Dev"
         jb.drop(None, b, second, 0)
     assert offered[-1] == [("Backlog", "Backlog"), ("Triage", "Triage")]
-    assert second["status"] == "Triage" and acli_calls[0][4:7] == ("A-2", "--status", "Triage")
+    assert second["status"] == "Triage" and not acli_calls
+    assert rest_calls[-1] == ("POST", "/rest/api/3/issue/A-2/transitions", {"transition": {"id": "5"}})
+
+
+def test_writes_go_through_rest_with_a_token_and_through_acli_without_one():
+    rest_calls, acli_calls = [], []
+    answers = {
+        ("GET", "/rest/api/3/issue/A-1/transitions"): {"transitions": [{"id": "5", "to": {"name": "Triage"}}]},
+        ("POST", "/rest/api/3/issue/A-1/transitions"): {},
+        ("PUT", "/rest/api/3/issue/A-1/assignee"): {},
+        ("PUT", "/rest/api/3/issue/A-1"): {},
+        ("POST", "/rest/api/3/issue/A-1/comment"): {},
+        ("GET", "/rest/api/3/myself"): {"accountId": "me-1"},
+    }
+    acli = lambda *a: acli_calls.append(a) or ""  # noqa: E731
+    me = "me@example.com"
+    with (
+        mock.patch.object(jb, "api_token", lambda email: "token"),
+        mock.patch.object(jb, "rest", fake_rest(answers, rest_calls)),
+        mock.patch.object(jb, "acli", acli),
+        mock.patch.object(jb, "_account", []),
+    ):
+        jb.transition_ticket(me, "A-1", "triage")
+        for who in (None, "@me", "default", "acc-7"):
+            jb.assign_ticket(me, "A-1", who)
+        jb.edit_ticket(me, "A-1", {"fields": {"summary": "New"}}, "--summary", "New")
+        jb.edit_ticket(me, "A-1", {"update": {"labels": [{"add": "x"}]}}, "--labels", "x")
+        jb.comment_ticket(me, "A-1", "Hello\nthere")
+        try:
+            jb.transition_ticket(me, "A-1", "Done")
+            raise AssertionError("a status the workflow does not offer must fail")
+        except RuntimeError as e:
+            assert "does not allow A-1 → Done" in str(e)
+        assert not acli_calls
+    bodies = [body for method, path, body in rest_calls if method in ("POST", "PUT")]
+    assert bodies == [
+        {"transition": {"id": "5"}},
+        {"accountId": None},
+        {"accountId": "me-1"},
+        {"accountId": "-1"},
+        {"accountId": "acc-7"},
+        {"fields": {"summary": "New"}},
+        {"update": {"labels": [{"add": "x"}]}},
+        {"body": {"type": "doc", "version": 1, "content": [{"type": "paragraph", "content": [{"type": "text", "text": "Hello\nthere"}]}]}},
+    ]
+    with mock.patch.object(jb, "rest", no_jira), mock.patch.object(jb, "acli", acli):
+        jb.transition_ticket(me, "A-1", "Triage")
+        jb.assign_ticket(me, "A-1", None)
+        jb.assign_ticket(me, "A-1", "@me")
+        jb.edit_ticket(me, "A-1", {"fields": {}}, "--summary", "New")
+        jb.comment_ticket(me, "A-1", "Hello")
+    assert [call[2:] for call in acli_calls] == [
+        ("transition", "--key", "A-1", "--status", "Triage", "--yes"),
+        ("assign", "--key", "A-1", "--remove-assignee", "--yes"),
+        ("assign", "--key", "A-1", "--assignee", "@me", "--yes"),
+        ("edit", "--key", "A-1", "--summary", "New", "--yes"),
+        ("comment", "create", "--key", "A-1", "--body", "Hello"),
+    ]
+    acli_calls.clear()
+    with (
+        mock.patch.object(jb, "api_token", lambda email: "token"),
+        mock.patch.object(jb, "rest", fake_rest(answers)),
+        mock.patch.object(jb, "acli", acli),
+    ):
+        jb.assign_ticket(me, "A-1", "someone@example.com")  # REST takes an account ID, so an email goes to acli
+    assert acli_calls[0][2:] == ("assign", "--key", "A-1", "--assignee", "someone@example.com", "--yes")
 
 
 def test_wait_for_draws_the_board_without_the_spinner_when_the_work_ends():

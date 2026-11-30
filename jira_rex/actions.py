@@ -49,12 +49,13 @@ def transition(
     if len(moves) == 1:
         board.select(moves[0][0]["key"])
     board.msg = f"Moving {planned[0][0]} → {planned[0][2]}…" if len(planned) == 1 else f"Moving {len(planned)} tickets…"
+    email = board.me or jira.my_email()
 
     def work() -> None:
         results = []
         for key, old, status in planned:
             try:
-                jira.acli("jira", "workitem", "transition", "--key", key, "--status", status, "--yes")
+                jira.transition_ticket(email, key, status)
                 results.append((key, old, status, None))
             except RuntimeError as e:
                 results.append((key, old, status, str(e)))
@@ -224,11 +225,11 @@ def assign(
         board.busy[key] = "assign"
     label = ",".join(keys) if len(keys) < 4 else f"{len(keys)} tickets"
     board.msg = f"Assigning {label}…"
-    args = ["--remove-assignee"] if who is None else ["--assignee", who]
+    email = board.me or jira.my_email()
 
     def work() -> None:
         try:
-            jira.acli("jira", "workitem", "assign", "--key", ",".join(keys), *args, "--yes")
+            each_key(keys, lambda key: jira.assign_ticket(email, key, who))
             error = None
         except RuntimeError as e:
             error = str(e)
@@ -320,7 +321,8 @@ def comment(screen: curses.window, board: "workboard.Board", card: conf.Card) ->
     """`C`: adds a comment, in the background."""
     text = popups.ask(screen, f"{card['key']}: comment")
     if text:
-        work = lambda: jira.acli("jira", "workitem", "comment", "create", "--key", card["key"], "--body", text)  # noqa: E731
+        email = board.me or jira.my_email()
+        work = lambda: jira.comment_ticket(email, card["key"], text)  # noqa: E731
         change_in_background(board, [card], {}, work, f"Comment added to {card['key']}", f"Commenting on {card['key']}")
 
 
@@ -328,7 +330,8 @@ def edit_summary(screen: curses.window, board: "workboard.Board", card: conf.Car
     """`E`: changes the summary, at once on the card and in the background in Jira."""
     text = popups.ask(screen, f"{card['key']}: summary", card["summary"])
     if text and text != card["summary"]:
-        work = lambda: jira.acli("jira", "workitem", "edit", "--key", card["key"], "--summary", text, "--yes")  # noqa: E731
+        email = board.me or jira.my_email()
+        work = lambda: jira.edit_ticket(email, card["key"], {"fields": {"summary": text}}, "--summary", text)  # noqa: E731
         change_in_background(
             board, [card], {card["key"]: {"summary": text}}, work, f"{card['key']} summary updated", f"Editing {card['key']}"
         )
@@ -363,14 +366,14 @@ def edit_labels(screen: curses.window, board: "workboard.Board", cards: list[con
     changed = [c for c in cards if (label in (c.get("labels") or [])) == remove]
     if not changed:
         return
-    keys = ",".join(c["key"] for c in changed)
-    flag = "--remove-labels" if remove else "--labels"
+    keys = [c["key"] for c in changed]
     changes = {}
     for card in changed:
         labels = [x for x in card.get("labels") or [] if x != label]
         changes[card["key"]] = {"labels": labels if remove else [*labels, label]}
-    work = lambda: jira.acli("jira", "workitem", "edit", "--key", keys, flag, label, "--yes")  # noqa: E731
-    who = keys if len(changed) < 4 else f"{len(changed)} tickets"
+    email, body = board.me or jira.my_email(), {"update": {"labels": [{"remove" if remove else "add": label}]}}
+    work = lambda: each_key(keys, lambda key: jira.edit_ticket(email, key, body, "--remove-labels" if remove else "--labels", label))  # noqa: E731
+    who = ",".join(keys) if len(changed) < 4 else f"{len(changed)} tickets"
     change_in_background(board, changed, changes, work, f"{who}: {'removed' if remove else 'added'} the label {label}", f"Labelling {who}")
 
 
@@ -636,7 +639,7 @@ def create_ticket(screen: curses.window, board: "workboard.Board", parent: str |
                 problems.append(f"sprint: {e}")
         if draft["status"]:
             try:
-                jira.acli("jira", "workitem", "transition", "--key", key, "--status", draft["status"], "--yes")
+                jira.transition_ticket(email, key, draft["status"])
             except RuntimeError as e:
                 problems.append(f"status: {e}")
         return problems

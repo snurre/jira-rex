@@ -78,7 +78,7 @@ Then the board lists your projects, the Jira boards you can see and your saved f
 
 Two more steps are optional. The board offers them at the end of its board list (`p`), and asks at once when a feature needs one:
 
-- **Store a Jira API token.** Some features call the Jira REST API, which needs a token: loading the board about five times faster, ranking cards, moves that offer only the statuses the workflow allows, priorities, flags, sprints, watching, the columns and WIP limits of a Jira board, epics, the development panel, web links and Confluence previews. The step opens the token page in your browser. Click **Create API token** (not the one "with scopes"), and paste the token in the board. It is stored in the macOS Keychain (on Linux, the Secret Service; on Windows, the Credential Manager).
+- **Store a Jira API token.** Some features call the Jira REST API, which needs a token: loading the board and the ticket details, and moving, assigning, commenting and editing tickets, each several times faster, ranking cards, moves that offer only the statuses the workflow allows, priorities, flags, sprints, watching, the columns and WIP limits of a Jira board, epics, the development panel, web links and Confluence previews. The step opens the token page in your browser. Click **Create API token** (not the one "with scopes"), and paste the token in the board. It is stored in the macOS Keychain (on Linux, the Secret Service; on Windows, the Credential Manager).
 - **Install gh**, GitHub's command-line tool, for previews of pull requests.
 
 For the ticket type icons, use a [Nerd Font](https://www.nerdfonts.com), for example `brew install --cask font-jetbrains-mono-nerd-font`, or set `icons = "ascii"`.

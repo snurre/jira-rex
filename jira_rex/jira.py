@@ -459,6 +459,54 @@ def allowed_statuses(email: str, key: str) -> set[str]:
     return {t["to"]["name"] for t in answer.get("transitions", [])}
 
 
+def transition_ticket(email: str, key: str, status: str) -> None:
+    """Moves a ticket to `status`. Through the REST API, which takes the id of the workflow's transition to that status
+    (0.8 to 1.3 s, where `acli` takes 4 to 8 s), or through `acli` when there is no API token."""
+    if not has_token(email):
+        acli("jira", "workitem", "transition", "--key", key, "--status", status, "--yes")
+        return
+    path = f"/rest/api/3/issue/{urllib.parse.quote(key)}/transitions"
+    try:
+        moves = json.loads(rest(email, "GET", path)).get("transitions", [])
+        move = next((m for m in moves if m["to"]["name"].lower() == status.lower()), None)
+        transition_id = move["id"] if move else ""
+    except (ValueError, KeyError) as e:
+        raise RuntimeError(f"unexpected answer from Jira ({e})") from e
+    if not transition_id:
+        raise RuntimeError(f"the workflow does not allow {key} → {status}")
+    rest(email, "POST", path, {"transition": {"id": transition_id}})
+
+
+def assign_ticket(email: str, key: str, who: str | None) -> None:
+    """Assigns a ticket to `who`: an account ID, "@me", "default" (the project's automatic assignee), or None to remove
+    the assignee. Through the REST API, or through `acli` without the API token and for an email address, which only
+    `acli` accepts."""
+    token = has_token(email)
+    account = {"@me": my_account(email) if token else "", "default": "-1"}.get(who or "", who)
+    if token and (who is None or (account and "@" not in account)):
+        rest(email, "PUT", f"/rest/api/3/issue/{urllib.parse.quote(key)}/assignee", {"accountId": account})
+    else:
+        acli("jira", "workitem", "assign", "--key", key, *(["--remove-assignee"] if who is None else ["--assignee", who]), "--yes")
+
+
+def edit_ticket(email: str, key: str, body: dict[str, Any], *acli_args: str) -> None:
+    """Edits a ticket with the REST `body` ({"fields": ...} or {"update": ...}), or with `acli … edit` and `acli_args`
+    when there is no API token."""
+    if has_token(email):
+        rest(email, "PUT", f"/rest/api/3/issue/{urllib.parse.quote(key)}", body)
+    else:
+        acli("jira", "workitem", "edit", "--key", key, *acli_args, "--yes")
+
+
+def comment_ticket(email: str, key: str, text: str) -> None:
+    """Adds a comment of plain text, as `acli` does, through the REST API or, without the API token, through `acli`."""
+    if not has_token(email):
+        acli("jira", "workitem", "comment", "create", "--key", key, "--body", text)
+        return
+    doc = {"type": "doc", "version": 1, "content": [{"type": "paragraph", "content": [{"type": "text", "text": text}]}]}
+    rest(email, "POST", f"/rest/api/3/issue/{urllib.parse.quote(key)}/comment", {"body": doc})
+
+
 def load_priorities(email: str) -> list[str]:
     """The priority names of the site, highest first. Needs the API token."""
     return [p["name"] for p in json.loads(rest(email, "GET", "/rest/api/3/priority"))]
