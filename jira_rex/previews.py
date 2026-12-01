@@ -1,22 +1,35 @@
-"""Previews of tickets, Confluence pages and GitHub pull requests."""
+"""The lines of the hover previews of tickets, Confluence pages and pull requests, wrapped to a width. The data is in
+`previewdata`."""
 
 from typing import Any
 
-from . import adf, conf, measure, term, textlayout, ticket, webpreviews, workboard
+from . import adf, conf, measure, previewdata, term, textlayout
+
+Rows = list["adf.Span | adf.Line"]
 
 
-def page_preview_lines(page: dict[str, Any] | None, width: int, note: str = "") -> list["adf.Span | adf.Line"]:
+def text_rows(blocks: list["adf.Block"], width: int) -> list[str]:
+    """The non-blank lines of `blocks` wrapped to `width`."""
+    return [adf.plain(line) for line in textlayout.layout(blocks, width) if adf.plain(line).strip()]
+
+
+def with_excerpt(rows: Rows, text: list[str], most: int) -> Rows:
+    """`rows`, then a blank line and the first `most` lines of `text`, then "…" when there are more."""
+    if text:
+        rows += [("", ""), *[(line, "") for line in text[:most]]]
+        if len(text) > most:
+            rows.append(("…", "dim"))
+    return rows
+
+
+def page_preview_lines(page: dict[str, Any] | None, width: int, note: str = "") -> Rows:
     """The lines of a Confluence page's hover preview: the title, the space and the last update, and the start of the
     page. With no page, `note` alone, such as the throbber."""
-    if not page:
+    preview = previewdata.page_preview(page)
+    if not preview:
         return [(note, "dim")]
-    facts = " · ".join(x for x in (page.get("space"), f"updated {page['updated']}" if page.get("updated") else "") if x)
-    title = measure.wrap_text(page.get("title") or "", width)[:2]
-    text = [adf.plain(line) for line in textlayout.adf_lines(page.get("body") or {}, width) if adf.plain(line).strip()]
-    rows = [(facts, "dim"), *[(line, "bold") for line in title]]
-    if text:
-        rows += [("", ""), *[(line, "") for line in text[:5]]] + ([("…", "dim")] if len(text) > 5 else [])
-    return rows
+    rows: Rows = [(preview.facts, "dim"), *[(line, "bold") for line in measure.wrap_text(preview.title, width)[:2]]]
+    return with_excerpt(rows, text_rows(preview.body, width), 5)
 
 
 def wrap_text_lines(text: str, width: int) -> list[str]:
@@ -24,69 +37,49 @@ def wrap_text_lines(text: str, width: int) -> list[str]:
     return [line for part in text.replace("\r", "").split("\n") for line in measure.wrap_text(part.lstrip("# "), width) or [""]]
 
 
-def pull_preview_lines(pull: dict[str, Any] | None, width: int, note: str = "") -> list["adf.Span | adf.Line"]:
+def pull_preview_lines(pull: dict[str, Any] | None, width: int, note: str = "") -> Rows:
     """The lines of a GitHub pull request's hover preview: its name, state, review and checks, the title, who opened it,
     when it changed and how big it is, its branches, and the start of its description. With no pull request, `note`
     alone, such as the throbber."""
-    if not pull:
+    preview = previewdata.pull_preview(pull)
+    if not preview:
         return [(note, "dim")]
-    state, color = webpreviews.pull_state(pull)
-    facts = [(pull.get("name", ""), "dim")] + ([(" ", ""), adf.lozenge(state, color)] if state else [])
-    health = []  # the review and the checks: red when something is wrong, green when all is well
-    for part, part_color in webpreviews.pull_health(pull):
+    state, color = preview.state
+    facts = [(preview.name, "dim")] + ([(" ", ""), adf.lozenge(state, color)] if state else [])
+    health: adf.Line = []  # red when something is wrong, green when all is well
+    for part, part_color in preview.health:
         health += ([("  ·  ", "dim")] if health else []) + [(part, part_color)]
-    who = (pull.get("author") or {}).get("login", "")
-    size = f"+{pull.get('additions', 0)} −{pull.get('deletions', 0)}"
-    about = " · ".join(x for x in (who, f"updated {(pull.get('updatedAt') or '')[:10]}", size) if x)
-    rows = [
-        facts,
-        *([health] if health else []),
-        *[(line, "bold") for line in measure.wrap_text(pull.get("title") or "", width)[:2]],
-        (about, "dim"),
-    ]
-    if pull.get("headRefName"):
-        rows.append((measure.clip(f"{pull['headRefName']} → {pull.get('baseRefName', '')}", width), "code"))
-    text = [line for line in wrap_text_lines(pull.get("body") or "", width) if line.strip()]
-    if text:
-        rows += [("", ""), *[(line, "") for line in text[:4]]] + ([("…", "dim")] if len(text) > 4 else [])
-    return rows
+    rows: Rows = [facts, *([health] if health else []), *[(line, "bold") for line in measure.wrap_text(preview.title, width)[:2]]]
+    rows.append((preview.about, "dim"))
+    if preview.branches:
+        rows.append((measure.clip(preview.branches, width), "code"))
+    return with_excerpt(rows, [line for line in wrap_text_lines(preview.body, width) if line.strip()], 4)
 
 
-def preview_lines(card: conf.Card | None, width: int, note: str = "") -> list["adf.Span | adf.Line"]:
+def preview_lines(card: conf.Card | None, width: int, note: str = "") -> Rows:
     """The lines of a ticket's hover preview as (text, style): the key, type, status and priority, up to three lines of
     the summary and the assignee. With no card, the key's line is `note` alone, such as the throbber."""
-    if not card or "summary" not in card:
+    preview = previewdata.card_preview(card)
+    if not preview:
         return [(note, "dim")]
-    facts = " · ".join(x for x in (card.get("type"), card.get("status"), card.get("priority")) if x)
-    summary = measure.wrap_text(card["summary"], width)
-    if len(summary) > 3:
-        summary = [*summary[:2], measure.clip(summary[2], width - 1) + "…"]
-    who = (card.get("assignee") or {}).get("displayName", "unassigned")
-    return [(facts, "dim"), *[(line, "bold") for line in summary], (who, "dim")]
+    return [(preview.facts, "dim"), *[(line, "bold") for line in summary_rows(preview.summary, width)], (preview.assignee, "dim")]
 
 
-def board_preview_lines(card: conf.Card, issue: dict[str, Any] | None, width: int) -> list["adf.Span | adf.Line"]:
+def summary_rows(summary: str, width: int) -> list[str]:
+    """The summary wrapped to `width`, cut to three lines with "…" at the end of the third."""
+    rows = measure.wrap_text(summary, width)
+    return [*rows[:2], measure.clip(rows[2], width - 1) + "…"] if len(rows) > 3 else rows
+
+
+def board_preview_lines(card: conf.Card, issue: dict[str, Any] | None, width: int) -> Rows:
     """The lines of a card's hover preview on the board: the preview_lines, the labels and parent, and the start of the
     description when the ticket is saved (`issue`)."""
+    preview = previewdata.card_preview(card, issue)
     rows = preview_lines(card, width)
-    if card.get("labels"):
-        rows.append([("Labels  ", "dim"), *term.label_spans(card["labels"], width - 8)])
-    parent = card.get("parent")
-    if parent:
-        rows.append((measure.clip(f"Parent  {parent['key']}  {parent.get('summary', '')}", width), "dim"))
-    description = ((issue or {}).get("fields") or {}).get("description")
-    text = [adf.plain(line) for line in textlayout.adf_lines(description, width) if adf.plain(line).strip()] if description else []
-    if text:
-        rows += [("", ""), *[(line, "") for line in text[:4]]]
-        if len(text) > 4:
-            rows.append(("…", "dim"))
-    return rows
-
-
-def preview_card(board: "workboard.Board", tickets: "ticket.Tickets", key: str) -> conf.Card | None:
-    """The card a hover preview shows for `key`: the board's own, else one made from the ticket loaded or saved."""
-    issue = tickets.issues.get(key)
-    try:
-        return workboard.card_for(board, key, issue) if issue or any(c["key"] == key for c in board.cards) else None
-    except (KeyError, TypeError):
-        return None
+    if not preview:
+        return rows
+    if preview.labels:
+        rows.append([("Labels  ", "dim"), *term.label_spans(preview.labels, width - 8)])
+    if preview.parent:
+        rows.append((measure.clip(f"Parent  {preview.parent['key']}  {preview.parent.get('summary', '')}", width), "dim"))
+    return with_excerpt(rows, text_rows(preview.description, width), 4)
