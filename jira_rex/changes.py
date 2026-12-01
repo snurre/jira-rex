@@ -534,3 +534,39 @@ def submit_draft(
         return None, []
     say(f"Setting the fields of {key}…")
     return key, finish_created(board, key, draft)
+
+
+def load_sprints(board: "workboard.Board") -> list[dict[str, Any]]:
+    """The active and future sprints of the board's Jira board, for moving tickets into one. Waits for Jira. Raises
+    LookupError, with the text to show, when the settings name no board, and RuntimeError with the reason when Jira
+    refuses. Needs the API token."""
+    board_id = board.settings.env("BOARD")
+    if not board_id:
+        raise LookupError("Set the board option to move tickets between sprints")
+    try:
+        return reads.board_sprints(board.me or jira.my_email(), board_id)
+    except (ValueError, KeyError) as e:
+        raise RuntimeError(str(e)) from e
+
+
+def load_priority_names(board: "workboard.Board") -> list[str]:
+    """The priority names of the site: `board.priorities` when it holds them, else loaded. The caller keeps them in
+    `board.priorities`. Waits for Jira. Raises RuntimeError with the reason."""
+    if board.priorities:
+        return board.priorities
+    try:
+        return reads.load_priorities(board.me or jira.my_email())
+    except (ValueError, KeyError) as e:
+        raise RuntimeError(str(e)) from e
+
+
+def load_link_kinds(board: "workboard.Board") -> list[str]:
+    """The link types of the site: `board.link_types` when it holds them, else loaded. The caller keeps them in
+    `board.link_types`. Waits for Jira. Raises RuntimeError."""
+    return board.link_types or reads.load_link_types()
+
+
+def load_project_info(board: "workboard.Board") -> dict[str, Any]:
+    """The project's record with its ticket types: `board.project_info` when it holds it, else loaded. The caller keeps it
+    in `board.project_info`. Waits for Jira. Raises RuntimeError."""
+    return board.project_info or reads.load_project(board.settings.project)

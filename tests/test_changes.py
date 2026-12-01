@@ -186,5 +186,36 @@ def test_a_new_ticket_needs_a_project_and_a_type_and_is_made_in_the_boards_proje
     assert made == [("WEB", "Bug", "Fix it")] and said == ["Creating ticket…", "Setting the fields of WEB-9…"]
 
 
+def test_the_loaders_use_what_the_board_holds_and_say_why_they_cannot_load():
+    b = board([])
+    b.settings = jb.ProjectSettings({})
+    try:
+        jb.load_sprints(b)
+        raise AssertionError("expected LookupError")
+    except LookupError as e:
+        assert str(e) == "Set the board option to move tickets between sprints"
+    b.settings = jb.ProjectSettings({"BOARD": "7", "PROJECT": "WEB"})
+
+    def refuse(email, board_id):
+        raise KeyError("values")
+
+    with mock.patch.object(jb, "board_sprints", refuse):
+        try:
+            jb.load_sprints(b)
+            raise AssertionError("expected RuntimeError")
+        except RuntimeError as e:
+            assert "values" in str(e)
+    b.priorities, b.link_types, b.project_info = ["High"], ["Blocks"], {"issueTypes": []}
+    asked = []
+    with (
+        mock.patch.object(jb, "load_priorities", lambda email: asked.append("p")),
+        mock.patch.object(jb, "load_project", lambda key: asked.append("j")),
+    ):
+        assert (
+            jb.load_priority_names(b) == ["High"] and jb.load_link_kinds(b) == ["Blocks"] and jb.load_project_info(b) == {"issueTypes": []}
+        )
+    assert asked == []  # nothing is loaded twice
+
+
 if __name__ == "__main__":
     run(globals())

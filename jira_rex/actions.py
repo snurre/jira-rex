@@ -9,7 +9,7 @@ import time
 from collections.abc import Callable
 from typing import Any, TypeVar
 
-from . import changes, conf, images, jira, paint, popups, reads, rexio, system, workboard
+from . import changes, conf, images, paint, popups, reads, rexio, system, workboard
 
 T = TypeVar("T")
 
@@ -84,6 +84,11 @@ def wait_for(screen: curses.window, board: "workboard.Board", note: str, work: C
     return value
 
 
+def load_failed(board: "workboard.Board", what: str, error: Exception) -> None:
+    """Says on the bottom line why `what` did not load. A LookupError already holds the text to show."""
+    board.msg = str(error) if isinstance(error, LookupError) else f"Could not load {what}: {error}"
+
+
 def try_wait_for(screen: curses.window, board: "workboard.Board", note: str, work: Callable[[], T]) -> T | None:
     """Runs `work` as wait_for does. Returns what it returns, or None after it shows the error on the status line."""
     try:
@@ -136,18 +141,13 @@ def edit_labels(screen: curses.window, board: "workboard.Board", cards: list[con
 def move_to_sprint(screen: curses.window, board: "workboard.Board", cards: list[conf.Card]) -> None:
     """Asks for an active or future sprint of the project's board, or the backlog, and moves the tickets there. Needs the
     API token."""
-    card = cards[0]
-    board_id = board.settings.env("BOARD")
-    if not board_id:
-        board.msg = "Set the board option to move tickets between sprints"
-        return
     try:
-        sprints = wait_for(screen, board, "Loading sprints…", lambda: reads.board_sprints(board.me or jira.my_email(), board_id))
-    except (RuntimeError, ValueError, KeyError) as e:
-        board.msg = f"Could not load sprints: {e}"
+        sprints = wait_for(screen, board, "Loading sprints…", lambda: changes.load_sprints(board))
+    except (LookupError, RuntimeError) as e:
+        load_failed(board, "sprints", e)
         return
     groups = changes.sprint_groups(sprints)
-    title = f"{card['key']} → sprint" if len(cards) == 1 else f"{len(cards)} tickets → sprint"
+    title = f"{cards[0]['key']} → sprint" if len(cards) == 1 else f"{len(cards)} tickets → sprint"
     chosen = popups.pick(screen, title, [*((name, ident) for ident, name in groups.items()), ("Backlog (no sprint)", "backlog")])
     if not chosen:
         board.msg = ""
@@ -158,7 +158,7 @@ def move_to_sprint(screen: curses.window, board: "workboard.Board", cards: list[
 def link_ticket(screen: curses.window, board: "workboard.Board", card: conf.Card) -> None:
     """Links the ticket to another one: choose the link type and direction, then type the other ticket's key."""
     if not board.link_types:
-        link_types = try_wait_for(screen, board, "Loading link types…", reads.load_link_types)
+        link_types = try_wait_for(screen, board, "Loading link types…", lambda: changes.load_link_kinds(board))
         if link_types is None:
             return
         board.link_types = link_types
@@ -221,7 +221,7 @@ def new_ticket(screen: curses.window, board: "workboard.Board", parent: str | No
         return
     project = board.settings.project
     if not board.project_info:
-        info = try_wait_for(screen, board, "Loading ticket types…", lambda: reads.load_project(project))
+        info = try_wait_for(screen, board, "Loading ticket types…", lambda: changes.load_project_info(board))
         if info is None:
             return
         board.project_info = info
@@ -259,9 +259,9 @@ def new_ticket(screen: curses.window, board: "workboard.Board", parent: str | No
             changes.set_draft_parent(draft, popups.ask(screen, "Parent ticket key", draft["parent"] or ""))
         elif field == "sprint":
             try:
-                sprints = reads.board_sprints(board.me or jira.my_email(), board_id)
-            except (RuntimeError, ValueError, KeyError) as e:
-                board.msg = f"Could not load sprints: {e}"
+                sprints = wait_for(screen, board, "Loading sprints…", lambda: changes.load_sprints(board))
+            except (LookupError, RuntimeError) as e:
+                load_failed(board, "sprints", e)
                 continue
             changes.set_draft_sprint(draft, sprints, popups.pick(screen, "Sprint", changes.sprint_rows(sprints)))
         elif field == "status":
@@ -331,9 +331,9 @@ def choose_priority(screen: curses.window, board: "workboard.Board", title: str,
     """Asks for a priority, loading the site's priorities once. Returns the name, or None when cancelled or unavailable."""
     try:
         if not board.priorities:
-            board.priorities = wait_for(screen, board, "Loading priorities…", lambda: reads.load_priorities(board.me or jira.my_email()))
-    except (RuntimeError, ValueError, KeyError) as e:
-        board.msg = f"Could not load priorities: {e}"
+            board.priorities = wait_for(screen, board, "Loading priorities…", lambda: changes.load_priority_names(board))
+    except RuntimeError as e:
+        load_failed(board, "priorities", e)
         return None
     board.msg = ""
     return popups.pick(screen, title, [(f"{name}  (current)" if name == current else name, name) for name in board.priorities])
