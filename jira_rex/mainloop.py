@@ -331,7 +331,7 @@ def main() -> None:
         print(conf.CONFIG_ERROR, file=sys.stderr)
         sys.exit(1)
     try:  # everything that starts the board, so an error never closes the window with nothing on it
-        alone, other = cache.take_board_lock(rexio.own_session)
+        alone, other = cache.take_board_lock(rexio.own_session, rexio.rex_binary() if rexio.in_rex() else "")
         if not alone:
             print("The Jira board is already running" + (" in another Rex session." if other else "."))
             if other:

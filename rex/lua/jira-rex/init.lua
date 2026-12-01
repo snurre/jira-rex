@@ -142,9 +142,38 @@ local function board_in(view, label)
     return nil
 end
 
+-- A file in the board's cache folder, which the board and the plugin both use.
+local function cache_path(name)
+    local base = os.getenv("XDG_CACHE_HOME")
+    if not base or base == "" then
+        base = (os.getenv("HOME") or "") .. "/.cache"
+    end
+    return base .. "/jira-rex/" .. name
+end
+
+-- The running board's board.lock as a table with its `pid` and the path of the `rex` command, or {}.
+local function board_lock()
+    local file = io.open(cache_path("board.lock"), "r")
+    if not file then
+        return {}
+    end
+    local ok, decoded = pcall(rex.json.decode, file:read("*a"))
+    file:close()
+    return ok and type(decoded) == "table" and decoded or {}
+end
+
+-- The rex command. The plugin's own environment has no REX_BIN_DIR and no rex on PATH, so it takes the path from the
+-- running board, which Rex does give both, and else from REX_BIN_DIR, and else from PATH.
 local function rex_cli()
     local dir = os.getenv("REX_BIN_DIR") or ""
-    return dir ~= "" and dir .. "/rex" or "rex"
+    for _, path in ipairs { board_lock().rex or "", dir ~= "" and dir .. "/rex" or "" } do
+        local file = path ~= "" and path ~= "rex" and io.open(path, "r")
+        if file then
+            file:close()
+            return path
+        end
+    end
+    return "rex"
 end
 
 -- The output of a `rex ... --json` command, decoded, or nil.
@@ -165,6 +194,7 @@ local function find_board(label)
     local here = rex.session.view {}
     local board = board_in(here, label)
     if board then
+        board.view = here
         return board
     end
     local listed = rex.call("session.list", {})
@@ -220,19 +250,20 @@ local function set_state(board, state, focus)
     })
 end
 
--- The board reads requests from palette actions from this file: it checks for one while it is idle, and when it starts.
-local function request_path()
-    local base = os.getenv("XDG_CACHE_HOME")
-    if not base or base == "" then
-        base = (os.getenv("HOME") or "") .. "/.cache"
+-- Waits until process `pid` has ended, up to 5 seconds (not on Windows, which has no kill and sleep), because a new board cannot start while the old one holds board.lock.
+local function wait_for_exit(pid)
+    for _ = 1, 50 do
+        if not pid or not rex.exec({ "kill", "-0", tostring(pid) }).ok then
+            return
+        end
+        rex.exec({ "sleep", "0.1" })
     end
-    return base .. "/jira-rex/request.json"
 end
 
 -- Adds `request` to the one the board has not read yet, so that a palette action's request and the "shown" one that
 -- show() sends are both there when the board reads them.
 local function send_request(request)
-    local path = request_path()
+    local path = cache_path("request.json")
     rex.exec({ "mkdir", "-m", "700", "-p", (path:gsub("/[^/]*$", "")) })
     local pending = {}
     local old = io.open(path, "r")
@@ -255,18 +286,61 @@ local function send_request(request)
     return true
 end
 
+-- Moves the board's block into the window that is on show, in a floating layer, and updates `board` to match. A board
+-- in another tab of this session would otherwise open out of sight. The block keeps running. Returns an error or nil.
+local function bring_here(board, bounds)
+    local active
+    for _, window in ipairs(board.view.windows or {}) do
+        if window.window_id == board.view.active_window_id then
+            active = window
+        end
+    end
+    local anchor = active and active.focused_block_id
+    if not anchor then
+        return "no block to place the board beside"
+    end
+    local session_id, block_id = board.session_id, board.block.block_id
+    local _, err = rex.call("session.detach_block", { session_id = session_id, block_id = block_id })
+    if err then
+        return err
+    end
+    _, err = rex.call("session.move_block", { session_id = session_id, block_id = block_id, anchor_block_id = anchor })
+    if err then
+        return err
+    end
+    local floated
+    floated, err = rex.call("session.float_block", { session_id = session_id, block_id = block_id, bounds = bounds })
+    if err then
+        return err
+    end
+    board.window = active
+    board.layer = { layer_id = floated.layer_id, state = "minimized" }
+    return nil
+end
+
 -- Shows the board in `mode`:
 --   "toggle"  hides the board when it has focus, else shows and focuses it, starting it when it is not running
 --   "open"    shows and focuses it, starting it when it is not running
 --   "hide"    minimizes it; the board keeps running, so it opens again at once, as it was
 --   "close"   ends it
 -- The key hides the board instead of closing it, so a second press brings it back in a moment, with its popups, marks
--- and moves in flight.
+-- and moves in flight. A board in another tab of the session moves to the tab on show. A board that is hidden in another
+-- session ends and starts again here.
 -- `on_show(board)` runs when the board is being shown, not when it hides: before the board starts (with nil, so that what
 -- it sets is there when the board reads it), and after an open board is on screen (`board` is how it was before, so
 -- `board.layer.state` says whether it was hidden). Hiding does nothing else, so the key hides at once.
 local function show(label, command, bounds, mode, on_show)
     local board = find_board(label)
+    if board and board.elsewhere and board.layer.state == "minimized" and (mode == "open" or mode == "toggle") then
+        -- A block cannot move to another session, so the hidden board ends and a new one starts here from the cache.
+        local pid = board_lock().pid
+        log_error(label, call(board, "block.close", { session_id = board.session_id, block_id = board.block.block_id }))
+        wait_for_exit(pid)
+        board = nil
+    end
+    if board and not board.elsewhere and board.window.window_id ~= board.view.active_window_id and (mode == "open" or mode == "toggle") then
+        log_error(label, bring_here(board, bounds))
+    end
     if not board then
         if mode == "hide" or mode == "close" then
             return

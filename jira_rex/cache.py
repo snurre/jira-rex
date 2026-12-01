@@ -16,10 +16,11 @@ from . import adf, conf, jira, reads, system
 _lock: list[TextIO] = []  # the open board.lock while this process holds it
 
 
-def take_board_lock(identify: Callable[[], str] = lambda: "") -> tuple[bool, str]:
+def take_board_lock(identify: Callable[[], str] = lambda: "", rex_bin: str = "") -> tuple[bool, str]:
     """Makes this process the only board, with a lock on board.lock in the cache. Returns (True, "") when it got the lock,
     else (False, what `identify` said when the board that holds it took it, such as its Rex session, or ""). Two boards
-    would overwrite each other's views."""
+    would overwrite each other's views. The lock file also tells the Rex plugin the board's process id and the path of the
+    `rex` command, which the plugin's own environment does not have."""
     path = os.path.join(cache_dir(), "board.lock")
     try:
         private_dir()
@@ -40,7 +41,7 @@ def take_board_lock(identify: Callable[[], str] = lambda: "") -> tuple[bool, str
     session = identify()
     handle.seek(0)
     handle.truncate()
-    handle.write(json.dumps({"pid": os.getpid(), "session": session}))
+    handle.write(json.dumps({"pid": os.getpid(), "session": session, "rex": rex_bin}))
     handle.flush()
     _lock.append(handle)
     return True, ""

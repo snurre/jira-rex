@@ -137,7 +137,7 @@ The plugin adds these actions to the Rex command palette. Bind any of them to a 
 
 | Action | What it does |
 | --- | --- |
-| **Jira: Toggle** (`cmd+shift+j`) | Shows the board, or hides it when it has focus. It finds the board in any Rex session. |
+| **Jira: Toggle** (`cmd+shift+j`) | Shows the board, or hides it when it has focus. It finds the board in any Rex session. A board in another tab moves to the tab you are in. A board that is hidden in another session ends, and a new one starts in the current session. |
 | **Jira: Open Ticket…** | Opens a ticket by its key, such as `ABC-123`. |
 | **Jira: Current Ticket** | Opens the ticket named in the git branch of the focused terminal. |
 | **Jira: My Tickets** | Lists your open tickets in every project. |
