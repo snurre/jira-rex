@@ -778,5 +778,16 @@ def test_a_failed_preview_load_keeps_the_saved_copy_without_an_error():
         assert tickets.previews[url] == {"name": "acme/web#12"} and not tickets.preview_errors
 
 
+def test_a_pull_request_has_a_state_and_a_health_in_plain_words():
+    assert jb.pull_state({"state": "OPEN", "isDraft": True}) == ("draft", "dim") and jb.pull_state({"state": "MERGED"}) == (
+        "merged",
+        "magenta",
+    )
+    assert jb.pull_state({}) == ("", "")
+    pull = {"reviewDecision": "CHANGES_REQUESTED", "statusCheckRollup": [{"conclusion": "SUCCESS"}]}
+    assert jb.pull_health(pull) == [("changes requested", "red"), ("1 check passed", "green")]
+    assert jb.pull_health({"reviewDecision": "REVIEW_REQUIRED"}) == [("review required", "dim")]
+
+
 if __name__ == "__main__":
     run(globals())

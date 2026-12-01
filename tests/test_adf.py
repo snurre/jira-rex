@@ -130,5 +130,41 @@ def test_web_addresses_and_link_marks_become_links():
     assert jb.adf_inline(marked) == [("the plan", "bold link url=https://docs.io/p")]
 
 
+def test_parse_keeps_the_blocks_unwrapped_and_nested():
+    long = "word " * 40
+    doc = {
+        "type": "doc",
+        "content": [
+            {"type": "paragraph", "content": [{"type": "text", "text": long}]},
+            {
+                "type": "bulletList",
+                "content": [{"type": "listItem", "content": [{"type": "paragraph", "content": [{"type": "text", "text": "one"}]}]}],
+            },
+            {
+                "type": "table",
+                "content": [
+                    {
+                        "type": "tableRow",
+                        "content": [
+                            {"type": "tableHeader", "content": [{"type": "paragraph", "content": [{"type": "text", "text": "H"}]}]}
+                        ],
+                    }
+                ],
+            },
+        ],
+    }
+    (group,) = jb.parse(doc)
+    paragraph, bullets, table = group.children
+    assert group.kind == "group" and paragraph.kind == "paragraph" and jb.plain(paragraph.spans) == long
+    assert (
+        bullets.kind == "list"
+        and bullets.attrs == {"ordered": False, "start": 1}
+        and bullets.children[0].children[0].spans == [("one", "")]
+    )
+    assert table.children[0].children[0].attrs == {"header": True}
+    assert jb.parse(None) == [] and jb.parse({"type": "paragraph"}) == []
+    assert len(jb.layout(group.children, 20)) > 3  # wrapping happens only when a frontend asks for it
+
+
 if __name__ == "__main__":
     run(globals())

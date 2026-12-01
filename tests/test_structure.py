@@ -22,6 +22,7 @@ CORE_MODULES = {
     "reads",
     "writes",
     "webpreviews",
+    "ticket",
 }
 
 

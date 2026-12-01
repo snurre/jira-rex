@@ -140,9 +140,10 @@ The core modules:
 | `jira` | The way to Jira: `acli()`, `run_tool()`, `rest()`, the API token, the site and the login state (`auth_kind()`, `check_login()`), `either()` and `get_all()`. Every other Jira module builds on it. |
 | `reads` | Every load from Jira: cards (`load_cards()`, `fetch_all()`), a ticket (`load_issue()`), boards, filters, projects, sprints and the lists the pickers show. |
 | `writes` | Every change to a ticket in Jira (`transition_ticket()`, `label_ticket()`, `create_ticket()` and the others), through acli or REST. |
-| `webpreviews` | The data of web previews (`load_preview()`): Confluence pages through the REST API, and GitHub pull requests through `gh`. |
+| `webpreviews` | The data of web previews (`load_preview()`): Confluence pages through the REST API, and GitHub pull requests through `gh`, and the plain facts of a pull request (`pull_state()`, `pull_health()`, `checks_text()`). |
 | `cache` | Files in the cache folder, the board lock, pruning and clearing, downloaded attachments (`download_attachment()`), and the saved list of project keys (`load_project_keys()`). |
-| `adf` | Ticket text: ADF to lines of (text, style) spans, links and ticket keys. A style is a list of names, such as "lozenge green", that the view turns into colours. |
+| `adf` | Ticket text: ADF to blocks (`parse()`, `Block`), which a frontend lays out itself, and `layout()` / `adf_lines()`, which wrap the blocks to a width as lines of (text, style) spans. Also links and ticket keys. A style is a list of names, such as "lozenge green", that the view turns into colours. |
+| `ticket` | A ticket as plain data (`of_issue()`, `Ticket`): the facts, description blocks, subtasks, links, pull requests, attachments and comments of an issue, with no wrapping or colours. |
 | `rexio` | Status reports to Rex, the `rex` command, sessions, and the agent states on cards. |
 | `workboard` | The `Board` class: cards, columns (`Column`: title, statuses, cards), the cursor (`ci`, `row`), `notify()` for the status line (a frontend may set `on_notify`), `TerminalView` (`board.view`: scroll, drawn hit areas and the mouse, which only the curses frontend uses), filters (`filter_menu()`, `set_facet()`), the overlay of changes in flight, and what the copy menu offers (`copy_choices()`, `branch_name()`). |
 | `commands` | The commands a user can run, with their flags (`COMMANDS`, `BY_NAME`). A frontend binds its own keys or menu entries to the names. It imports nothing else of the package. |
@@ -157,7 +158,7 @@ The view modules:
 | `paint` | Drawing the board and cards, colours, labels and the card preview. |
 | `popups` | `list_popup()`, `pick_person()`, `ask()`, help, `read_key()` and `idle_work()`. |
 | `previews` | The lines of the previews of tickets, Confluence pages and pull requests, and the setup steps they offer. |
-| `details` | The ticket details view (`Tickets`, `show_details()`). |
+| `details` | The ticket details view (`Tickets`, `show_details()`), and `ticket_lines()`, which draws a `ticket.Ticket` as wrapped lines. |
 | `attachments` | Viewing an attachment: images through `images`, Markdown and text as styled lines (`markdown_lines()`). |
 | `actions` | The keys that change a ticket: what they ask (pickers, text boxes, the editor). The change itself is a call to `changes`. `wait_for()`. |
 | `onboarding` | Installs and logins (`needed_logins()`, `setup_step()`). |
@@ -170,7 +171,7 @@ A module uses another module's names as `module.name`, never with `from .module 
 ## Tests
 
 - Tests are plain functions named `test_*` that use `assert`. The `__main__` block of each file calls `support.run(globals())`, and `tests/run.py` runs every file. Do not add pytest or fixtures.
-- Put a test in the file of its area: `test_auth`, `test_jira` (reads and writes without a screen), `test_actions` (the keys that change a ticket), `test_changes` (the changes without a screen), `test_details`, `test_workboard`, `test_navigate`, `test_popups`, `test_paint`, `test_cache`, `test_adf`, `test_rex`, `test_mainloop`, `test_images`, `test_agents`, `test_conf` and `test_structure`. A helper that only one file uses lives in that file. A helper that more than one file uses goes in `support.py`.
+- Put a test in the file of its area: `test_auth`, `test_jira` (reads and writes without a screen), `test_actions` (the keys that change a ticket), `test_changes` (the changes without a screen), `test_details`, `test_ticket`, `test_workboard`, `test_navigate`, `test_popups`, `test_paint`, `test_cache`, `test_adf`, `test_rex`, `test_mainloop`, `test_images`, `test_agents`, `test_conf` and `test_structure`. A helper that only one file uses lives in that file. A helper that more than one file uses goes in `support.py`.
 - Every test must pass alone, in any order. `run()` gives each test a fresh state (`fresh_state()`: no login found yet, one empty project). A test that needs a login, an account ID or a flag field sets it itself, for example `isolated(_email=["me@example.com"])`.
 - `jb` in the tests is a `Package`: `jb.X` reads X from the module that defines it, and replacing `jb.X` (for example with `mock.patch.object(jb, "acli", ...)`) replaces it in every module that has it. It refuses a function that two modules define differently, so give such functions different names (the `N` key is `actions.new_ticket`, the Jira call is `jira.create_ticket`).
 - `support.py` replaces `jb.rest`, `jb.acli` and `jb.api_token` with `no_jira`, which raises, and makes `jb.installed` say that every tool is there. A test of a missing tool patches `installed`. A test that needs Jira data patches them with a fake, for example `fake_rest(answers)`. Never let a test reach the real Jira.

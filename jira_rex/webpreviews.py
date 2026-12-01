@@ -88,3 +88,36 @@ def load_preview(email: str, url: str) -> dict[str, Any]:
     """The data of the web preview of `url`: a Confluence page (needs the API token) or a GitHub pull request (needs
     `gh`)."""
     return load_page(email, page_id(url)) if preview_kind(url) == "page" else load_pull(url)
+
+
+PULL_STATES = {"OPEN": ("open", "green"), "DRAFT": ("draft", "dim"), "MERGED": ("merged", "magenta"), "CLOSED": ("closed", "red")}
+
+
+def pull_state(pull: dict[str, Any]) -> tuple[str, str]:
+    """The state of a pull request from load_pull as (word, colour name), such as ("draft", "dim"), or ("", "")."""
+    draft = pull.get("isDraft") and pull.get("state") == "OPEN"
+    return PULL_STATES.get("DRAFT" if draft else pull.get("state", ""), ("", ""))
+
+
+def checks_text(checks: list[dict[str, Any]] | None) -> str:
+    """A pull request's checks in a few words, such as "18 checks passed" or "2 of 19 checks failed"."""
+    results = [(check.get("conclusion") or check.get("state") or check.get("status") or "").upper() for check in checks or []]
+    if not results:
+        return ""
+    failed = sum(r in ("FAILURE", "ERROR", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED", "STARTUP_FAILURE") for r in results)
+    done = sum(r in ("SUCCESS", "NEUTRAL", "SKIPPED") for r in results)
+    total = f"{len(results)} check{'s' if len(results) > 1 else ''}"
+    if failed:
+        return f"{failed} of {total} failed"
+    return f"{total} passed" if done == len(results) else f"{len(results) - done} of {total} running"
+
+
+def pull_health(pull: dict[str, Any]) -> list[tuple[str, str]]:
+    """The review and the checks of a pull request as (text, colour name): red when something is wrong, green when all is
+    well, else dim."""
+    parts = []
+    for part in ((pull.get("reviewDecision") or "").replace("_", " ").lower(), checks_text(pull.get("statusCheckRollup"))):
+        if part:
+            bad, good = "failed" in part or part == "changes requested", part == "approved" or part.endswith("passed")
+            parts.append((part, "red" if bad else "green" if good else "dim"))
+    return parts

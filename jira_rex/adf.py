@@ -3,6 +3,7 @@
 import re
 import time
 from collections.abc import Iterable, Sequence
+from dataclasses import dataclass, field
 from typing import Any
 
 from . import jira, measure
@@ -191,14 +192,119 @@ def plain(line: Line) -> str:
     return "".join(text for text, _ in line)
 
 
-def adf_blocks(children: list[dict[str, Any]], width: int, gap: bool = True) -> list[Line]:
-    """The lines of several ADF blocks, with a blank line between them when `gap` is set."""
-    lines = []
-    for child in children:
-        block = adf_lines(child, width)
-        if block:
-            lines += ([[]] if lines and gap else []) + block
+@dataclass
+class Block:
+    """A block of ticket text, before it is wrapped to a width: what a frontend lays out its own way.
+
+    `kind` is "paragraph" or "heading" (`spans`; a heading has `attrs["level"]`), "code" (`spans` hold the source),
+    "list" (`children` are "item" blocks; `attrs` has "ordered" and "start"), "item" and "group" (`children`; a "group" with
+    `attrs["gap"]` False is a list item's content), "quote", "panel" (`attrs["panel_type"]`), "rule", "expand"
+    (`attrs["title"]`), "table" (`children` are "row" blocks of "cell" blocks; a header cell has `attrs["header"]`) and
+    "media" (`children` are "paragraph" blocks, one per line)."""
+
+    kind: str
+    spans: list[Span] = field(default_factory=list)
+    children: list["Block"] = field(default_factory=list)
+    attrs: dict[str, Any] = field(default_factory=dict)
+
+
+def parse_blocks(children: list[dict[str, Any]]) -> list[Block]:
+    """The blocks of several ADF nodes, in order."""
+    return [block for child in children for block in parse(child)]
+
+
+def parse(node: dict[str, Any] | str | None) -> list[Block]:
+    """The blocks of an Atlassian Document Format node, the format of descriptions and comments, or of a plain string. The
+    text is not wrapped: each block holds (text, style) spans, and the blocks nest as the document does. A node with no
+    content gives no block."""
+    if not node:
+        return []
+    if isinstance(node, str):
+        return [Block("paragraph", linked_spans(node))]
+    kind, attrs, children = node.get("type"), node.get("attrs") or {}, node.get("content") or []
+    if kind == "paragraph":
+        return [Block("paragraph", adf_inline(node))] if children else []
+    if kind == "heading":
+        return [Block("heading", adf_inline(node, "heading"), attrs={"level": attrs.get("level", 1)})]
+    if kind in ("bulletList", "orderedList"):
+        items = [
+            Block("item", children=parse_blocks(child.get("content") or []) if child.get("type") == "listItem" else parse(child))
+            for child in children
+        ]
+        return [Block("list", children=items, attrs={"ordered": kind == "orderedList", "start": attrs.get("order", 1)})]
+    if kind == "listItem":
+        return [Block("group", children=parse_blocks(children), attrs={"gap": False})]
+    if kind == "codeBlock":
+        return [Block("code", adf_inline(node))]
+    if kind == "blockquote":
+        return [Block("quote", children=parse_blocks(children))]
+    if kind == "panel":
+        return [Block("panel", children=parse_blocks(children), attrs={"panel_type": attrs.get("panelType")})]
+    if kind == "rule":
+        return [Block("rule")]
+    if kind in ("expand", "nestedExpand"):
+        return [Block("expand", children=parse_blocks(children), attrs={"title": attrs.get("title") or "Details"})]
+    if kind == "table":
+        rows = [
+            Block(
+                "row",
+                children=[
+                    Block("cell", children=parse_blocks(cell.get("content") or []), attrs={"header": cell.get("type") == "tableHeader"})
+                    for cell in row.get("content") or []
+                ],
+            )
+            for row in children
+        ]
+        return [Block("table", children=rows)]
+    if kind in ("mediaSingle", "mediaGroup"):
+        return [Block("media", children=[Block("paragraph", adf_inline(child)) for child in children])]
+    if kind in ADF_BLOCKS:
+        return [Block("group", children=parse_blocks(children))]
+    return [Block("paragraph", adf_inline(node))]
+
+
+def layout(blocks: list[Block], width: int, gap: bool = True) -> list[Line]:
+    """The lines of `blocks` wrapped to `width`, with a blank line between them when `gap` is set. Lists, quotes, panels,
+    code and tables keep their look."""
+    lines: list[Line] = []
+    for block in blocks:
+        part = layout_block(block, width)
+        if part:
+            lines += ([[]] if lines and gap else []) + part
     return lines
+
+
+def layout_block(block: Block, width: int) -> list[Line]:
+    """The lines of one block wrapped to `width`."""
+    kind, children = block.kind, block.children
+    if kind in ("paragraph", "heading"):
+        return wrap_spans(block.spans, width)
+    if kind == "list":
+        start = block.attrs["start"]
+        marks = [f"{start + n}." if block.attrs["ordered"] else "•" for n in range(len(children))]
+        pad = max((len(m) for m in marks), default=1) + 1
+        lines: list[Line] = []
+        for mark, item in zip(marks, children, strict=True):
+            lines += prefixed(layout(item.children, width - pad, gap=False) or [[]], [(mark.ljust(pad), "cyan")], [(" " * pad, "")])
+        return lines
+    if kind in ("item", "group"):
+        return layout(children, width, gap=block.attrs.get("gap", True))
+    if kind == "code":
+        source, room = plain(block.spans), max(width - 2, 1)
+        chunks = [part[i : i + room] for part in source.split("\n") for i in range(0, max(len(part), 1), room)]
+        return [[("  ", ""), *linked_spans(chunk, "code")] for chunk in chunks]
+    if kind == "quote":
+        return prefixed(layout(children, width - 2), [("│ ", "dim")], [("│ ", "dim")])
+    if kind == "panel":
+        bar = ("▌ ", PANEL_COLORS.get(block.attrs["panel_type"], "blue"))
+        return prefixed(layout(children, width - 2), [bar], [bar])
+    if kind == "rule":
+        return [[("─" * width, "dim")]]
+    if kind == "expand":
+        return [[("▸ ", "dim"), (block.attrs["title"], "bold")], *layout(children, width)]
+    if kind == "table":
+        return layout_table(children, width)
+    return [child.spans for child in children]
 
 
 def adf_lines(node: dict[str, Any] | str | None, width: int) -> list[Line]:
@@ -207,51 +313,13 @@ def adf_lines(node: dict[str, Any] | str | None, width: int) -> list[Line]:
     Each line is a list of (text, style) spans. Marks, mentions, links, status lozenges, lists, quotes, panels, code and
     tables keep their look. A plain string is wrapped as it is.
     """
-    if not node:
-        return []
-    if isinstance(node, str):
-        return wrap_spans(linked_spans(node), width)
-    kind, attrs, children = node.get("type"), node.get("attrs") or {}, node.get("content") or []
-    if kind == "paragraph":
-        return wrap_spans(adf_inline(node), width) if children else []
-    if kind == "heading":
-        return wrap_spans(adf_inline(node, "heading"), width)
-    if kind in ("bulletList", "orderedList"):
-        start = attrs.get("order", 1)
-        marks = [f"{start + n}." if kind == "orderedList" else "•" for n in range(len(children))]
-        pad = max((len(m) for m in marks), default=1) + 1
-        lines = []
-        for mark, child in zip(marks, children, strict=True):
-            lines += prefixed(adf_lines(child, width - pad) or [[]], [(mark.ljust(pad), "cyan")], [(" " * pad, "")])
-        return lines
-    if kind == "listItem":
-        return adf_blocks(children, width, gap=False)
-    if kind == "codeBlock":
-        source, room = plain(adf_inline(node)), max(width - 2, 1)
-        chunks = [part[i : i + room] for part in source.split("\n") for i in range(0, max(len(part), 1), room)]
-        return [[("  ", ""), *linked_spans(chunk, "code")] for chunk in chunks]
-    if kind == "blockquote":
-        return prefixed(adf_blocks(children, width - 2), [("│ ", "dim")], [("│ ", "dim")])
-    if kind == "panel":
-        bar = ("▌ ", PANEL_COLORS.get(attrs.get("panelType"), "blue"))
-        return prefixed(adf_blocks(children, width - 2), [bar], [bar])
-    if kind == "rule":
-        return [[("─" * width, "dim")]]
-    if kind in ("expand", "nestedExpand"):
-        return [[("▸ ", "dim"), (attrs.get("title") or "Details", "bold")], *adf_blocks(children, width)]
-    if kind == "table":
-        return adf_table(children, width)
-    if kind in ("mediaSingle", "mediaGroup"):
-        return [adf_inline(child) for child in children]
-    if kind in ADF_BLOCKS:
-        return adf_blocks(children, width)
-    return wrap_spans(adf_inline(node), width)
+    return layout(parse(node), width)
 
 
-def cell_spans(cell: dict[str, Any]) -> list[Span]:
+def cell_spans(cell: Block) -> list[Span]:
     """The content of a table cell as one line of spans, with its links, and each run of spaces or lines as one space."""
     spans = []
-    for line in adf_lines(cell, 10**6):
+    for line in layout(cell.children, 10**6):
         if spans and line:
             spans.append((" ", ""))
         spans += [(re.sub(r"\s+", " ", text), style) for text, style in line if text]
@@ -272,10 +340,10 @@ def fit_spans(spans: list[Span], size: int) -> list[Span]:
     return out + ([(" " * (size - used), "")] if used < size else [])
 
 
-def adf_table(rows: list[dict[str, Any]], width: int) -> list[Line]:
+def layout_table(rows: list[Block], width: int) -> list[Line]:
     """An ADF table as lines: cells in columns, a bold header row with a rule below it. Cells that do not fit are cut.
     Links in cells stay links."""
-    table = [[(cell_spans(cell), cell.get("type") == "tableHeader") for cell in row.get("content") or []] for row in rows]
+    table = [[(cell_spans(cell), cell.attrs["header"]) for cell in row.children] for row in rows]
     columns = max((len(row) for row in table), default=0)
     if not columns:
         return []

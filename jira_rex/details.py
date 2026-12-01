@@ -5,7 +5,24 @@ import curses
 import time
 from typing import TYPE_CHECKING, Any
 
-from . import actions, adf, attachments, cache, changes, conf, jira, keymap, mainloop, measure, paint, popups, previews, reads, webpreviews
+from . import (
+    actions,
+    adf,
+    attachments,
+    cache,
+    changes,
+    conf,
+    jira,
+    keymap,
+    mainloop,
+    measure,
+    paint,
+    popups,
+    previews,
+    reads,
+    ticket,
+    webpreviews,
+)
 
 if TYPE_CHECKING:
     from . import workboard
@@ -30,122 +47,87 @@ def trimmed(lines: list["adf.Line"]) -> list["adf.Line"]:
 def detail_lines(issue: dict[str, Any], width: int) -> list["adf.Line"]:
     """The lines of the details view for an issue from reads.load_issue (the REST or the `acli jira workitem view` form).
     Each line is a list of (text, style) spans."""
-    f = issue.get("fields") or {}
-    name = lambda value: (value or {}).get("displayName") or (value or {}).get("name") or ""  # noqa: E731
-    kind = name(f.get("issuetype"))
-    glyph, type_color = paint.TYPES.get(kind, ("•", 0))
-    if conf.ICONS == "ascii":
-        glyph = kind[:1].upper() or "•"
-    head = [(glyph, f"bold {paint.COLOR_NAMES[type_color]}".strip()), (" ", ""), (issue.get("key", ""), "bold"), (f"  {kind}  ", "dim")]
-    head.append(paint.status_lozenge(f.get("status")))
-    priority = name(f.get("priority"))
-    if priority:
-        symbol, prio_color = paint.PRIORITIES.get(priority, ("", 0))
-        head += [("  ", ""), (f"{symbol} {priority}".strip(), paint.COLOR_NAMES[prio_color])]
-    if issue.get("flagged"):
-        head += [("  ", ""), (f"{paint.FLAG} Flagged", "bold red")]
-    lines = [head, [], *adf.wrap_spans(adf.linked_spans(f.get("summary") or "", "bold"), width), []]
+    return ticket_lines(ticket.of_issue(issue), width)
 
-    parent = f.get("parent") or {}
+
+def ticket_lines(item: "ticket.Ticket", width: int) -> list["adf.Line"]:
+    """The lines of the details view for a ticket, wrapped to `width`."""
+    glyph, type_color = paint.TYPES.get(item.type, ("•", 0))
+    if conf.ICONS == "ascii":
+        glyph = item.type[:1].upper() or "•"
+    head = [(glyph, f"bold {paint.COLOR_NAMES[type_color]}".strip()), (" ", ""), (item.key, "bold"), (f"  {item.type}  ", "dim")]
+    head.append(paint.status_lozenge(item.status))
+    if item.priority:
+        symbol, prio_color = paint.PRIORITIES.get(item.priority, ("", 0))
+        head += [("  ", ""), (f"{symbol} {item.priority}".strip(), paint.COLOR_NAMES[prio_color])]
+    if item.flagged:
+        head += [("  ", ""), (f"{paint.FLAG} Flagged", "bold red")]
+    lines = [head, [], *adf.wrap_spans(adf.linked_spans(item.summary, "bold"), width), []]
+
+    parent = item.parent
     facts = [
-        ("Assignee", [(name(f.get("assignee")), "bold")] if f.get("assignee") else [("Unassigned", "dim")]),
-        ("Reporter", [(name(f.get("reporter")), "")] if f.get("reporter") else []),
-        ("Labels", [span for label in f.get("labels") or [] for span in ((label, paint.label_style(label)), ("  ", ""))][:-1]),
-        (
-            "Parent",
-            [adf.ticket_span(parent.get("key", ""), "bold"), ("  ", ""), ((parent.get("fields") or {}).get("summary", ""), "")]
-            if parent
-            else [],
-        ),
-        (
-            "Created",
-            [((f.get("created") or "")[:10], ""), ("   updated ", "dim"), ((f.get("updated") or "")[:10], "")] if f.get("created") else [],
-        ),
+        ("Assignee", [(item.assignee, "bold")] if item.assignee else [("Unassigned", "dim")]),
+        ("Reporter", [(item.reporter, "")] if item.reporter else []),
+        ("Labels", [span for label in item.labels for span in ((label, paint.label_style(label)), ("  ", ""))][:-1]),
+        ("Parent", [adf.ticket_span(parent["key"], "bold"), ("  ", ""), (parent["summary"], "")] if parent else []),
+        ("Created", [(item.created, ""), ("   updated ", "dim"), (item.updated, "")] if item.created else []),
     ]
     for label, value in facts:
         if value:
             lines += adf.wrap_spans(value, width, [(label.ljust(10), "dim")], [(" " * 10, "")])
 
     lines += section("Description", width)
-    lines += trimmed(adf.adf_lines(f.get("description"), width)) or [[("No description.", "dim")]]
+    lines += trimmed(adf.layout(item.description, width)) or [[("No description.", "dim")]]
 
-    subtasks = f.get("subtasks") or []
-    if subtasks:
-        lines += section(f"Subtasks ({len(subtasks)})", width)
-        for task in subtasks:
-            tf = task.get("fields") or {}
-            category = ((tf.get("status") or {}).get("statusCategory") or {}).get("key", "new")
-            icon, color = paint.STATUS_ICONS.get(category, paint.STATUS_ICONS["new"])
+    if item.subtasks:
+        lines += section(f"Subtasks ({len(item.subtasks)})", width)
+        for task in item.subtasks:
+            icon, color = paint.STATUS_ICONS.get(task.category, paint.STATUS_ICONS["new"])
             spans = [
-                adf.ticket_span(task.get("key", ""), "bold"),
+                adf.ticket_span(task.key, "bold"),
                 ("  ", ""),
-                (tf.get("summary", ""), "dim" if category == "done" else ""),
+                (task.summary, "dim" if task.category == "done" else ""),
                 ("  ", ""),
             ]
-            lines += adf.wrap_spans([*spans, paint.status_lozenge(tf.get("status"))], width, [(icon + " ", color)], [("  ", "")])
+            lines += adf.wrap_spans([*spans, paint.status_lozenge(task.status)], width, [(icon + " ", color)], [("  ", "")])
 
-    links = f.get("issuelinks") or []
-    if links:
+    if item.links:
         lines += section("Links", width)
-        for link in links:
-            outward = "outwardIssue" in link
-            other = link.get("outwardIssue" if outward else "inwardIssue") or {}
-            of = other.get("fields") or {}
-            verb = (link.get("type") or {}).get("outward" if outward else "inward", "relates to")
-            spans = [
-                (verb, "dim"),
-                (" ", ""),
-                adf.ticket_span(other.get("key", ""), "bold"),
-                ("  ", ""),
-                (of.get("summary", ""), ""),
-                ("  ", ""),
-            ]
-            lines += adf.wrap_spans(
-                [*spans, paint.status_lozenge(of.get("status"))] if of.get("status") else spans, width, rest=[("  ", "")]
-            )
+        for link in item.links:
+            spans = [(link.verb, "dim"), (" ", ""), adf.ticket_span(link.key, "bold"), ("  ", ""), (link.summary, ""), ("  ", "")]
+            lines += adf.wrap_spans([*spans, paint.status_lozenge(link.status)] if link.status else spans, width, rest=[("  ", "")])
 
-    web_links = issue.get("remotelinks") or []
-    if web_links:
-        lines += section(f"Web links ({len(web_links)})", width)
-        for web in web_links:
-            lines += adf.wrap_spans([adf.url_span(web["title"], web["url"])], width, rest=[("  ", "")])
+    if item.web_links:
+        lines += section(f"Web links ({len(item.web_links)})", width)
+        for title, url in item.web_links:
+            lines += adf.wrap_spans([adf.url_span(title, url)], width, rest=[("  ", "")])
 
-    development = issue.get("development") or {}
-    if development.get("pulls") or development.get("branches"):
+    if item.pulls or item.branches:
         lines += section("Development", width)
-        for pr in development.get("pulls") or []:
-            status = (pr.get("status") or "").upper()
-            spans = [
-                adf.lozenge(status.lower(), adf.PR_COLORS.get(status, "")),
-                (" ", ""),
-                adf.url_span(pr.get("id", "PR"), pr.get("url", ""), "bold"),
-            ]
-            spans += [("  ", ""), (pr.get("name", ""), ""), ("  ", ""), (pr.get("repositoryName", ""), "dim")]
+        for pr in item.pulls:
+            spans = [adf.lozenge(pr.status.lower(), adf.PR_COLORS.get(pr.status, "")), (" ", ""), adf.url_span(pr.id, pr.url, "bold")]
+            spans += [("  ", ""), (pr.name, ""), ("  ", ""), (pr.repository, "dim")]
             lines += adf.wrap_spans(spans, width, rest=[("  ", "")])
-        for branch in development.get("branches") or []:
-            spans = [("branch ", "dim"), adf.url_span(branch.get("name", ""), branch.get("url", ""), "code"), ("  ", "")]
-            lines += adf.wrap_spans([*spans, ((branch.get("repository") or {}).get("name", ""), "dim")], width, rest=[("  ", "")])
+        for branch in item.branches:
+            spans = [("branch ", "dim"), adf.url_span(branch.name, branch.url, "code"), ("  ", "")]
+            lines += adf.wrap_spans([*spans, (branch.repository, "dim")], width, rest=[("  ", "")])
 
-    attached = f.get("attachment") or []
-    if attached:
-        lines += section(f"Attachments ({len(attached)})", width)
-        for a in attached:
+    if item.attachments:
+        lines += section(f"Attachments ({len(item.attachments)})", width)
+        for a in item.attachments:
             spans = [attachments.attachment_span(a), ("  ", ""), (measure.size_text(a.get("size") or 0), "dim")]
-            spans += [("  ", ""), (f"{name(a.get('author'))} · {(a.get('created') or '')[:10]}", "dim")]
+            spans += [("  ", ""), (f"{ticket.person_name(a.get('author'))} · {(a.get('created') or '')[:10]}", "dim")]
             lines += adf.wrap_spans(spans, width, rest=[("  ", "")])
 
-    comment = f.get("comment") or {}
-    comments = comment.get("comments") or []
-    total = comment.get("total", len(comments))
-    lines += section(f"Comments ({total})", width)
-    if not comments:
+    lines += section(f"Comments ({item.comment_total})", width)
+    if not item.comments:
         lines.append([("No comments.", "dim")])
-    for n, card in enumerate(comments):
+    for n, comment in enumerate(item.comments):
         lines += [[]] if n else []
-        lines.append([(name(card.get("author")), "bold"), ("  ", ""), ((card.get("created") or "")[:10], "dim")])
-        lines += adf.prefixed(trimmed(adf.adf_lines(card.get("body"), width - 2)) or [[]], [("│ ", "dim")], [("│ ", "dim")])
-    if total > len(comments):
-        lines += [[], [(f"{total - len(comments)} older comments are only in the browser", "dim")]]
+        lines.append([(comment.author, "bold"), ("  ", ""), (comment.created, "dim")])
+        lines += adf.prefixed(trimmed(adf.layout(comment.body, width - 2)) or [[]], [("│ ", "dim")], [("│ ", "dim")])
+    if item.comment_total > len(item.comments):
+        lines += [[], [(f"{item.comment_total - len(item.comments)} older comments are only in the browser", "dim")]]
     return lines
 
 

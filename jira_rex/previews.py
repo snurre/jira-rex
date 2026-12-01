@@ -23,23 +23,7 @@ def page_preview_lines(page: dict[str, Any] | None, width: int, note: str = "") 
     return rows
 
 
-PULL_STATES = {"OPEN": ("open", "green"), "DRAFT": ("draft", "dim"), "MERGED": ("merged", "magenta"), "CLOSED": ("closed", "red")}
-
-
 OFFERED: set[str] = set()  # the setup steps a preview has offered in this run, so a "Not now" is not asked again
-
-
-def checks_text(checks: list[dict[str, Any]] | None) -> str:
-    """A pull request's checks in a few words, such as "18 checks passed" or "2 of 19 checks failed"."""
-    results = [(check.get("conclusion") or check.get("state") or check.get("status") or "").upper() for check in checks or []]
-    if not results:
-        return ""
-    failed = sum(r in ("FAILURE", "ERROR", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED", "STARTUP_FAILURE") for r in results)
-    done = sum(r in ("SUCCESS", "NEUTRAL", "SKIPPED") for r in results)
-    total = f"{len(results)} check{'s' if len(results) > 1 else ''}"
-    if failed:
-        return f"{failed} of {total} failed"
-    return f"{total} passed" if done == len(results) else f"{len(results) - done} of {total} running"
 
 
 def wrap_text_lines(text: str, width: int) -> list[str]:
@@ -53,17 +37,11 @@ def pull_preview_lines(pull: dict[str, Any] | None, width: int, note: str = "") 
     alone, such as the throbber."""
     if not pull:
         return [(note, "dim")]
-    draft = pull.get("isDraft") and pull.get("state") == "OPEN"
-    state, color = PULL_STATES.get("DRAFT" if draft else pull.get("state", ""), ("", ""))
-    review = (pull.get("reviewDecision") or "").replace("_", " ").lower()
-    checks = checks_text(pull.get("statusCheckRollup"))
+    state, color = webpreviews.pull_state(pull)
     facts = [(pull.get("name", ""), "dim")] + ([(" ", ""), adf.lozenge(state, color)] if state else [])
     health = []  # the review and the checks: red when something is wrong, green when all is well
-    for part in (review, checks):
-        if not part:
-            continue
-        bad, good = "failed" in part or part == "changes requested", part == "approved" or part.endswith("passed")
-        health += ([("  ·  ", "dim")] if health else []) + [(part, "red" if bad else "green" if good else "dim")]
+    for part, part_color in webpreviews.pull_health(pull):
+        health += ([("  ·  ", "dim")] if health else []) + [(part, part_color)]
     who = (pull.get("author") or {}).get("login", "")
     size = f"+{pull.get('additions', 0)} −{pull.get('deletions', 0)}"
     about = " · ".join(x for x in (who, f"updated {(pull.get('updatedAt') or '')[:10]}", size) if x)
