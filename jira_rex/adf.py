@@ -139,12 +139,22 @@ class Block:
     "list" (`children` are "item" blocks; `attrs` has "ordered" and "start"), "item" and "group" (`children`; a "group" with
     `attrs["gap"]` False is a list item's content), "quote", "panel" (`attrs["panel_type"]`), "rule", "expand"
     (`attrs["title"]`), "table" (`children` are "row" blocks of "cell" blocks; a header cell has `attrs["header"]`) and
-    "media" (`children` are "paragraph" blocks, one per line)."""
+    "media" (`children` are "paragraph" blocks, one per line, and "picture" blocks for an image file: `spans` hold its
+    caption, `attrs` its "name", "width" and "height" in pixels, and its "attachment" ID once `ticket.link_pictures` found it)."""
 
     kind: str
     spans: list[Span] = field(default_factory=list)
     children: list["Block"] = field(default_factory=list)
     attrs: dict[str, Any] = field(default_factory=dict)
+
+
+def media_block(node: dict[str, Any]) -> Block:
+    """The block of one media node: a "picture" when it names a file and says how big it is, else a "paragraph"."""
+    attrs = node.get("attrs") or {}
+    name, width, height = attrs.get("alt"), attrs.get("width"), attrs.get("height")
+    if name and isinstance(width, int) and isinstance(height, int) and width > 0 and height > 0:
+        return Block("picture", adf_inline(node), attrs={"name": name, "width": width, "height": height})
+    return Block("paragraph", adf_inline(node))
 
 
 def parse_blocks(children: list[dict[str, Any]]) -> list[Block]:
@@ -196,7 +206,7 @@ def parse(node: dict[str, Any] | str | None) -> list[Block]:
         ]
         return [Block("table", children=rows)]
     if kind in ("mediaSingle", "mediaGroup"):
-        return [Block("media", children=[Block("paragraph", adf_inline(child)) for child in children])]
+        return [Block("media", children=[media_block(child) for child in children])]
     if kind in ADF_BLOCKS:
         return [Block("group", children=parse_blocks(children))]
     return [Block("paragraph", adf_inline(node))]

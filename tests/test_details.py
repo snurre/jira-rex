@@ -933,5 +933,67 @@ def test_the_details_view_draws_again_only_when_something_changed():
     assert drawn == [False]
 
 
+PICTURE_ISSUE = {
+    "key": "A-1",
+    "fields": {
+        "summary": "Shot",
+        "description": {
+            "type": "doc",
+            "content": [
+                {
+                    "type": "mediaSingle",
+                    "content": [
+                        {"type": "media", "attrs": {"id": "uuid", "type": "file", "alt": "shot.png", "width": 1600, "height": 400}}
+                    ],
+                }
+            ],
+        },
+        "attachment": [
+            {
+                "id": "51",
+                "filename": "shot.png",
+                "mimeType": "image/png",
+                "size": 10,
+                "self": "https://acme.atlassian.net/rest/api/3/attachment/51",
+            }
+        ],
+    },
+}
+
+
+def test_a_picture_in_the_description_keeps_lines_for_its_image_when_images_show():
+    with isolated(KITTY=True):
+        lines = jb.detail_lines(PICTURE_ISSUE, 60)
+    at = next(n for n, line in enumerate(lines) if line and jb.picture_of(line[0][1]))
+    assert jb.plain(lines[at]) == "[shot.png]" and jb.picture_of(lines[at][0][1]) == ("51", 8, 60)  # 4:1 across 60 columns
+    assert [jb.plain(line) for line in lines[at + 1 : at + 8]] == [""] * 7 and all(jb.in_picture(line) for line in lines[at : at + 8])
+    with isolated(KITTY=False):
+        plain = [jb.plain(line) for line in jb.detail_lines(PICTURE_ISSUE, 60)]
+        assert "[shot.png]" in plain and not any(jb.picture_of(style) for line in jb.detail_lines(PICTURE_ISSUE, 60) for _, style in line)
+
+
+def test_pictures_load_into_the_cache_and_show_only_when_all_their_lines_are_on_screen():
+    b = board([card("A-1", "In Dev")])
+    with isolated(KITTY=True, PICTURE_FILES={}):
+        item = jb.of_issue(PICTURE_ISSUE)
+        with mock.patch.object(jb, "load", lambda email, attachment: ("image", f"/cache/{attachment['id']}.png")):
+            jb.fetch_pictures(b, item)
+        assert jb.PICTURE_FILES == {"51": "/cache/51.png"}
+        lines = jb.detail_lines(PICTURE_ISSUE, 60)
+        at = next(n for n, line in enumerate(lines) if line and jb.picture_of(line[0][1]))
+        wanted = []
+
+        def place(rows):
+            with mock.patch.object(jb, "want_picture", lambda path, row, col, cells: wanted.append((path, row, col, cells)) or True):
+                return jb.place_pictures(rows, lines, 3, 5)
+
+        assert place(list(range(at - 2, at + 10))) == set(range(at, at + 8))
+        assert wanted == [("/cache/51.png", 3 + 1 + 2, 5 + 2, (60, 8))]
+        assert place(list(range(at - 2, at + 4))) == set()  # cut off by the bottom edge
+        assert place([0, 1, *range(at + 1, at + 9)]) == set()  # starts below the top edge
+        with mock.patch.object(jb, "want_picture", lambda *a: False):  # the image is not in the cache: the caption stays
+            assert jb.place_pictures(list(range(at - 2, at + 10)), lines, 3, 5) == set()
+
+
 if __name__ == "__main__":
     run(globals())

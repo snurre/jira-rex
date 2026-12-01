@@ -6,7 +6,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any
 
-from . import adf, cache, conf, humanize, jira, reads, webpreviews
+from . import adf, cache, conf, humanize, jira, reads, ticketfiles, webpreviews
 
 
 def person_name(value: dict[str, Any] | None) -> str:
@@ -87,6 +87,28 @@ class Ticket:
     people: list[dict[str, Any]] = field(default_factory=list)  # Jira's records of the assignee, reporter and comment authors
 
 
+def pictures_in(blocks: list[adf.Block]) -> list[adf.Block]:
+    """The "picture" blocks in `blocks` and in the blocks inside them, in reading order."""
+    return [found for block in blocks for found in ([block] if block.kind == "picture" else []) + pictures_in(block.children)]
+
+
+def link_pictures(blocks: list[adf.Block], attachments: list[dict[str, Any]]) -> None:
+    """Sets the "attachment" of each picture in `blocks` to the ID of the image attachment with the same file name. ADF names
+    a file by a media ID that no attachment record holds, but the picture's alt text is the file name. Of several files
+    with one name, the newest wins."""
+    files = {a.get("filename"): a["id"] for a in attachments if a.get("id") and ticketfiles.kind_of(a) == "image"}
+    for picture in pictures_in(blocks):
+        if picture.attrs["name"] in files:
+            picture.attrs["attachment"] = str(files[picture.attrs["name"]])
+
+
+def picture_files(item: "Ticket") -> list[dict[str, Any]]:
+    """The attachment records of the pictures that the description and the comments of `item` show."""
+    texts = [item.description, *(comment.body for comment in item.comments)]
+    wanted = {picture.attrs.get("attachment") for blocks in texts for picture in pictures_in(blocks)}
+    return [a for a in item.attachments if str(a.get("id")) in wanted]
+
+
 def of_issue(issue: dict[str, Any]) -> Ticket:
     """The ticket for an issue from reads.load_issue (the REST or the `acli jira workitem view` form)."""
     f = issue.get("fields") or {}
@@ -125,6 +147,10 @@ def of_issue(issue: dict[str, Any]) -> Ticket:
     ]
     named = [f.get("assignee"), f.get("reporter"), *[c.get("author") for c in comment.get("comments") or []]]
     people = list({p["accountId"]: p for p in named if p and p.get("accountId")}.values())
+    attachments = list(f.get("attachment") or [])
+    description = adf.parse(f.get("description"))
+    for blocks in [description, *(c.body for c in comments)]:
+        link_pictures(blocks, attachments)
     return Ticket(
         key=issue.get("key", ""),
         type=person_name(f.get("issuetype")),
@@ -138,13 +164,13 @@ def of_issue(issue: dict[str, Any]) -> Ticket:
         parent={"key": parent.get("key", ""), "summary": (parent.get("fields") or {}).get("summary", "")} if parent else None,
         created=(f.get("created") or "")[:10],
         updated=(f.get("updated") or "")[:10],
-        description=adf.parse(f.get("description")),
+        description=description,
         subtasks=subtasks,
         links=links,
         web_links=[(web["title"], web["url"]) for web in issue.get("remotelinks") or []],
         pulls=pulls,
         branches=branches,
-        attachments=list(f.get("attachment") or []),
+        attachments=attachments,
         comments=comments,
         comment_total=comment.get("total", len(comments)),
         assignee_id=(f.get("assignee") or {}).get("accountId", ""),

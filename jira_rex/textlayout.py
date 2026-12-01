@@ -5,7 +5,7 @@ import re
 from collections.abc import Iterable, Sequence
 from typing import Any
 
-from . import adf, measure
+from . import adf, images, measure
 from .adf import Line, Span
 
 
@@ -80,6 +80,22 @@ def layout(blocks: list[adf.Block], width: int, gap: bool = True) -> list[Line]:
     return lines
 
 
+PICTURE_ROWS = 16  # the most lines that a picture takes
+PICTURE_PIXELS = 8  # the width of a cell, so that a small image is not blown up
+
+
+def layout_picture(picture: adf.Block, width: int) -> list[Line]:
+    """The lines of a picture: lines that the view puts the image over, the first holding its caption for as long as the
+    image does not show. Only the caption when the picture has no attachment or the terminal cannot show images."""
+    ident = picture.attrs.get("attachment")
+    if not (ident and images.KITTY):
+        return [picture.spans]
+    cols, rows = images.fit_image(
+        picture.attrs["width"], picture.attrs["height"], min(width, max(picture.attrs["width"] // PICTURE_PIXELS, 1)), PICTURE_ROWS
+    )
+    return images.picture_lines(ident, measure.clip(adf.plain(picture.spans), width), cols, rows)
+
+
 def layout_block(block: adf.Block, width: int) -> list[Line]:
     """The lines of one block wrapped to `width`."""
     kind, children = block.kind, block.children
@@ -110,7 +126,7 @@ def layout_block(block: adf.Block, width: int) -> list[Line]:
         return [[("▸ ", "dim"), (block.attrs["title"], "bold")], *layout(children, width)]
     if kind == "table":
         return layout_table(children, width)
-    return [child.spans for child in children]
+    return [line for child in children for line in (layout_picture(child, width) if child.kind == "picture" else [child.spans])]
 
 
 def adf_lines(node: dict[str, Any] | str | None, width: int) -> list[Line]:

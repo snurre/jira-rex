@@ -37,17 +37,6 @@ def png_size(path: str) -> tuple[int, int]:
     return struct.unpack(">II", head[16:24])
 
 
-def fit_image(width: int, height: int, cols: int, rows: int) -> tuple[int, int]:
-    """The (columns, rows) of screen cells that show a `width` by `height` image as large as fits in `cols` by `rows`,
-    keeping its shape. A cell is about twice as tall as it is wide."""
-    if not width or not height:
-        return max(cols, 1), max(rows, 1)
-    fit_rows = round(cols * height / width / 2)
-    if fit_rows <= rows:
-        return max(cols, 1), max(fit_rows, 1)
-    return max(round(rows * 2 * width / height), 1), max(rows, 1)
-
-
 def markdown_lines(text: str, width: int) -> list["adf.Line"]:
     """Markdown (or plain text) as styled lines for the viewer: headings, lists, quotes, rules, code blocks, and the
     inline styles of inline_spans. Lines of one paragraph join, as Markdown does."""
@@ -159,7 +148,7 @@ def show_attachment(screen: curses.window, board: "workboard.Board", attachment:
             term.put(win, ph - 1, 2, measure.clip(hint, pw - 4), curses.A_DIM)
             term.show(win)
             if kind == "image":
-                cols, rows = fit_image(*png_size(content), pw - 4, ph - 2)
+                cols, rows = images.fit_image(*png_size(content), pw - 4, ph - 2)
                 images.kitty_place(content, y0 + 1 + (ph - 2 - rows) // 2, x0 + 2 + (pw - 4 - cols) // 2, (cols, rows))
             keypress = popups.read_key(screen, wide=False)
             if keypress == 27:

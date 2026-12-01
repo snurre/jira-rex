@@ -125,6 +125,46 @@ def want_avatar(account_id: str, row: int, col: int, cells: tuple[int, int] = (A
         _wanted.append((path, row, col, *cells))
 
 
+def want_picture(path: str | None, row: int, col: int, cells: tuple[int, int]) -> bool:
+    """Asks for the PNG file `path` over `cells` (columns, rows) at a screen cell, to appear when `show_avatars` runs. Returns
+    False, and asks for nothing, without a file or when the terminal cannot show images."""
+    if not (KITTY and path and os.path.exists(path)):
+        return False
+    _wanted.append((path, row, col, *cells))
+    return True
+
+
+def fit_image(width: int, height: int, cols: int, rows: int) -> tuple[int, int]:
+    """The (columns, rows) of screen cells that show a `width` by `height` image as large as fits in `cols` by `rows`,
+    keeping its shape. A cell is about twice as tall as it is wide."""
+    if not width or not height:
+        return max(cols, 1), max(rows, 1)
+    fit_rows = round(cols * height / width / 2)
+    if fit_rows <= rows:
+        return max(cols, 1), max(fit_rows, 1)
+    return max(round(rows * 2 * width / height), 1), max(rows, 1)
+
+
+def picture_lines(attachment_id: str, caption: str, cols: int, rows: int) -> list[list[tuple[str, str]]]:
+    """The `rows` lines where a picture goes: its `caption` on the first, which shows until the image covers it. The first is
+    styled "picture:<attachment ID>:<rows>:<columns>" and the others "picture:", so that no line of it counts as blank."""
+    return [[(caption, f"dim picture:{attachment_id}:{rows}:{cols}")] if n == 0 else [("", "picture:")] for n in range(rows)]
+
+
+def picture_of(style: str) -> tuple[str, int, int] | None:
+    """The (attachment ID, rows, columns) in the style of the first line of a picture, or None when the style has none."""
+    for name in style.split():
+        if name.startswith("picture:") and name != "picture:":
+            ident, rows, cols = name[8:].split(":")
+            return ident, int(rows), int(cols)
+    return None
+
+
+def in_picture(line: list[tuple[str, str]]) -> bool:
+    """Whether a details line is one of the lines of a picture."""
+    return any(name.startswith("picture:") for _, style in line for name in style.split())
+
+
 def covers(areas: Iterable[tuple[int, int, int, int]], placement: Placement) -> bool:
     """Whether a window in one of the `areas`, given as (row, column, height, width), is over any cell of `placement`."""
     _, row, col, cols, rows = placement

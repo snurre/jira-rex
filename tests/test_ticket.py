@@ -45,5 +45,25 @@ def test_development_and_a_bare_issue_need_no_fields():
     assert item.summary == "" and item.description == [] and item.parent is None and item.comment_total == 0
 
 
+def test_a_picture_is_linked_to_the_newest_image_attachment_of_its_file_name():
+    media = {"type": "media", "attrs": {"id": "u", "alt": "a.png", "width": 10, "height": 10}}
+    doc = {"type": "doc", "content": [{"type": "mediaSingle", "content": [media]}]}
+    files = [
+        {"id": "1", "filename": "a.png", "mimeType": "image/png"},
+        {"id": "2", "filename": "a.png", "mimeType": "image/png"},
+        {"id": "3", "filename": "b.pdf", "mimeType": "application/pdf"},
+    ]
+    issue = {"key": "A-1", "fields": {"description": doc, "attachment": files, "comment": {"comments": [{"body": doc}]}}}
+    item = jb.of_issue(issue)
+    assert [p.attrs["attachment"] for p in jb.pictures_in(item.description)] == ["2"]
+    assert [p.attrs["attachment"] for p in jb.pictures_in(item.comments[0].body)] == ["2"]
+    assert [a["id"] for a in jb.picture_files(item)] == ["2"]
+    odd = {"type": "media", "attrs": {"id": "u", "alt": "none.png", "width": 10, "height": 10}}
+    unmatched = jb.of_issue(
+        {"key": "A-1", "fields": {"description": {"type": "doc", "content": [{"type": "mediaSingle", "content": [odd]}]}}}
+    )
+    assert "attachment" not in jb.pictures_in(unmatched.description)[0].attrs
+
+
 if __name__ == "__main__":
     run(globals())

@@ -1,5 +1,6 @@
 """The ticket details view."""
 
+import contextlib
 import curses
 import time
 from typing import Any
@@ -31,6 +32,7 @@ from . import (
 )
 
 Selection = tuple[tuple[int, int], tuple[int, int]]  # two (line, column) points
+PICTURE_FILES: dict[str, str] = {}  # the PNG file of each picture that has loaded, by attachment ID
 
 
 def section(title: str, width: int) -> list["adf.Line"]:
@@ -40,9 +42,9 @@ def section(title: str, width: int) -> list["adf.Line"]:
 
 def trimmed(lines: list["adf.Line"]) -> list["adf.Line"]:
     """`lines` without blank lines at the start and the end."""
-    while lines and not adf.plain(lines[0]).strip():
+    while lines and not adf.plain(lines[0]).strip() and not images.in_picture(lines[0]):
         lines = lines[1:]
-    while lines and not adf.plain(lines[-1]).strip():
+    while lines and not adf.plain(lines[-1]).strip() and not images.in_picture(lines[-1]):
         lines = lines[:-1]
     return lines
 
@@ -65,6 +67,38 @@ def fetch_avatars(board: "workboard.Board", people: list[dict[str, Any]]) -> Non
             fetch(person)
 
     conf.background(work)
+
+
+def fetch_pictures(board: "workboard.Board", item: "ticket.Ticket") -> None:
+    """Loads the pictures in the description and comments of `item` into the cache, in the background, and notes their PNG
+    files in `PICTURE_FILES`. The view shows them on its next frame. A picture that cannot load stays a caption. Does nothing
+    when the terminal cannot show images."""
+    wanted = [a for a in ticket.picture_files(item) if str(a["id"]) not in PICTURE_FILES]
+    if not images.KITTY or not wanted:
+        return
+    email = board.me
+
+    def load(attachment: dict[str, Any]) -> None:
+        with contextlib.suppress(RuntimeError, OSError):
+            PICTURE_FILES[str(attachment["id"])] = attachments.load(email or jira.my_email(), attachment)[1]
+
+    conf.background(lambda: conf.side_by_side(load, wanted))
+
+
+def place_pictures(rows: list[int], lines: list["adf.Line"], y0: int, x0: int) -> set[int]:
+    """Asks for the pictures that the details lines on show hold, as many as show whole, and returns the numbers of the
+    lines that they cover. `rows` are the numbers of the lines on show, from the top row at screen row `y0` + 1, and `x0` is
+    the left edge of the popup."""
+    covered: set[int] = set()
+    for n, index in enumerate(rows):
+        x = 2
+        for text, style in lines[index]:
+            picture = images.picture_of(style)
+            whole = picture and rows[n : n + picture[1]] == list(range(index, index + picture[1]))
+            if picture and whole and images.want_picture(PICTURE_FILES.get(picture[0]), y0 + 1 + n, x0 + x, (picture[2], picture[1])):
+                covered.update(range(index, index + picture[1]))
+            x += measure.text_width(text)
+    return covered
 
 
 def ticket_lines(item: "ticket.Ticket", width: int) -> list["adf.Line"]:
@@ -299,7 +333,9 @@ def show_details(screen: curses.window, board: "workboard.Board", ticket_key: st
         issue = tickets.issues.get(key)
         if issue and (rendered[0] is not issue or rendered[1] != pw - 4):
             rendered = (issue, pw - 4, detail_lines(issue, pw - 4))
-            fetch_avatars(board, ticket.of_issue(issue).people)
+            item = ticket.of_issue(issue)
+            fetch_avatars(board, item.people)
+            fetch_pictures(board, item)
         lines = rendered[2] if issue else waiting_lines(tickets, key, time.monotonic(), pw - 4, ph - 3)
         links = line_links(lines)
         page = ph - 3
@@ -328,8 +364,11 @@ def show_details(screen: curses.window, board: "workboard.Board", ticket_key: st
             busy = f" {term.spinner(now)}" if (key in tickets.loading or key in tickets.links_loading) and issue else ""
             term.put(win, 0, 2, popups.frame_title(f"{key}{position}{busy}", pw), curses.A_BOLD)
             hits = []
+            covered = place_pictures(rows, lines, y0, x0)
             for n, index in enumerate(rows):
                 line = lines[index]
+                if index in covered:
+                    continue
                 if top and index == pin - 1:  # the blank line under the pinned title becomes a rule while the rest is scrolled
                     term.put(win, 1 + n, 2, "─" * (pw - 4), curses.A_DIM)
                 x = 2
