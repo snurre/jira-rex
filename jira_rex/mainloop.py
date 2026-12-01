@@ -258,7 +258,7 @@ def run(screen: curses.window) -> None:
     board = projects.show_project(boards, projects.last_project(), backlog=projects.last_backlog())
     projects.start_board_list()
     title = projects.start_menu_title(first_run, conf.PROJECTS[conf.CURRENT])
-    request = cache.take_request()
+    request = rexio.take_request()
     if title and not (request or {}).get("open"):
         paint.draw(screen, board)
         board = navigate.browse_boards(screen, board, boards, title)
@@ -296,7 +296,7 @@ def run(screen: curses.window) -> None:
             dirty = True
             continue
         if keypress == -1:
-            request = cache.take_request()
+            request = rexio.take_request()
             if request:
                 board = handle_request(screen, board, boards, request)
                 dirty = True
@@ -339,7 +339,7 @@ def main() -> None:
         print(conf.CONFIG_ERROR, file=sys.stderr)
         sys.exit(1)
     try:  # everything that starts the board, so an error never closes the window with nothing on it
-        alone, other = cache.take_board_lock()
+        alone, other = cache.take_board_lock(rexio.own_session)
         if not alone:
             print("The Jira board is already running" + (" in another Rex session." if other else "."))
             if other:
@@ -352,6 +352,7 @@ def main() -> None:
         images.KITTY = images.kitty_supported()
         projects.AVATAR_FETCHER = images.fetch_avatar if images.KITTY else None
         term.SYNC = os.isatty(1)
+        workboard.TICK_HOOKS[:] = [rexio.on_tick]
         rexio.STATUS = term.SYNC and bool(os.environ.get("REX_BLOCK"))
         locale.setlocale(locale.LC_ALL, "")
         os.write(1, term.MOUSE_ON)

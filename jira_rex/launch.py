@@ -1,8 +1,6 @@
-"""Starting a coding agent on a ticket: which agent, its command and prompt, and the Rex session it runs in. Nothing here
+"""Starting a coding agent on a ticket: which agent, its command and prompt, and running it in the terminal. Nothing here
 draws or asks, so any frontend can call it with its own questions."""
 
-import contextlib
-import json
 import os
 import shlex
 import shutil
@@ -10,7 +8,7 @@ import subprocess
 from collections.abc import Callable
 from contextlib import AbstractContextManager
 
-from . import cache, conf, jira, rexio, workboard
+from . import cache, conf, jira, workboard
 
 # The coding agents `i` can start, by name: their label, and the command that starts one with a prompt ({prompt}).
 AGENT_TOOLS = {
@@ -107,52 +105,3 @@ def run_here(board: "workboard.Board", ask: Asker, suspend: Callable[[], Abstrac
             board.notify(f"Could not start {agent_label(agent)}: {e}")
             return
     board.notify(f"{agent_label(agent)} ended")
-
-
-def launch_agent(board: "workboard.Board", card: conf.Card, ask: Asker, suspend: Callable[[], AbstractContextManager[object]]) -> None:
-    """Switches to the agent session of the ticket, a Rex session (or, with agent_layout "tab", a tab) named after it.
-    Starts it first when there is none, with what `ask` returns. Outside Rex, runs the agent in this terminal instead
-    (see run_here).
-
-    The board hides as soon as it is settled what to start, before the session or tab loads, so it does not stay on
-    screen while the agent starts. When starting fails, the board shows again with the reason."""
-    if not os.environ.get("REX_BLOCK"):
-        run_here(board, ask, suspend)
-        return
-    label = card["key"].lower()
-    in_tab = conf.env("AGENT_LAYOUT", "session") == "tab"
-    hidden = False
-    try:
-        if in_tab:
-            existing = next((x["block_id"] for x in rexio.own_blocks() if x.get("label") == label), None)
-        else:
-            existing = next((x["session_id"] for x in json.loads(rexio.rex("ls", "--json"))["sessions"] if x.get("label") == label), None)
-        if existing is None:
-            chosen = ask()
-            if chosen is None:
-                return
-            rexio.hide_board()
-            hidden = True
-            agent, argv = chosen
-            if in_tab:
-                rexio.rex("run", "--label", label, "-c", board.settings.repo, "--", *argv)
-                board.notify(f"Started {agent_label(agent)} in a tab, {label}")
-                return
-            target = json.loads(rexio.rex("new", label, "-c", board.settings.repo, "--window", agent_label(agent), "--json", "--", *argv))[
-                "session_id"
-            ]
-            board.notify(f"Started {agent_label(agent)} in session {label}")
-        else:
-            rexio.hide_board()
-            hidden = True
-            target = existing
-            board.notify(f"{'Tab' if in_tab else 'Session'} {label} already exists")
-        if in_tab:
-            rexio.rex("focus", target)
-            return
-        rexio.select_session(target)
-    except (RuntimeError, KeyError, ValueError) as e:
-        board.notify(f"Agent session for {card['key']} failed: {e}")
-        if hidden:
-            with contextlib.suppress(RuntimeError):
-                rexio.rex("do", "jira_open")

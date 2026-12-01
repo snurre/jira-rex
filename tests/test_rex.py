@@ -142,8 +142,8 @@ def test_only_one_board_runs_and_a_second_one_learns_where_it_is():
             mock.patch.dict(os.environ, {"REX_BLOCK": "blk"}),
             mock.patch.object(jb, "rex", lambda *a: json.dumps({"session_id": "session:s1"})),
         ):
-            assert jb.take_board_lock() == (True, "")
-            assert jb.take_board_lock() == (False, "session:s1")  # a second board (another open file) cannot lock
+            assert jb.take_board_lock(jb.own_session) == (True, "")
+            assert jb.take_board_lock(jb.own_session) == (False, "session:s1")  # a second board (another open file) cannot lock
         assert jb.clear_cache() == 0 and os.path.exists(os.path.join(jb.cache_dir(), "board.lock"))  # clearing keeps the lock
         jb._lock.pop().close()
         assert jb.take_board_lock()[0]  # the first board ended: the lock is free

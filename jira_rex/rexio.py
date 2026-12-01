@@ -9,7 +9,7 @@ import shutil
 from collections.abc import Iterable
 from typing import TYPE_CHECKING, Any
 
-from . import conf, jira
+from . import cache, conf, jira, launch
 
 if TYPE_CHECKING:
     from . import workboard
@@ -180,3 +180,84 @@ def start_agent_look(board: "workboard.Board", now: float) -> None:
             board.agents_pending = look_at_agents(keys)
 
     conf.background(work)
+
+
+def launch_agent(board: "workboard.Board", card: conf.Card, ask: launch.Asker) -> None:
+    """Switches to the agent session of the ticket, a Rex session (or, with agent_layout "tab", a tab) named after it.
+    Starts it first when there is none, with what `ask` returns (see launch.Asker).
+
+    The board hides as soon as it is settled what to start, before the session or tab loads, so it does not stay on
+    screen while the agent starts. When starting fails, the board shows again with the reason."""
+    label = card["key"].lower()
+    in_tab = conf.env("AGENT_LAYOUT", "session") == "tab"
+    hidden = False
+    try:
+        if in_tab:
+            existing = next((x["block_id"] for x in own_blocks() if x.get("label") == label), None)
+        else:
+            existing = next((x["session_id"] for x in json.loads(rex("ls", "--json"))["sessions"] if x.get("label") == label), None)
+        if existing is None:
+            chosen = ask()
+            if chosen is None:
+                return
+            hide_board()
+            hidden = True
+            agent, argv = chosen
+            if in_tab:
+                rex("run", "--label", label, "-c", board.settings.repo, "--", *argv)
+                board.notify(f"Started {launch.agent_label(agent)} in a tab, {label}")
+                return
+            target = json.loads(rex("new", label, "-c", board.settings.repo, "--window", launch.agent_label(agent), "--json", "--", *argv))[
+                "session_id"
+            ]
+            board.notify(f"Started {launch.agent_label(agent)} in session {label}")
+        else:
+            hide_board()
+            hidden = True
+            target = existing
+            board.notify(f"{'Tab' if in_tab else 'Session'} {label} already exists")
+        if in_tab:
+            rex("focus", target)
+            return
+        select_session(target)
+    except (RuntimeError, KeyError, ValueError) as e:
+        board.notify(f"Agent session for {card['key']} failed: {e}")
+        if hidden:
+            with contextlib.suppress(RuntimeError):
+                rex("do", "jira_open")
+
+
+def in_rex() -> bool:
+    """Whether the board runs in a Rex terminal."""
+    return bool(os.environ.get("REX_BLOCK"))
+
+
+def own_session() -> str:
+    """The id of the Rex session this board runs in, or "" outside Rex or when Rex does not say."""
+    if not in_rex():
+        return ""
+    with contextlib.suppress(RuntimeError, ValueError):
+        return str(json.loads(rex("whoami", "--json")).get("session_id", ""))
+    return ""
+
+
+def on_tick(board: "workboard.Board", now: float) -> None:
+    """What the board does for Rex on each tick (see workboard.TICK_HOOKS): looks at the agent sessions of its cards and
+    reports its state."""
+    start_agent_look(board, now)
+    report_status(*board_status(board))
+
+
+def request_file() -> str:
+    return os.path.join(cache.cache_dir(), "request.json")
+
+
+def take_request() -> dict[str, Any] | None:
+    """A request from a palette action of the Rex plugin, such as {"open": "ABC-1"}, or None. Reading it removes it."""
+    try:
+        with open(request_file()) as f:
+            request = json.load(f)
+        os.remove(request_file())
+    except (OSError, ValueError):
+        return None
+    return request if isinstance(request, dict) else None

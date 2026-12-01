@@ -189,7 +189,7 @@ def test_agent_or_choices_names_the_agent_lists_several_and_raises_when_there_is
                 assert jb.agent_or_choices() == [("Codex  (last used)", "codex"), ("Claude Code", "claude")]
 
 
-def test_launch_agent_runs_in_the_terminal_without_rex_and_says_when_it_ended():
+def test_run_here_runs_the_agent_in_the_terminal_and_says_when_it_ended():
     b, ran, suspended = board([card("A-1", "To Do")]), [], []
 
     class Suspend:
@@ -202,9 +202,9 @@ def test_launch_agent_runs_in_the_terminal_without_rex_and_says_when_it_ended():
     with mock.patch.dict(os.environ, {}, clear=False):
         os.environ.pop("REX_BLOCK", None)
         with mock.patch.object(jb.subprocess, "run", lambda argv, **k: ran.append(argv)):
-            jb.launch_agent(b, b.cards[0], lambda: ("claude", ["claude", "go"]), Suspend)
+            jb.run_here(b, lambda: ("claude", ["claude", "go"]), Suspend)
             assert ran == [["claude", "go"]] and suspended == ["in", "out"] and b.msg == "Claude Code ended"
-            jb.launch_agent(b, b.cards[0], lambda: None, Suspend)  # cancelled: nothing runs
+            jb.run_here(b, lambda: None, Suspend)  # cancelled: nothing runs
     assert ran == [["claude", "go"]]
 
 

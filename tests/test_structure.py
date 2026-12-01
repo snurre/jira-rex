@@ -8,6 +8,8 @@ from support import run
 
 import jira_rex
 
+# Modules that tie the core to a program such as Rex. They use the core, and no view module, and the core does not use them.
+INTEGRATION_MODULES = {"rexio"}
 CORE_MODULES = {
     "conf",
     "system",
@@ -15,7 +17,6 @@ CORE_MODULES = {
     "jira",
     "cache",
     "adf",
-    "rexio",
     "workboard",
     "changes",
     "commands",
@@ -38,7 +39,9 @@ def test_the_core_imports_no_view_module_and_the_view_reaches_jira_only_through_
         # Imports under TYPE_CHECKING are for annotations only, so only the module's top-level imports count.
         imported = {a.name for node in ast.parse(source).body if isinstance(node, ast.ImportFrom) and node.level == 1 for a in node.names}
         if path.stem in CORE_MODULES:
-            assert imported <= CORE_MODULES, f"{path.stem} imports the view modules {imported - CORE_MODULES}"
+            assert imported <= CORE_MODULES, f"{path.stem} imports modules that are not core: {imported - CORE_MODULES}"
+        elif path.stem in INTEGRATION_MODULES:
+            assert imported <= CORE_MODULES | INTEGRATION_MODULES, f"{path.stem} imports the view modules"
         else:
             assert not re.search(r"jira\.(rest|acli|get_all|run_tool)\(", source), f"{path.stem} calls Jira directly"
 

@@ -2,7 +2,7 @@
 
 import curses
 
-from . import conf, launch, popups, term, workboard
+from . import conf, launch, popups, rexio, term, workboard
 
 AGENT_MARKS = {"working": ("", 6), "blocked": ("?", 1), "error": ("!", 2), "done": ("✓", 4), "idle": ("◆", 5), "open": ("◆", 5)}
 
@@ -47,5 +47,9 @@ def ask_agent(screen: curses.window, board: "workboard.Board", card: conf.Card) 
 
 def start_agent(screen: curses.window, board: "workboard.Board", card: conf.Card) -> None:
     """`i`: switches to the agent session of the ticket, or starts one after asking which agent to use (see
-    launch.launch_agent). Outside Rex, the agent runs in this terminal, and the board shows again when it ends."""
-    launch.launch_agent(board, card, lambda: ask_agent(screen, board, card), lambda: term.outside_curses(screen))
+    rexio.launch_agent). Outside Rex, the agent runs in this terminal, and the board shows again when it ends."""
+    ask = lambda: ask_agent(screen, board, card)  # noqa: E731
+    if rexio.in_rex():
+        rexio.launch_agent(board, card, ask)
+    else:
+        launch.run_here(board, ask, lambda: term.outside_curses(screen))

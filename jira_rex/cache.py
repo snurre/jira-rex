@@ -8,16 +8,18 @@ import re
 import shutil
 import time
 import traceback
+from collections.abc import Callable
 from typing import Any, TextIO
 
-from . import adf, conf, jira, reads, rexio, system
+from . import adf, conf, jira, reads, system
 
 _lock: list[TextIO] = []  # the open board.lock while this process holds it
 
 
-def take_board_lock() -> tuple[bool, str]:
+def take_board_lock(identify: Callable[[], str] = lambda: "") -> tuple[bool, str]:
     """Makes this process the only board, with a lock on board.lock in the cache. Returns (True, "") when it got the lock,
-    else (False, the Rex session of the board that holds it, or ""). Two boards would overwrite each other's views."""
+    else (False, what `identify` said when the board that holds it took it, such as its Rex session, or ""). Two boards
+    would overwrite each other's views."""
     path = os.path.join(cache_dir(), "board.lock")
     try:
         private_dir()
@@ -35,10 +37,7 @@ def take_board_lock() -> tuple[bool, str]:
             session = ""
         handle.close()
         return False, session
-    session = ""
-    if os.environ.get("REX_BLOCK"):
-        with contextlib.suppress(RuntimeError, ValueError):
-            session = json.loads(rexio.rex("whoami", "--json")).get("session_id", "")
+    session = identify()
     handle.seek(0)
     handle.truncate()
     handle.write(json.dumps({"pid": os.getpid(), "session": session}))
@@ -298,21 +297,6 @@ def read_views() -> dict[str, Any]:
     except (OSError, ValueError):
         return {}
     return data if isinstance(data, dict) else {}
-
-
-def request_file() -> str:
-    return os.path.join(cache_dir(), "request.json")
-
-
-def take_request() -> dict[str, Any] | None:
-    """A request from a palette action of the Rex plugin, such as {"open": "ABC-1"}, or None. Reading it removes it."""
-    try:
-        with open(request_file()) as f:
-            request = json.load(f)
-        os.remove(request_file())
-    except (OSError, ValueError):
-        return None
-    return request if isinstance(request, dict) else None
 
 
 def preview_file(url: str) -> str:
