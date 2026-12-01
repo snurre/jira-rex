@@ -72,11 +72,8 @@ def ticket_lines(item: "ticket.Ticket", width: int) -> list["adf.Line"]:
     glyph, type_color = term.TYPES.get(item.type, ("•", 0))
     if conf.ICONS == "ascii":
         glyph = item.type[:1].upper() or "•"
-    head = [(glyph, f"bold {term.COLOR_NAMES[type_color]}".strip()), (" ", ""), (item.key, "bold"), (f"  {item.type}  ", "dim")]
-    head.append(term.status_lozenge(item.status))
-    if item.priority:
-        symbol, prio_color = term.PRIORITIES.get(item.priority, ("", 0))
-        head += [("  ", ""), (f"{symbol} {item.priority}".strip(), term.COLOR_NAMES[prio_color])]
+    head = [(glyph, f"bold {term.COLOR_NAMES[type_color]}".strip()), (" ", ""), (item.key, "bold"), ("  ", "")]
+    head += term.fact_spans(item.type, item.status, item.priority)
     if item.flagged:
         head += [("  ", ""), (f"{term.FLAG} Flagged", "bold red")]
     lines = [head, [], *textlayout.wrap_spans(adf.linked_spans(item.summary, "bold"), width), []]

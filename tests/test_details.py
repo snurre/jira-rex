@@ -86,8 +86,9 @@ def test_show_details_loads_the_ticket_and_closes_on_q():
 def test_a_preview_shows_the_facts_a_short_summary_and_the_assignee():
     c = {**card("A-1", "In Dev", ME), "summary": "word " * 60, "priority": "High"}
     lines = jb.preview_lines(c, 30)
-    assert lines[0] == ("Task · In Dev · High", "dim") and lines[-1] == ("Me", "dim")
-    assert len(lines) == 5 and lines[3][0].endswith("…") and all(jb.text_width(t) <= 30 for t, _ in lines)
+    assert lines[0] == [("Task  ", "dim"), (f"{NB}IN{NB}DEV{NB}", "lozenge blue"), ("  ", ""), ("▲ High", "red")]  # as in the details view
+    assert lines[-1] == ("Me", "dim")
+    assert len(lines) == 5 and lines[3][0].endswith("…") and all(jb.text_width(t) <= 30 for t, _ in lines[1:])
     assert jb.preview_lines(None, 30, "loading…") == [("loading…", "dim")]
 
 

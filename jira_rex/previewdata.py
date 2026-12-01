@@ -9,7 +9,9 @@ from . import adf, conf, ticket, webpreviews, workboard
 
 @dataclass
 class CardPreview:
-    facts: str  # the type, status and priority, such as "Bug · In Dev · High"
+    type: str
+    status: dict[str, Any] | None  # Jira's status record: the name and the category
+    priority: str
     summary: str
     assignee: str  # the display name, or "unassigned"
     assignee_id: str = ""  # the account ID, for the avatar
@@ -43,7 +45,9 @@ def card_preview(card: conf.Card | None, issue: dict[str, Any] | None = None) ->
         return None
     description = ((issue or {}).get("fields") or {}).get("description")
     return CardPreview(
-        facts=" · ".join(x for x in (card.get("type"), card.get("status"), card.get("priority")) if x),
+        type=card.get("type") or "",
+        status={"name": card["status"], "statusCategory": {"key": card.get("category", "")}} if card.get("status") else None,
+        priority=card.get("priority") or "",
         summary=card["summary"],
         assignee=(card.get("assignee") or {}).get("displayName", "unassigned"),
         assignee_id=(card.get("assignee") or {}).get("accountId", ""),

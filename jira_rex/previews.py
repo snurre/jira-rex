@@ -64,7 +64,8 @@ def preview_lines(card: conf.Card | None, width: int, note: str = "") -> Rows:
         return [(note, "dim")]
     gap = images.avatar_gap(preview.assignee_id) if preview.assignee_id else []
     who: Rows = [[*gap, (preview.assignee, "dim")]] if gap else [(preview.assignee, "dim")]
-    return [(preview.facts, "dim"), *[(line, "bold") for line in summary_rows(preview.summary, width)], *who]
+    facts = term.fact_spans(preview.type, preview.status, preview.priority)
+    return [facts, *[(line, "bold") for line in summary_rows(preview.summary, width)], *who]
 
 
 def summary_rows(summary: str, width: int) -> list[str]:

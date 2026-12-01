@@ -153,6 +153,15 @@ def style_attr(style: str) -> int:
     return value
 
 
+def fact_spans(type_name: str, status: dict[str, Any] | None, priority: str) -> list[tuple[str, str]]:
+    """The type, the status lozenge and the priority of a ticket as spans, the same in the details view and in a preview."""
+    spans = [(f"{type_name}  ", "dim"), status_lozenge(status)]
+    if priority:
+        symbol, color = PRIORITIES.get(priority, ("", 0))
+        spans += [("  ", ""), (f"{symbol} {priority}".strip(), COLOR_NAMES[color])]
+    return spans
+
+
 def status_lozenge(status: dict[str, Any] | None) -> tuple[str, str]:
     """The lozenge of a Jira status, coloured by its category: blue in progress, green done."""
     status = status or {}

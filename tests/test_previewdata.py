@@ -6,8 +6,13 @@ from support import ISSUE, card, jb, run
 def test_a_card_preview_holds_the_facts_the_labels_and_the_description_blocks():
     c = {**card("A-1", "In Dev"), "summary": "Fix the login", "type": "Bug", "priority": "High", "labels": ["web"]}
     preview = jb.card_preview(c, ISSUE)
-    assert (preview.facts, preview.summary, preview.assignee, preview.labels) == (
-        "Bug · In Dev · High",
+    assert (preview.type, preview.status["name"], preview.status["statusCategory"], preview.priority) == (
+        "Bug",
+        "In Dev",
+        {"key": "indeterminate"},
+        "High",
+    )
+    assert (preview.summary, preview.assignee, preview.labels) == (
         "Fix the login",
         "unassigned",
         ["web"],
