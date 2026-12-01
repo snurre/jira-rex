@@ -205,5 +205,50 @@ def test_apply_request_selects_and_says_what_to_open():
         assert jb.apply_request(b, {"open": "nonsense"}, 100.0) == ("", False) and b.msg == "Not a ticket key: NONSENSE"
 
 
+def test_no_agent_look_starts_while_one_runs_or_the_window_is_hidden():
+    looks, kept = [], []
+    b = board([card("AB-1", "In Dev")])
+
+    class Running:
+        def is_alive(self):
+            return True
+
+    def keep(work):
+        kept.append(work)
+        return Running()
+
+    with (
+        mock.patch.dict(os.environ, {"REX_BLOCK": "blk"}),
+        mock.patch.object(jb, "look_at_agents", lambda keys: looks.append(keys) or {}),
+        mock.patch.object(jb, "background", keep),
+    ):
+        jb.start_agent_look(b, 100.0)
+        jb.start_agent_look(b, 100.0 + jb.AGENTS_EVERY)  # the first look still runs: each look starts many rex processes
+        assert len(kept) == 1
+        b.agents_worker, b.agents_at = None, 0.0
+        jb.HIDDEN = True
+        jb.start_agent_look(b, 1000.0)
+        assert len(kept) == 1 and b.agents_at == 0.0
+        jb.HIDDEN = False
+        jb.start_agent_look(b, 1000.0)
+        assert len(kept) == 2
+
+
+def test_the_name_of_a_claude_agent_is_read_again_only_when_its_file_changes():
+    with tempfile.TemporaryDirectory() as claude:
+        os.makedirs(os.path.join(claude, "sessions"))
+        path = os.path.join(claude, "sessions", "7.json")
+        with open(path, "w") as f:
+            json.dump({"name": "AB-1 first"}, f)
+        with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": claude}):
+            assert jb.claude_name(7) == "AB-1 first"
+            with mock.patch("builtins.open", side_effect=AssertionError("read again")):
+                assert jb.claude_name(7) == "AB-1 first"
+            with open(path, "w") as f:
+                json.dump({"name": "AB-2 renamed"}, f)
+            os.utime(path, ns=(1, 1))
+            assert jb.claude_name(7) == "AB-2 renamed"
+
+
 if __name__ == "__main__":
     run(globals())

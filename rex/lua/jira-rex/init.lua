@@ -263,8 +263,9 @@ local function wait_for_exit(pid)
 end
 
 -- Adds `request` to the one the board has not read yet, so that a palette action's request and the "shown" one that
--- show() sends are both there when the board reads them.
-local function send_request(request)
+-- show() sends are both there when the board reads them. `drop` names a key to remove, for "hidden" and "shown", which
+-- undo each other.
+local function send_request(request, drop)
     local path = cache_path("request.json")
     rex.exec({ "mkdir", "-m", "700", "-p", (path:gsub("/[^/]*$", "")) })
     local pending = {}
@@ -275,6 +276,9 @@ local function send_request(request)
         if ok and type(decoded) == "table" then
             pending = decoded
         end
+    end
+    if drop then
+        pending[drop] = nil
     end
     for name, value in pairs(request) do
         pending[name] = value
@@ -371,10 +375,11 @@ local function show(label, command, bounds, mode, on_show)
         log_error(label, call(board, "block.close", { session_id = board.session_id, block_id = board.block.block_id }))
     elseif mode == "hide" or (mode == "toggle" and focused and not hidden) then
         log_error(label, set_state(board, "minimized"))
+        send_request({ hidden = true }, "shown") -- the board stops its timed work while hidden
     else
         log_error(label, set_state(board, "normal", true))
         if hidden then
-            send_request({ shown = true }) -- the board refreshes when its data is old
+            send_request({ shown = true }, "hidden") -- the board refreshes when its data is old
         end
         if on_show then
             on_show(board)

@@ -440,5 +440,22 @@ def test_tick_runs_the_hooks_of_the_frontend_and_the_core_knows_nothing_of_rex()
     b.tick(43.0)  # no hook: nothing else happens
 
 
+def test_a_hidden_board_does_no_timed_refresh_until_it_is_shown_or_gets_a_key():
+    started = []
+    b = board([])
+    b.query, b.fetched, b.tried = "q", 1000.0, 1000.0
+    with mock.patch.object(jb, "REFRESH", 120), mock.patch.object(b, "start_fetch", lambda note="", keep=False: started.append(keep)):
+        jb.handle_request(None, b, {}, {"hidden": True})
+        assert jb.HIDDEN and not jb.due_for_refresh(b, 5000.0)
+        with mock.patch.object(jb.time, "time", lambda: 5000.0):
+            jb.handle_request(None, b, {}, {"shown": True})
+        assert not jb.HIDDEN and started == [True]  # shown with old data: refreshes at once
+        jb.HIDDEN = True
+        s = screen()
+        s.get_wch.side_effect = ["x"]
+        jb.read_key(s)
+        assert not jb.HIDDEN  # a key comes only from a window on show
+
+
 if __name__ == "__main__":
     run(globals())

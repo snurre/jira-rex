@@ -267,12 +267,18 @@ def show_details(screen: curses.window, board: "workboard.Board", ticket_key: st
     # The lines of the ticket on show, as (issue, width, lines). Tickets.apply puts a new dict in place of a ticket that
     # changed, so the lines are rendered again only then, not on every mouse move.
     rendered: tuple[dict[str, Any] | None, int, list[adf.Line]] = (None, 0, [])
+    # The view draws after a key or a change, while a spinner turns, when a preview is due, and once a second for the
+    # board under it, not on every mouse move or idle wake-up.
+    dirty, drawn_at, tip_drawn = True, 0.0, False
+    hits: list[tuple[int, int, int, str | None]] = []  # the links drawn last, as (y, x0, x1, link)
     while True:
         if board.apply_finished():
+            dirty = True
             for done in [key for key in waiting if key not in board.busy]:
                 waiting.discard(done)
                 tickets.reload(done)
         failed_previews = len(tickets.preview_errors)
+        dirty = dirty or bool(tickets.arrived or tickets.previews_arrived or tickets.links_arrived)
         for key in tickets.apply():
             # A ticket that was clicked and could not load at all: go back to where the click came from.
             if key == history[at] and key not in tickets.issues and at:
@@ -280,6 +286,7 @@ def show_details(screen: curses.window, board: "workboard.Board", ticket_key: st
                 at, note = at - 1, f"{key} failed: {tickets.errors[key]}"
         if len(tickets.preview_errors) > failed_previews:  # a preview just failed: offer the step that fixes it
             offer_fix(screen, board, tickets)
+            dirty = True
         key = history[at]
         h, w = screen.getmaxyx()
         ph, pw = max(h - 2, 5), max(min(w - 2, 100), 20)
@@ -299,50 +306,53 @@ def show_details(screen: curses.window, board: "workboard.Board", ticket_key: st
             tops[key] = min(max(tops.get(key, 0), row - page + 1), row - pin)
         top = tops[key] = max(0, min(tops.get(key, 0), len(lines) - page))
         rows = view_rows(len(lines), pin, top, page)
-        paint.draw(screen, board, flush=False)
-        win = popups.popup(h, w, ph, pw, y0, x0)
-        win.box()
-        position = f" {at + 1}/{len(history)}" if len(history) > 1 else ""
-        busy = f" {term.spinner(time.monotonic())}" if (key in tickets.loading or key in tickets.links_loading) and issue else ""
-        term.put(win, 0, 2, popups.frame_title(f"{key}{position}{busy}", pw), curses.A_BOLD)
         selected = links[focus] if focus is not None else None
-        hits = []
-        for n, index in enumerate(rows):
-            line = lines[index]
-            if top and index == pin - 1:  # the blank line under the pinned title becomes a rule while the rest is scrolled
-                term.put(win, 1 + n, 2, "─" * (pw - 4), curses.A_DIM)
-            x = 2
-            for text, style in line:
-                focused = selected is not None and selected[0] == index and selected[1] == x - 2
-                term.put(win, 1 + n, x, text, term.style_attr(style) | (curses.A_REVERSE if focused else 0))
-                images.want_avatar(images.avatar_of(style), y0 + 1 + n, x0 + x)
-                if adf.link_of(style):
-                    hits.append((y0 + 1 + n, x0 + x, x0 + x + measure.text_width(text), adf.link_of(style)))
-                x += measure.text_width(text)
-            span = selection_span(lines, selection, index)
-            if span:
-                text = adf.plain(line)
-                term.put(win, 1 + n, 2 + measure.text_width(text[: span[0]]), text[span[0] : span[1]], curses.A_REVERSE)
-        more = f" {pin + top + 1 if top else 1}-{rows[-1] + 1} of {len(lines)} " if len(lines) > page else ""
-        nav = ("[ back" if at else "", "] forward" if at < len(history) - 1 else "", "tab links", "? keys", "q close")
-        hint = note or tickets.status(key) or "click a link to open it, drag to copy text"
-        term.put(win, ph - 1, 2, f" {hint} · {' · '.join(x for x in nav if x)} {more}"[: pw - 4], curses.A_DIM)
-        windows = [win]
-        resting = hover is not None and time.monotonic() - hover[3] >= conf.HOVER_DELAY
-        if hover is not None and resting:
-            windows.append(details_tip(board, tickets, hover, h, w))
-        term.show(*windows)
-        images.keep_avatars()
+        now = time.monotonic()
+        resting = hover is not None and now - hover[3] >= conf.HOVER_DELAY
+        loading = tickets.loading or tickets.links_loading or tickets.preview_loading
+        if dirty or loading or (resting and not tip_drawn) or paint.animating(board) or now - drawn_at >= 1.0:
+            paint.draw(screen, board, flush=False)
+            win = popups.popup(h, w, ph, pw, y0, x0)
+            win.box()
+            position = f" {at + 1}/{len(history)}" if len(history) > 1 else ""
+            busy = f" {term.spinner(now)}" if (key in tickets.loading or key in tickets.links_loading) and issue else ""
+            term.put(win, 0, 2, popups.frame_title(f"{key}{position}{busy}", pw), curses.A_BOLD)
+            hits = []
+            for n, index in enumerate(rows):
+                line = lines[index]
+                if top and index == pin - 1:  # the blank line under the pinned title becomes a rule while the rest is scrolled
+                    term.put(win, 1 + n, 2, "─" * (pw - 4), curses.A_DIM)
+                x = 2
+                for text, style in line:
+                    focused = selected is not None and selected[0] == index and selected[1] == x - 2
+                    term.put(win, 1 + n, x, text, term.style_attr(style) | (curses.A_REVERSE if focused else 0))
+                    images.want_avatar(images.avatar_of(style), y0 + 1 + n, x0 + x)
+                    if adf.link_of(style):
+                        hits.append((y0 + 1 + n, x0 + x, x0 + x + measure.text_width(text), adf.link_of(style)))
+                    x += measure.text_width(text)
+                span = selection_span(lines, selection, index)
+                if span:
+                    text = adf.plain(line)
+                    term.put(win, 1 + n, 2 + measure.text_width(text[: span[0]]), text[span[0] : span[1]], curses.A_REVERSE)
+            more = f" {pin + top + 1 if top else 1}-{rows[-1] + 1} of {len(lines)} " if len(lines) > page else ""
+            nav = ("[ back" if at else "", "] forward" if at < len(history) - 1 else "", "tab links", "? keys", "q close")
+            hint = note or tickets.status(key) or "click a link to open it, drag to copy text"
+            term.put(win, ph - 1, 2, f" {hint} · {' · '.join(x for x in nav if x)} {more}"[: pw - 4], curses.A_DIM)
+            windows = [win]
+            if hover is not None and resting:
+                windows.append(details_tip(board, tickets, hover, h, w))
+            term.show(*windows)
+            images.keep_avatars()
+            dirty, drawn_at, tip_drawn = False, now, resting
         if hover is not None and not resting:  # wake up when the preview is due
             screen.timeout(max(1, min(conf.POLL_MS, int((conf.HOVER_DELAY - (time.monotonic() - hover[3])) * 1000) + 1)))
         else:
-            loading = tickets.loading or tickets.links_loading or tickets.preview_loading
             screen.timeout(conf.POLL_MS if loading or board.busy else popups.IDLE_MS)
         keypress = screen.getch()
         if keypress == -1:
-            popups.idle_work(board)  # the board goes on refreshing and reporting to Rex behind the details view
+            dirty = popups.idle_work(board)  # the board goes on refreshing and reporting to Rex behind the details view
             continue
-        note, target = "", None
+        dirty, note, target = True, "", None
         if keypress != 27:
             anchor, selection, hover = None, None, None
         if keypress in (ord("q"), ord("v")) or (keypress == ord(" ") and top + page >= len(lines)):
@@ -401,6 +411,7 @@ def show_details(screen: curses.window, board: "workboard.Board", ticket_key: st
             # The text point under the mouse. A drag past the top or bottom edge scrolls.
             point = (rows[max(0, min(my - y0 - 1, len(rows) - 1))] if rows else 0, max(mx - x0 - 2, 0))
             if kind == "move":
+                hovered = hover
                 over = ticket_at(hits, mx, my)
                 if over and (over.startswith("file:") or (over.startswith("url:") and not webpreviews.preview_kind(over[4:]))):
                     over = None  # an attachment, or a web link with no kind of preview
@@ -409,6 +420,7 @@ def show_details(screen: curses.window, board: "workboard.Board", ticket_key: st
                     hover = None
                 elif not hover or hover[0] != over:
                     hover = (over, mx, my, time.monotonic())
+                dirty = hover != hovered  # a move draws only when it reaches another link
                 continue
             hover = None
             if kind == "press":

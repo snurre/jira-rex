@@ -265,6 +265,9 @@ def parse_refresh(text: str) -> int:
 
 REFRESH = parse_refresh(env("REFRESH"))
 OPEN_REFRESH = 300  # a board that is shown again refreshes when its data is older than this many seconds (unless REFRESH is 0)
+# Whether the board's window is hidden in Rex: it then does no timed refreshes, agent looks or idle redraws. The plugin
+# says so with a "hidden" request, and "shown" or any key clears it.
+HIDDEN: bool = False
 
 
 def jql() -> str:

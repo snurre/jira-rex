@@ -14,10 +14,16 @@ if TYPE_CHECKING:
 
 def due_for_refresh(board: "workboard.Board", now: float, after: int | None = None) -> bool:
     """Whether the board on show should refresh by itself: `after` seconds (REFRESH by default) after its last refresh or
-    try. Never when REFRESH is 0."""
+    try. Never when REFRESH is 0 or the window is hidden (`conf.HIDDEN`)."""
     wait = conf.REFRESH if after is None else after
     return bool(
-        conf.REFRESH and wait and board.query and board.fetched and not board.worker and now - max(board.fetched, board.tried) >= wait
+        conf.REFRESH
+        and not conf.HIDDEN
+        and wait
+        and board.query
+        and board.fetched
+        and not board.worker
+        and now - max(board.fetched, board.tried) >= wait
     )
 
 

@@ -3,6 +3,7 @@
 import concurrent.futures
 import contextlib
 import json
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -195,7 +196,7 @@ def board_extras(email: str, board: str, own_columns: bool) -> dict[str, Any]:
     with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
         sprints = pool.submit(active_sprints, email, board)
         try:
-            layout, extras["limits"] = board_columns(email, board)
+            layout, extras["limits"] = recent_board_columns(email, board)
             if not own_columns:
                 extras["layout"] = layout
         except (RuntimeError, ValueError, KeyError) as e:
@@ -444,6 +445,28 @@ def board_columns(email: str, board: str) -> tuple[list[tuple[str, list[str]]], 
     limits = {c["name"]: [c.get("min"), c.get("max")] for c in columns if c.get("min") is not None or c.get("max") is not None}
     enforced = constraint != "none" or config.get("type") == "simple"
     return layout, {"columns": limits, "subtasks": constraint == "issueCount"} if enforced and limits else {}
+
+
+COLUMNS_TTL = 600  # seconds a board's columns and limits are used again before a refresh loads them anew
+_columns: dict[tuple[str, str], tuple[float, tuple[list[tuple[str, list[str]]], dict[str, Any]]]] = {}
+
+
+def recent_board_columns(email: str, board: str, now: float | None = None) -> tuple[list[tuple[str, list[str]]], dict[str, Any]]:
+    """`board_columns`, kept for COLUMNS_TTL seconds per account and board, until a login (forget_board_columns). They
+    rarely change, and loading them takes two calls, one of which lists every status of the site. Needs the API token."""
+    now = time.time() if now is None else now
+    key = (email, board)
+    kept = _columns.get(key)
+    if kept and now - kept[0] < COLUMNS_TTL:
+        return kept[1]
+    found = board_columns(email, board)
+    _columns[key] = (now, found)
+    return found
+
+
+def forget_board_columns() -> None:
+    """Forgets the columns that recent_board_columns kept, for a login to another site."""
+    _columns.clear()
 
 
 def active_sprints(email: str, board: str) -> list[dict[str, str]]:

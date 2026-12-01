@@ -95,16 +95,15 @@ def handle_request(
     return board
 
 
-def animating(board: "workboard.Board") -> bool:
-    """Whether something on the board moves on its own: a spinner for a refresh, a card Jira works on, the first load, or
-    the spinner of a working agent."""
-    return bool(board.worker or board.busy or any(info["state"] == "working" for info in board.agents.values()))
-
-
 def should_draw(dirty: bool, board: "workboard.Board", now: float, drawn_at: float) -> bool:
     """Whether the main loop draws this time: after a change (`dirty`), while something moves, and once a second for the
-    age of the data. Drawing 7 times a second with nothing to show costs time on a large board."""
-    return dirty or animating(board) or now - drawn_at >= 1.0 or (paint.hover_resting(board, now) and not board.view.hover_drawn)
+    age of the data. Drawing 7 times a second with nothing to show costs time on a large board. A hidden window
+    (`conf.HIDDEN`) draws only after a change."""
+    if dirty:
+        return True
+    if conf.HIDDEN:
+        return False
+    return paint.animating(board) or now - drawn_at >= 1.0 or (paint.hover_resting(board, now) and not board.view.hover_drawn)
 
 
 def go_to_ticket(screen: curses.window, board: "workboard.Board") -> None:
@@ -217,7 +216,8 @@ def handle_key(screen: curses.window, board: "workboard.Board", boards: "project
     seen = board.current()
     if seen:
         board.changed.discard(seen["key"])
-    if json.dumps(board.cards) != board.saved:
+    # A mouse move changes no card, and comes many times a second.
+    if not board.view.moved and json.dumps(board.cards) != board.saved:
         board.save_cache()
     return board
 
@@ -294,6 +294,7 @@ def run(screen: curses.window) -> None:
                 board = handle_request(screen, board, boards, request)
                 dirty = True
             continue
+        conf.HIDDEN = False  # a key comes only from a window on show
         hovered, board.view.moved = board.view.hover, False
         before, board = board, handle_key(screen, board, boards, keypress)
         if not before.view.moved:  # a mouse move changes no view, and comes many times a second

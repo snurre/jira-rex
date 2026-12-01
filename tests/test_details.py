@@ -899,5 +899,21 @@ def test_a_pull_request_has_a_state_and_a_health_in_plain_words():
     assert jb.pull_health({"reviewDecision": "REVIEW_REQUIRED"}) == [("review required", "dim")]
 
 
+def test_the_details_view_draws_again_only_when_something_changed():
+    drawn = []
+    b = board([card("A-1", "In Dev")])
+    s = screen()
+    s.getch.side_effect = [27, -1, 27, ord("q")]  # a move over no link, a wake-up with nothing new, the same move again
+    with (
+        isolated(),
+        mock.patch.object(jb, "curses", mock.MagicMock()),
+        mock.patch.object(jb, "acli", lambda *a: json.dumps(ISSUE)),
+        mock.patch.object(jb, "read_mouse", lambda screen: ("move", 0, 0)),
+        mock.patch.object(jb, "draw", lambda screen, board, flush=True: drawn.append(flush)),
+    ):
+        jb.show_details(s, b, "A-1")
+    assert drawn == [False]
+
+
 if __name__ == "__main__":
     run(globals())

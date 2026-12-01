@@ -6,7 +6,7 @@ import re
 from collections.abc import Callable
 from typing import TYPE_CHECKING
 
-from . import cache, jira, system
+from . import cache, jira, reads, system
 
 if TYPE_CHECKING:
     from . import workboard
@@ -18,6 +18,7 @@ def switch_login() -> None:
     another. The site of the cache is the recorded one, else the one this run used before."""
     before = cache.cached_site() or (jira._site[0] if jira._site else os.environ.get("JIRA_BOARD_SITE", ""))
     jira.reset_login()
+    reads.forget_board_columns()
     try:
         after = jira.site()
     except RuntimeError:

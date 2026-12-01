@@ -161,5 +161,29 @@ def test_z_hides_and_shows_the_unassigned_line_and_the_palette_asks_for_the_same
     assert jb.BINDINGS["toggle_unassigned"][0] == (ord("z"),)
 
 
+def test_a_hidden_window_draws_only_after_a_change():
+    b = keys_board()
+    b.busy = {"A-1": "move"}
+    jb.HIDDEN = True
+    assert not jb.should_draw(False, b, 20.0, 10.0) and jb.should_draw(True, b, 10.1, 10.0)
+
+
+def test_a_mouse_move_does_not_save_the_cards():
+    b = keys_board()
+    saved = []
+    s = screen()
+    with (
+        mock.patch.object(jb, "read_mouse", lambda screen: ("move", 0, 0)),
+        mock.patch.object(b, "save_cache", lambda: saved.append(1)),
+    ):
+        b.saved = ""
+        b.view.moved = True
+        jb.handle_key(s, b, {}, 27)
+        assert saved == []
+        b.view.moved = False
+        jb.handle_key(s, b, {}, ord("j"))
+        assert saved == [1]
+
+
 if __name__ == "__main__":
     run(globals())

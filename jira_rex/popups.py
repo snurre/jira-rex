@@ -6,7 +6,7 @@ import time
 from collections.abc import Callable, Iterable, Mapping
 from typing import TYPE_CHECKING, Any, Literal, TypeVar, overload
 
-from . import images, keymap, measure, term
+from . import conf, images, keymap, measure, term
 
 if TYPE_CHECKING:
     from . import workboard
@@ -18,10 +18,10 @@ IDLE_MS = 500  # how long a popup waits for a key before the board does its idle
 LIVE_BOARD: list = []  # the board on show, for the idle work while a popup is open
 
 
-def idle_work(board: "workboard.Board") -> None:
+def idle_work(board: "workboard.Board") -> bool:
     """What the board does while it waits for a key, also behind a popup (see Board.tick). A refresh that lands while a
-    popup is open waits until the popup closes."""
-    board.tick(time.time(), popup_open=True)
+    popup is open waits until the popup closes. Returns whether something changed that the screen should show."""
+    return board.tick(time.time(), popup_open=True)
 
 
 def read_key(screen: curses.window, wide: bool = True) -> str | int:
@@ -34,6 +34,7 @@ def read_key(screen: curses.window, wide: bool = True) -> str | int:
         except CURSES_ERROR:  # get_wch says "no input" this way
             keypress = -1
         if keypress != -1:
+            conf.HIDDEN = False  # a key comes only from a window on show
             return keypress
         if LIVE_BOARD:
             idle_work(LIVE_BOARD[0])

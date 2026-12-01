@@ -1,5 +1,6 @@
 """Drawing the board, the cards and their colours."""
 
+import collections
 import curses
 import datetime
 import functools
@@ -235,16 +236,20 @@ def lane_layout(
 ) -> list[tuple[str, int, int, dict[int, list[tuple[int, conf.Card, int]]]]]:
     """The rows of the swimlanes over the visible columns: [(lane, top, height, {column: [(row, card, top)]})]. A lane has a
     title row, then as many rows as its tallest column needs."""
-    order = board.lane_order()
+    # Each visible column's cards by lane, as {column: {lane: [(row, card)]}}, so each card's lane is worked out once.
+    by_lane: dict[int, dict[str, list[tuple[int, conf.Card]]]] = {}
+    for idx in range(first, first + count):
+        groups = by_lane[idx] = {}
+        for row, card in enumerate(cols[idx].cards):
+            groups.setdefault(board.lane(card), []).append((row, card))
     layout, y = [], 0
-    for lane in order:
+    for lane in board.lane_order():
         cells, tallest = {}, 0
         for idx in range(first, first + count):
             cy, placed = y + 1, []
-            for row, card in enumerate(cols[idx].cards):
-                if board.lane(card) == lane:
-                    placed.append((row, card, cy))
-                    cy += card_height(card, width)
+            for row, card in by_lane[idx].get(lane, []):
+                placed.append((row, card, cy))
+                cy += card_height(card, width)
             cells[idx] = placed
             tallest = max(tallest, cy - y - 1)
         layout.append((lane, y, 1 + max(tallest, 1), cells))
@@ -273,11 +278,17 @@ def draw_lanes(
         board.view.lane_top = max(board.view.lane_top, selected[1] - (bottom - top))
     total = layout[-1][1] + layout[-1][2] if layout else 0
     board.view.lane_top = max(0, min(board.view.lane_top, max(total - (bottom - top), 0)))
+    counts = collections.Counter(board.lane(card) for col in cols for card in col.cards)  # every column, also the ones out of view
     for lane, y, _, cells in layout:
         ly = top + y - board.view.lane_top
         if top <= ly < bottom:
-            count = sum(1 for col in cols for card in col.cards if board.lane(card) == lane)  # every column, also the ones out of view
-            term.put(screen, ly, 0, f" ▾ {lane} ({count})"[: w - 1].ljust(w - 1), curses.color_pair(5) | curses.A_BOLD | curses.A_UNDERLINE)
+            term.put(
+                screen,
+                ly,
+                0,
+                f" ▾ {lane} ({counts[lane]})"[: w - 1].ljust(w - 1),
+                curses.color_pair(5) | curses.A_BOLD | curses.A_UNDERLINE,
+            )
         for idx, placed in cells.items():
             x = (idx - board.h0) * cw
             for row, card, cy in placed:
@@ -412,6 +423,12 @@ def draw(screen: curses.window, board: "workboard.Board", flush: bool = True) ->
         tip = board_tip(board, h, w)
         term.show(*([tip] if tip else []))
         images.keep_avatars()
+
+
+def animating(board: "workboard.Board") -> bool:
+    """Whether something on the board moves on its own: a spinner for a refresh, a card Jira works on, the first load, or
+    the spinner of a working agent."""
+    return bool(board.worker or board.busy or any(info["state"] == "working" for info in board.agents.values()))
 
 
 def hover_resting(board: "workboard.Board", now: float) -> bool:

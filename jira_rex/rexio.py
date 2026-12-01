@@ -139,14 +139,26 @@ def agent_state(records: list[dict[str, Any]]) -> str:
     return max(states, key=STATE_RANK.__getitem__) if states else "open"
 
 
+_claude_names: dict[str, tuple[int, str]] = {}  # path: (its mtime, the name in it), so an unchanged file is not read again
+
+
 def claude_name(pid: object) -> str:
     """The name of the Claude Code agent with process id `pid`, from its entry in the Claude folder, or "" when there is none."""
     folder = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude")
     try:
-        with open(os.path.join(folder, "sessions", f"{int(str(pid))}.json")) as f:
-            return str(json.load(f).get("name") or "")
+        path = os.path.join(folder, "sessions", f"{int(str(pid))}.json")
+        changed = os.stat(path).st_mtime_ns
+        known = _claude_names.get(path)
+        if known and known[0] == changed:
+            return known[1]
+        with open(path) as f:
+            name = str(json.load(f).get("name") or "")
     except (OSError, ValueError, AttributeError):
         return ""
+    if len(_claude_names) > 500:  # process ids of agents that ended
+        _claude_names.clear()
+    _claude_names[path] = (changed, name)
+    return name
 
 
 def agent_places() -> list[dict[str, Any]]:
@@ -219,8 +231,12 @@ def look_at_agents(keys: Iterable[str]) -> dict[str, conf.AgentInfo]:
 
 
 def start_agent_look(board: "workboard.Board", now: float) -> None:
-    """Looks at the agent sessions of the cards in the background, every AGENTS_EVERY seconds, inside Rex only."""
-    if not os.environ.get("REX_BLOCK") or now - board.agents_at < AGENTS_EVERY or not board.cards:
+    """Looks at the agent sessions of the cards in the background, every AGENTS_EVERY seconds, inside Rex only. Not while
+    the window is hidden (`conf.HIDDEN`), and not while the last look still runs: each look starts a `rex` process for
+    every terminal."""
+    if not os.environ.get("REX_BLOCK") or conf.HIDDEN or now - board.agents_at < AGENTS_EVERY or not board.cards:
+        return
+    if board.agents_worker and board.agents_worker.is_alive():
         return
     board.agents_at = now
     keys = [c["key"] for c in board.cards]
@@ -229,7 +245,7 @@ def start_agent_look(board: "workboard.Board", now: float) -> None:
         with contextlib.suppress(RuntimeError, ValueError, KeyError):  # no rex, or Rex did not answer: keep the marks from the last look
             board.agents_pending = look_at_agents(keys)
 
-    conf.background(work)
+    board.agents_worker = conf.background(work)
 
 
 def launch_agent(board: "workboard.Board", card: conf.Card, ask: launch.Asker) -> None:
@@ -311,11 +327,16 @@ def take_request() -> dict[str, Any] | None:
 
 
 def apply_request(board: "workboard.Board", request: dict[str, Any], now: float) -> tuple[str, bool]:
-    """Acts on a request of the Rex plugin, as far as the board itself goes: "shown" says the board was hidden and is shown
+    """Acts on a request of the Rex plugin, as far as the board itself goes: "hidden" says the window is hidden, "shown"
+    says the board was hidden and is shown
     again, so it refreshes when its data is older than OPEN_REFRESH seconds, "toggle_unassigned" hides or shows the "unassigned"
     line, and "select" or "open" selects a card (after
     the first refresh, when it is not loaded yet). Returns what the frontend does next: (the ticket key to open, also one
     that is not on the board, or "", and whether to start a new ticket)."""
+    if request.get("hidden"):
+        conf.HIDDEN = True
+    if request.get("shown"):
+        conf.HIDDEN = False
     if request.get("shown") and boardsync.due_for_refresh(board, now, conf.OPEN_REFRESH):
         board.start_fetch(board.msg, keep=True)
     if request.get("toggle_unassigned"):

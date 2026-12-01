@@ -1,15 +1,18 @@
 """Reading from and writing to Jira, through acli or the REST API."""
 
 import email.message
+import http.client
 import json
 import os
 import re
 import subprocess
 import tempfile
 import threading
+import urllib.error
+import urllib.request
 from unittest import mock
 
-from support import ISSUE, OTHER, REAL_REST, board, card, fake_rest, isolated, jb, no_jira, run
+from support import ISSUE, OTHER, REAL_REST, board, card, fake_connections, fake_rest, isolated, jb, no_jira, run
 
 
 def http_error(code, retry_after=None):
@@ -432,7 +435,7 @@ def test_rest_tries_again_when_jira_is_busy():
         mock.patch.object(jb, "rest", REAL_REST),
         mock.patch.object(jb, "api_token", lambda email: "t"),
         mock.patch.object(jb, "site", lambda: "https://acme"),
-        mock.patch.object(jb.urllib.request, "urlopen", urlopen),
+        mock.patch.object(jb, "send_http", lambda req, timeout: urlopen(req, timeout).read()),
         mock.patch.object(jb.time, "sleep", waits.append),
     ):
         assert jb.rest("me@example.com", "GET", "/x") == b"{}"
@@ -729,6 +732,71 @@ def test_my_tickets_lists_the_users_open_tickets():
     with mock.patch.object(jb, "acli", lambda *a: seen.append(a) or json.dumps(issues)):
         assert jb.my_tickets() == [{"key": "AB-1", "summary": "Fix it", "status": "In Dev"}]
     assert "assignee = currentUser()" in seen[0][seen[0].index("--jql") + 1]
+
+
+def send(method="GET", url="https://acme.example/x"):
+    return jb.send_http(urllib.request.Request(url, method=method, data=b"{}" if method != "GET" else None), 15)
+
+
+def test_reads_use_one_connection_and_a_read_on_a_closed_one_is_sent_again():
+    connection, made = fake_connections([(200, {}, b"a"), (200, {}, b"b"), http.client.RemoteDisconnected("closed"), (200, {}, b"c")])
+    with mock.patch.object(http.client, "HTTPSConnection", connection), mock.patch.object(urllib.request, "getproxies", dict):
+        assert send() == b"a" and send() == b"b"
+        assert len(made) == 1  # the second call saved the handshake
+        assert send() == b"c"  # Jira had closed the kept connection: the read goes again on a new one
+    assert len(made) == 2 and made[0].closed and len(made[0].sent) == 3 and len(made[1].sent) == 1
+
+
+def test_a_write_is_never_sent_twice_and_uses_only_a_fresh_connection():
+    connection, made = fake_connections([(200, {}, b"a"), (204, {}, b""), (200, {}, b"b"), http.client.RemoteDisconnected("closed")])
+    with mock.patch.object(http.client, "HTTPSConnection", connection), mock.patch.object(urllib.request, "getproxies", dict):
+        send()
+        assert send("PUT") == b"" and len(made) == 1  # a write right after a read uses its connection
+        send()
+        host, used, kept = jb._idle[0]
+        jb._idle[0] = (host, used - jb.WRITE_REUSE - 1, kept)
+        try:
+            send("POST")  # the kept connection is too old for a write: a new one, which fails
+            raise AssertionError("the write must fail, not go again")
+        except urllib.error.URLError:
+            pass
+    assert len(made) == 2 and len(made[1].sent) == 1
+
+
+def test_http_errors_and_a_closing_answer_come_as_urlopen_gives_them():
+    connection, made = fake_connections([(429, {"Retry-After": "3", "Connection": "close"}, b"slow down")])
+    with mock.patch.object(http.client, "HTTPSConnection", connection), mock.patch.object(urllib.request, "getproxies", dict):
+        try:
+            send()
+            raise AssertionError("expected an HTTPError")
+        except urllib.error.HTTPError as e:
+            assert e.code == 429 and jb.retry_wait(e, 0) == 3.0 and e.read() == b"slow down"
+    assert made[0].closed and not jb._idle
+
+
+def test_with_a_proxy_the_call_goes_through_urlopen():
+    answer = mock.MagicMock()
+    answer.__enter__.return_value.read.return_value = b"proxied"
+    with (
+        mock.patch.object(urllib.request, "getproxies", lambda: {"https": "http://proxy:8080"}),
+        mock.patch.object(urllib.request, "urlopen", lambda req, timeout: answer),
+        mock.patch.object(http.client, "HTTPSConnection", no_jira),
+    ):
+        assert send() == b"proxied"
+
+
+def test_board_columns_are_kept_for_a_while():
+    loads = []
+    with mock.patch.object(jb, "board_columns", lambda email, board: loads.append(board) or ([("To Do", ["To Do"])], {})):
+        jb.recent_board_columns("me@example.com", "7", now=1000.0)
+        jb.recent_board_columns("me@example.com", "7", now=1000.0 + jb.COLUMNS_TTL - 1)
+        assert loads == ["7"]
+        jb.recent_board_columns("me@example.com", "7", now=1000.0 + jb.COLUMNS_TTL)
+        jb.recent_board_columns("me@example.com", "8", now=1000.0)
+        assert loads == ["7", "7", "8"]
+        jb.forget_board_columns()  # a login to another site
+        jb.recent_board_columns("me@example.com", "8", now=1000.0)
+        assert loads == ["7", "7", "8", "8"]
 
 
 if __name__ == "__main__":

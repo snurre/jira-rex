@@ -2,6 +2,7 @@
 the real Keychain and the real cache, and the helpers that more than one test file uses."""
 
 import contextlib
+import http.client
 import json
 import os
 import sys
@@ -226,6 +227,38 @@ ISSUE = {
 }
 
 
+def fake_connections(answers):
+    """A stand-in for http.client.HTTPSConnection, and the list of connections made with it. Each request takes the next
+    of `answers`: (status, headers, body), or an exception that the request raises."""
+    made = []
+
+    class Connection:
+        def __init__(self, host, timeout=None):
+            self.host, self.sent, self.closed = host, [], False
+            made.append(self)
+
+        def request(self, method, target, body=None, headers=None):
+            self.sent.append((method, target, headers or {}))
+            self.answer = answers.pop(0)
+            if isinstance(self.answer, Exception):
+                raise self.answer
+
+        def getresponse(self):
+            status, headers, body = self.answer
+            message = http.client.HTTPMessage()
+            for name, value in headers.items():
+                message[name] = value
+            response = mock.MagicMock(status=status, reason="Reason", headers=message, will_close=headers.get("Connection") == "close")
+            response.read.return_value = body
+            response.getheader = message.get
+            return response
+
+        def close(self):
+            self.closed = True
+
+    return Connection, made
+
+
 def fake_rest(answers, calls=None):
     def rest(email, method, path, body=None):
         if calls is not None:
@@ -247,8 +280,10 @@ def keys_board():
 def fresh_state():
     """What a test starts from: nothing found about the login, and the one empty project that the board has at start."""
     jb.reset_login()
+    jb.forget_board_columns()
+    jb._claude_names.clear()
     jb.PROJECTS, jb.CURRENT = [{}], 0
-    jb.HIDE_UNASSIGNED = False
+    jb.HIDE_UNASSIGNED = jb.HIDDEN = False
     jb.use_project({})
 
 

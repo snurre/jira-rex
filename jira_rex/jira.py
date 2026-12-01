@@ -1,10 +1,13 @@
 """Jira access: acli, the REST API with the API token, the site and the login."""
 
 import base64
+import http.client
+import io
 import json
 import os
 import re
 import subprocess
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -149,6 +152,7 @@ def reset_login() -> None:
         found.clear()
     _token.clear()
     _no_token.clear()
+    forget_connections()
 
 
 _account = []  # the user's Jira account ID, found once per run
@@ -280,6 +284,83 @@ def retry_wait(error: urllib.error.HTTPError, attempt: int) -> float | None:
     return wait if wait <= RETRY_WAIT_MAX else None
 
 
+KEEP_ALIVE = 20.0  # seconds an unused connection is used again for a read; Jira closes idle ones after a while
+WRITE_REUSE = 2.0  # seconds: a write uses only a connection used just before, which Jira has not closed, so it is never sent twice
+IDLE_MAX = 8  # open connections kept for reuse
+_idle: list[tuple[str, float, http.client.HTTPSConnection]] = []  # (host, when it was last used, connection)
+_idle_lock = threading.Lock()
+
+
+def take_connection(host: str, within: float) -> http.client.HTTPSConnection | None:
+    """An open connection to `host` that was used less than `within` seconds ago, or None. Closes the ones too old to use."""
+    now = time.monotonic()
+    with _idle_lock:
+        for at in range(len(_idle) - 1, -1, -1):
+            idle_host, used, connection = _idle[at]
+            if now - used >= KEEP_ALIVE:
+                del _idle[at]
+                connection.close()
+            elif idle_host == host and now - used < within:
+                del _idle[at]
+                return connection
+    return None
+
+
+def give_back(host: str, connection: http.client.HTTPSConnection) -> None:
+    """Keeps `connection` for the next call to `host`, or closes it when IDLE_MAX are kept already."""
+    with _idle_lock:
+        if len(_idle) < IDLE_MAX:
+            _idle.append((host, time.monotonic(), connection))
+            return
+    connection.close()
+
+
+def forget_connections() -> None:
+    """Closes the connections kept for reuse."""
+    with _idle_lock:
+        for _, _, connection in _idle:
+            connection.close()
+        _idle.clear()
+
+
+def send_http(req: urllib.request.Request, timeout: float) -> bytes:
+    """The body of the answer to `req`, as urlopen gives it: raises urllib.error.HTTPError for an HTTP error, and URLError
+    when the host cannot be reached. Uses a connection that an earlier call left open when it can, which saves the TCP and
+    TLS handshake. A read on a connection that Jira closed meanwhile is sent again on a new one. A redirect of a read is
+    followed through urlopen without the Authorization header, as urlopen does with an unredirected header. With a proxy
+    set, the call goes through urlopen, because http.client does not use one."""
+    url = urllib.parse.urlsplit(req.full_url)
+    if url.scheme != "https" or urllib.request.getproxies().get("https"):
+        with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310 (the URL is the user's Jira site)
+            return resp.read()
+    method = req.get_method()
+    reused = take_connection(url.netloc, KEEP_ALIVE if method == "GET" else WRITE_REUSE)
+    connection = reused or http.client.HTTPSConnection(url.netloc, timeout=timeout)
+    try:
+        connection.request(
+            method, url.path + (f"?{url.query}" if url.query else ""), body=req.data, headers={**req.headers, **req.unredirected_hdrs}
+        )
+        resp = connection.getresponse()
+        body = resp.read()
+    except (http.client.HTTPException, OSError) as e:
+        connection.close()
+        if reused and method == "GET":
+            return send_http(req, timeout)
+        raise urllib.error.URLError(e) from e
+    if resp.will_close:
+        connection.close()
+    else:
+        give_back(url.netloc, connection)
+    location = resp.getheader("Location")
+    if resp.status in (301, 302, 303, 307, 308) and method == "GET" and location:
+        moved = urllib.request.Request(urllib.parse.urljoin(req.full_url, location), headers=dict(req.headers))  # noqa: S310
+        with urllib.request.urlopen(moved, timeout=timeout) as answer:  # noqa: S310
+            return answer.read()
+    if resp.status >= 300:
+        raise urllib.error.HTTPError(req.full_url, resp.status, resp.reason, resp.headers, io.BytesIO(body))
+    return body
+
+
 def rest(email: str, method: str, path: str, body: dict[str, Any] | str | None = None) -> bytes:
     """Calls the Jira REST API and returns the response body. `body` is sent as JSON: an object, or a string for the
     endpoints that take one. Tries again when Jira says it is busy (HTTP 429 or 503), and once with the token in the
@@ -296,8 +377,7 @@ def rest(email: str, method: str, path: str, body: dict[str, Any] | str | None =
         )
         req.add_unredirected_header("Authorization", f"Basic {auth}")  # urllib copies other headers to a redirect, maybe to another host
         try:
-            with urllib.request.urlopen(req, timeout=15) as resp:  # noqa: S310
-                return resp.read()
+            return send_http(req, 15)
         except urllib.error.HTTPError as e:
             if e.code == 401 and not reread:
                 reread = True

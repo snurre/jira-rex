@@ -94,6 +94,7 @@ class Board:
         self.agents: dict[str, conf.AgentInfo] = {}  # key: the ticket's agent session (see rexio.look_at_agents), from the last look
         self.agents_pending = None  # a finished look at the agent sessions, for poll()
         self.agents_at = 0.0  # when the last look started
+        self.agents_worker = None  # the look that runs, so a slow one is not started twice
         self.account_id = ""  # the user's Jira account ID, for "Mine" when Jira hides email addresses
         self.finished = []  # moves and assignments that Jira finished, for apply_finished
         self.priorities = []

@@ -7,9 +7,22 @@ import json
 import os
 import subprocess
 import time
+import urllib.request
 from unittest import mock
 
-from support import REAL_ACLI, REAL_API_TOKEN, REAL_REST, board, fake_rest, isolated, jb, keys_board, refresh_result, run
+from support import (
+    REAL_ACLI,
+    REAL_API_TOKEN,
+    REAL_REST,
+    board,
+    fake_connections,
+    fake_rest,
+    isolated,
+    jb,
+    keys_board,
+    refresh_result,
+    run,
+)
 
 
 def typed_login(answers, token="tok-123", rejected=False):
@@ -45,25 +58,27 @@ def test_auth_kind_and_check_login_tell_which_login_is_missing():
 
 
 def test_a_redirect_does_not_carry_the_api_token():
-    sent = []
+    connection, made = fake_connections([(303, {"Location": "https://media.example/file"}, b"")])
+    followed = []
 
     def urlopen(req, timeout):
-        sent.append(req)
-        return mock.MagicMock()
+        followed.append(req)
+        answer = mock.MagicMock()
+        answer.__enter__.return_value.read.return_value = b"the file"
+        return answer
 
     with (
         mock.patch.object(jb, "rest", REAL_REST),
         mock.patch.object(jb, "api_token", lambda email: "t"),
-        mock.patch.object(jb, "site", lambda: "https://acme"),
-        mock.patch.object(jb.urllib.request, "urlopen", urlopen),
+        mock.patch.object(jb, "site", lambda: "https://acme.example"),
+        mock.patch.object(http.client, "HTTPSConnection", connection),
+        mock.patch.object(urllib.request, "getproxies", dict),
+        mock.patch.object(urllib.request, "urlopen", urlopen),
     ):
-        jb.rest("me@example.com", "GET", "/x")
-    req = sent[0]
-    assert req.get_header("Authorization", "").startswith("Basic ")
-    moved = jb.urllib.request.HTTPRedirectHandler().redirect_request(
-        req, io.BytesIO(), 302, "Found", http.client.HTTPMessage(), "https://elsewhere.example/x"
-    )
-    assert moved is not None and moved.get_header("Authorization") is None
+        assert jb.rest("me@example.com", "GET", "/rest/api/3/attachment/content/1") == b"the file"
+    assert made[0].sent[0][2]["Authorization"].startswith("Basic ")
+    assert followed[0].full_url == "https://media.example/file" and not followed[0].has_header("Authorization")
+    assert followed[0].get_header("Authorization") is None and "Authorization" not in followed[0].unredirected_hdrs
 
 
 def test_the_token_is_read_once_and_the_site_is_always_https():
@@ -191,7 +206,7 @@ def test_a_rejected_token_is_read_again_once_from_the_keychain():
         mock.patch.object(jb, "_token", {}),
         mock.patch.object(jb, "api_token", lambda email: jb._token.setdefault(email, tokens.pop(0))),
         mock.patch.object(jb, "site", lambda: "https://acme"),
-        mock.patch.object(jb.urllib.request, "urlopen", urlopen),
+        mock.patch.object(jb, "send_http", lambda req, timeout: urlopen(req, timeout).read()),
     ):
         assert jb.rest("me@example.com", "GET", "/x") == b"{}"  # login stored a new token while the board ran
         assert len(sent) == 2 and sent[0] != sent[1]
