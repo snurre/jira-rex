@@ -121,8 +121,8 @@ def draw_list(screen: curses.window, board: "workboard.Board", column: "workboar
     heights = [2 if headings and (k == 0 or g != groups[k - 1]) else 1 for k, g in enumerate(groups)]
     top, avail = 3, h - 5
     sel = min(board.row.get(0, 0), max(len(items) - 1, 0))
-    off = scroll_offset(heights, sel, board.scroll.get(0, 0), avail)
-    board.scroll[0] = off
+    off = scroll_offset(heights, sel, board.view.scroll.get(0, 0), avail)
+    board.view.scroll[0] = off
     wide = w >= 100
     right = 36 if wide else 18
     key_width = min(max((len(c["key"]) for c in items), default=8), 16)  # a whole key, such as PLATFORM-1234
@@ -167,7 +167,7 @@ def draw_list(screen: curses.window, board: "workboard.Board", column: "workboar
             turning = spinner(time.monotonic())
             status, who = (status, f"{turning} assigning…") if busy == "assign" else (f"{turning} {status}", who)
         put(screen, y, w - right - 1, measure.fit(status, 16) + " " + (measure.clip(who, 17) if wide else ""), attr | curses.A_DIM)
-        board.hits.append((0, w, y, y + 1, 0, row))
+        board.view.hits.append((0, w, y, y + 1, 0, row))
         y += 1
         end = row + 1
     marks = scroll_marks(off, end, len(items))
@@ -293,22 +293,22 @@ def draw_lanes(screen: curses.window, board: "workboard.Board", cols: list["work
         None,
     )
     if selected:
-        board.lane_top = min(board.lane_top, selected[0] - 1)
-        board.lane_top = max(board.lane_top, selected[1] - (bottom - top))
+        board.view.lane_top = min(board.view.lane_top, selected[0] - 1)
+        board.view.lane_top = max(board.view.lane_top, selected[1] - (bottom - top))
     total = layout[-1][1] + layout[-1][2] if layout else 0
-    board.lane_top = max(0, min(board.lane_top, max(total - (bottom - top), 0)))
+    board.view.lane_top = max(0, min(board.view.lane_top, max(total - (bottom - top), 0)))
     for lane, y, _, cells in layout:
-        ly = top + y - board.lane_top
+        ly = top + y - board.view.lane_top
         if top <= ly < bottom:
             count = sum(1 for col in cols for card in col.cards if board.lane(card) == lane)  # every column, also the ones out of view
             put(screen, ly, 0, f" ▾ {lane} ({count})"[: w - 1].ljust(w - 1), curses.color_pair(5) | curses.A_BOLD | curses.A_UNDERLINE)
         for idx, placed in cells.items():
             x = (idx - board.h0) * cw
             for row, card, cy in placed:
-                sy, height = top + cy - board.lane_top, card_height(card, width)
+                sy, height = top + cy - board.view.lane_top, card_height(card, width)
                 if sy < top or sy + height > bottom:
                     continue
-                board.hits.append((x, x + cw, sy, sy + height, idx, row))
+                board.view.hits.append((x, x + cw, sy, sy + height, idx, row))
                 tag = f" [{card['status']}]" if len(cols[idx].statuses) > 1 else ""
                 attr = curses.A_REVERSE if idx == board.ci and row == board.row.get(idx, 0) else 0
                 draw_card(
@@ -324,7 +324,7 @@ def draw_lanes(screen: curses.window, board: "workboard.Board", cols: list["work
                     board.busy.get(card["key"], ""),
                     board.agents.get(card["key"], ""),
                 )
-    return " ".join(m for m in ("▲" if board.lane_top else "", "▼" if board.lane_top + (bottom - top) < total else "") if m)
+    return " ".join(m for m in ("▲" if board.view.lane_top else "", "▼" if board.view.lane_top + (bottom - top) < total else "") if m)
 
 
 SYNC: bool = False  # set when the board runs in a terminal; the markers below then wrap each frame
@@ -400,11 +400,11 @@ def draw(screen: curses.window, board: "workboard.Board", flush: bool = True) ->
         put(screen, 1, 1, sprint_text(board.sprints)[: w - 2], curses.color_pair(5))
     avail = h - 6
     width = cw - 3
-    board.hits = []
+    board.view.hits = []
     if board.flat:
         draw_list(screen, board, cols[0], h, w)
     for j in range(0 if board.flat else nvis):
-        board.hits.append((j * cw, (j + 1) * cw, 2, h - 2, board.h0 + j, None))
+        board.view.hits.append((j * cw, (j + 1) * cw, 2, h - 2, board.h0 + j, None))
         for y in range(2, h - 2):
             put(screen, y, (j + 1) * cw - 1, "│", curses.A_DIM)
     lane_marks = draw_lanes(screen, board, cols, nvis, cw, h, w) if board.lanes and not board.flat else None
@@ -416,13 +416,13 @@ def draw(screen: curses.window, board: "workboard.Board", flush: bool = True) ->
         if lane_marks is None:
             sel = min(board.row.get(idx, 0), max(len(items) - 1, 0))
             heights = [card_height(c, width) for c in items]
-            off = scroll_offset(heights, sel, board.scroll.get(idx, 0), avail)
-            board.scroll[idx] = off
+            off = scroll_offset(heights, sel, board.view.scroll.get(idx, 0), avail)
+            board.view.scroll[idx] = off
             y, end = 4, off
             for row in range(off, len(items)):
                 if row > off and y + heights[row] > 4 + avail:
                     break
-                board.hits.append((x, x + cw, y, y + heights[row], idx, row))
+                board.view.hits.append((x, x + cw, y, y + heights[row], idx, row))
                 tag = f" [{items[row]['status']}]" if len(statuses) > 1 else ""
                 attr = curses.A_REVERSE if idx == board.ci and row == sel else 0
                 key = items[row]["key"]
@@ -515,15 +515,15 @@ def status_lozenge(status: dict[str, Any] | None) -> tuple[str, str]:
 
 def hover_resting(board: "workboard.Board", now: float) -> bool:
     """Whether the mouse has rested on a card long enough for its preview."""
-    return board.hover is not None and now - board.hover[3] >= conf.HOVER_DELAY
+    return board.view.hover is not None and now - board.view.hover[3] >= conf.HOVER_DELAY
 
 
 def board_tip(board: "workboard.Board", h: int, w: int) -> curses.window | None:
     """The preview window of the card under the mouse, or None."""
-    if board.hover is None or not hover_resting(board, time.monotonic()):
+    if board.view.hover is None or not hover_resting(board, time.monotonic()):
         return None
-    key, x, y, _ = board.hover
+    key, x, y, _ = board.view.hover
     card = next((c for col in board.columns() for c in col.cards if c["key"] == key), None)
     if card is None:
         return None
-    return popups.preview_window(key, previews.board_preview_lines(card, board.hover_issue, popups.preview_width(w)), x, y, h, w)
+    return popups.preview_window(key, previews.board_preview_lines(card, board.view.hover_issue, popups.preview_width(w)), x, y, h, w)

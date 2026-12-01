@@ -549,7 +549,7 @@ def test_enter_and_a_double_click_open_the_details_and_o_opens_the_browser():
         for key in (10, ord("v"), ord(" ")):
             jb.handle_key(None, b, {}, key)
         jb.handle_key(None, b, {}, ord("o"))
-        b.hits = [(0, 20, 4, 9, 1, 0)]
+        b.view.hits = [(0, 20, 4, 9, 1, 0)]
         jb.mouse(None, b, "press", 5, 5)
         jb.mouse(None, b, "press", 5, 5)  # the second press within DOUBLE_CLICK
     assert shown == ["A-1", "A-1", "A-1", "A-1"] and opened == ["https://acme/browse/A-1"]
@@ -729,16 +729,16 @@ def test_a_card_preview_adds_labels_the_parent_and_the_saved_description():
 
 def test_resting_the_mouse_on_a_card_shows_its_preview_once():
     b = keys_board()
-    b.hits = [(0, 30, 3, 7, 0, 0)]  # the first card of the first column
+    b.view.hits = [(0, 30, 3, 7, 0, 0)]  # the first card of the first column
     key = b.columns()[0][2][0]["key"]
     jb.mouse(None, b, "move", 5, 4)
-    assert b.hover is not None and b.hover[0] == key and b.moved
-    since = b.hover[3]
+    assert b.view.hover is not None and b.view.hover[0] == key and b.view.moved
+    since = b.view.hover[3]
     jb.mouse(None, b, "move", 6, 5)
-    assert b.hover[3] == since  # moving on the same card keeps the timer
+    assert b.view.hover[3] == since  # moving on the same card keeps the timer
     assert not jb.should_draw(False, b, since + 0.1, since)
     assert jb.should_draw(False, b, since + jb.HOVER_DELAY + 0.001, since)  # just after the delay: the preview is due
-    b.hover_drawn = True
+    b.view.hover_drawn = True
     assert not jb.should_draw(False, b, since + jb.HOVER_DELAY + 0.1, since)  # and drawn once
     fake = mock.MagicMock()
     drawn = []
@@ -747,7 +747,7 @@ def test_resting_the_mouse_on_a_card_shows_its_preview_once():
         tip = jb.board_tip(b, 40, 120)
     assert tip is not None and f" {key} " in drawn
     jb.mouse(None, b, "move", 50, 30)
-    assert b.hover is None  # off the cards
+    assert b.view.hover is None  # off the cards
 
 
 def test_a_web_preview_seen_before_shows_from_the_cache_while_it_loads_again():

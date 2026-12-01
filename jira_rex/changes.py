@@ -24,7 +24,7 @@ def change_in_background(
     waiting = [c for c in cards if c["key"] in board.busy]
     cards = [c for c in cards if c["key"] not in board.busy]
     if not cards:
-        board.msg = f"Jira is still working on {workboard.busy_names(waiting)}. Try again in a moment."
+        board.notify(f"Jira is still working on {workboard.busy_names(waiting)}. Try again in a moment.")
         return
     keys = [c["key"] for c in cards]
     by_key = {c["key"]: c for c in cards}
@@ -35,7 +35,7 @@ def change_in_background(
             board.overlay[key] = {**fields, "until": 0}
     for key in keys:
         board.busy[key] = "update"
-    board.msg = f"{failure}…"
+    board.notify(f"{failure}…")
 
     def run() -> None:
         try:
@@ -57,7 +57,7 @@ def transition(board: "workboard.Board", moves: list[tuple[conf.Card, str]], rec
     moves = [(c, status) for c, status in moves if c["status"] != status and c["key"] not in board.busy]
     if not moves:
         if waiting:
-            board.msg = f"Jira is still working on {workboard.busy_names(waiting)}. Try again in a moment."
+            board.notify(f"Jira is still working on {workboard.busy_names(waiting)}. Try again in a moment.")
         return
     planned = [(c["key"], c["status"], status) for c, status in moves]
     for card, status in moves:
@@ -66,7 +66,7 @@ def transition(board: "workboard.Board", moves: list[tuple[conf.Card, str]], rec
         board.overlay[card["key"]] = {"status": status, "until": 0}
     if len(moves) == 1:
         board.select(moves[0][0]["key"])
-    board.msg = f"Moving {planned[0][0]} → {planned[0][2]}…" if len(planned) == 1 else f"Moving {len(planned)} tickets…"
+    board.notify(f"Moving {planned[0][0]} → {planned[0][2]}…" if len(planned) == 1 else f"Moving {len(planned)} tickets…")
     email = board.me or jira.my_email()
 
     def move(step: tuple[str, str, str]) -> tuple[str, str, str, str | None]:
@@ -114,7 +114,7 @@ def permitted_moves(board: "workboard.Board", cards: list[conf.Card]) -> dict[st
 def undo(board: "workboard.Board") -> None:
     """Reverts the last move or assignment, also of several cards. There is one step of undo."""
     if not board.undo:
-        board.msg = "Nothing to undo"
+        board.notify("Nothing to undo")
         return
     kind, items = board.undo
     board.undo = None
@@ -147,7 +147,7 @@ def assign(
     for key in keys:
         board.busy[key] = "assign"
     label = ",".join(keys) if len(keys) < 4 else f"{len(keys)} tickets"
-    board.msg = f"Assigning {label}…"
+    board.notify(f"Assigning {label}…")
     email = board.me or jira.my_email()
 
     def work() -> None:
@@ -196,7 +196,7 @@ def assignee_choices(board: "workboard.Board") -> tuple[list[dict[str, Any]], di
     on_board = [c["assignee"] for c in board.cards if c["assignee"]]
     people = {p["accountId"]: p for p in [*(board.assignable or []), *on_board]}
     if board.people_error and not board.assignable:
-        board.msg = f"Listing only people on the board ({board.people_error})"
+        board.notify(f"Listing only people on the board ({board.people_error})")
     counts = {}
     for p in on_board:
         counts[p["accountId"]] = counts.get(p["accountId"], 0) + 1
@@ -273,7 +273,7 @@ def change_labels(board: "workboard.Board", cards: list[conf.Card], chosen: str)
     label = chosen[5:].strip() if chosen.startswith("text:") else chosen[1:]
     remove = chosen.startswith("-")
     if not label or " " in label:
-        board.msg = "A label cannot be empty or contain spaces"
+        board.notify("A label cannot be empty or contain spaces")
         return
     changed = [c for c in cards if (label in (c.get("labels") or [])) == remove]
     if not changed:
@@ -331,7 +331,7 @@ def add_link(board: "workboard.Board", card: conf.Card, chosen: str, other: str)
     direction, name = chosen.split("|", 1)
     other = other.strip().upper()
     if not re.fullmatch(adf.KEY_PATTERN, other):
-        board.msg = f"“{other}” is not a ticket key" if other else ""
+        board.notify(f"“{other}” is not a ticket key" if other else "")
         return
     out_key, in_key = (card["key"], other) if direction == "out" else (other, card["key"])
     work = lambda: jira.link_tickets(out_key, in_key, name)  # noqa: E731
@@ -377,10 +377,10 @@ def rank(board: "workboard.Board", card: conf.Card, neighbour: conf.Card, before
     """Moves the card above or below `neighbour` at once, and ranks it in Jira in the background. When Jira refuses, a
     refresh brings back the order Jira has."""
     if card["key"] in board.busy:
-        board.msg = f"Jira is still working on {card['key']}. Try again in a moment."
+        board.notify(f"Jira is still working on {card['key']}. Try again in a moment.")
         return
     if card.get("group") != neighbour.get("group"):  # the backlog's sprints: a rank cannot move a ticket to another one
-        board.msg = f"{neighbour['key']} is in {neighbour.get('group') or 'another group'}. Press S to move {card['key']} to that sprint."
+        board.notify(f"{neighbour['key']} is in {neighbour.get('group') or 'another group'}. Press S to move {card['key']} to that sprint.")
         return
     board.cards.remove(card)
     board.cards.insert(board.cards.index(neighbour) + (0 if before else 1), card)
@@ -417,7 +417,7 @@ def refuse_while_busy(board: "workboard.Board", cards: list[conf.Card]) -> bool:
     """Whether Jira still works on every one of `cards`. Then the bottom line says so and the caller does nothing, so that
     it asks for no text that would be thrown away."""
     if cards and all(c["key"] in board.busy for c in cards):
-        board.msg = f"Jira is still working on {workboard.busy_names(cards)}. Try again in a moment."
+        board.notify(f"Jira is still working on {workboard.busy_names(cards)}. Try again in a moment.")
         return True
     return False
 
@@ -441,7 +441,7 @@ def move_by_step(board: "workboard.Board", steps: list[tuple[conf.Card, str]], a
         transition(board, moves)
         return True
     if steps:
-        board.msg = f"The workflow does not allow {steps[0][0]['key']} → {steps[0][1]}. M shows the statuses it allows."
+        board.notify(f"The workflow does not allow {steps[0][0]['key']} → {steps[0][1]}. M shows the statuses it allows.")
     return False
 
 
@@ -466,9 +466,9 @@ def finish_created(board: "workboard.Board", key: str, draft: dict[str, Any]) ->
 def note_created(board: "workboard.Board", key: str | None, problems: list[str]) -> None:
     """Says on the bottom line that a ticket was created, and asks for a refresh. `key` is None when Jira did not say it."""
     if key is None:
-        board.msg = "Created a ticket, but Jira did not say its key"
+        board.notify("Created a ticket, but Jira did not say its key")
     else:
-        board.msg = f"Created {key}" + (f" · not set: {'; '.join(problems)}" if problems else "")
+        board.notify(f"Created {key}" + (f" · not set: {'; '.join(problems)}" if problems else ""))
     board.refresh_soon(None, keep=True)
 
 

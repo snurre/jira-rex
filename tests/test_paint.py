@@ -78,10 +78,10 @@ def test_a_single_project_shows_no_tabs():
 
 def test_hit_testing_prefers_the_card_over_its_column():
     b = board([])
-    b.hits = [(0, 20, 2, 30, 0, None), (0, 20, 4, 9, 0, 0)]
-    assert b.at(5, 5) == (0, 0)
-    assert b.at(5, 20) == (0, None)
-    assert b.at(25, 5) is None
+    b.view.hits = [(0, 20, 2, 30, 0, None), (0, 20, 4, 9, 0, 0)]
+    assert b.view.at(5, 5) == (0, 0)
+    assert b.view.at(5, 20) == (0, None)
+    assert b.view.at(25, 5) is None
 
 
 def test_draw_list_leaves_the_cards_unchanged():
@@ -102,7 +102,7 @@ def test_drawing_with_lanes_limits_and_a_sprint_does_not_fail():
         for lanes in jb.LANES:
             b.lanes = lanes
             jb.draw(screen(), b)
-    assert any(row is not None for *_, row in b.hits)
+    assert any(row is not None for *_, row in b.view.hits)
 
 
 def test_the_backlog_shows_long_keys_whole():

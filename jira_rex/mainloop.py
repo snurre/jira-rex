@@ -55,21 +55,22 @@ KEYS = [
 
 def mouse(screen: curses.window, board: "workboard.Board", kind: str, x: int, y: int) -> None:
     if kind == "move":
-        board.moved = True
-        target = board.at(x, y)
+        board.view.moved = True
+        target = board.view.at(x, y)
         items = board.columns()[target[0]].cards if target and target[1] is not None else []
         key = items[target[1]]["key"] if target and target[1] is not None and target[1] < len(items) else None
         if key is None:
-            board.hover = None
-        elif not board.hover or board.hover[0] != key:
+            board.view.hover = None
+        elif not board.view.hover or board.view.hover[0] != key:
             saved = cache.read_ticket(key)
-            board.hover, board.hover_issue, board.hover_drawn = (key, x, y, time.monotonic()), saved[0] if saved else None, False
+            board.view.hover, board.view.hover_issue = (key, x, y, time.monotonic()), saved[0] if saved else None
+            board.view.hover_drawn = False
         return
     if kind in ("other", "drag"):
         return
-    target = board.at(x, y)
+    target = board.view.at(x, y)
     if kind == "release":
-        press, board.press = board.press, None
+        press, board.view.press = board.view.press, None
         if press and target and target[0] != press[1]:
             actions.drop(screen, board, press[0], target[0])
         elif press and target and target[1] is not None:
@@ -86,17 +87,17 @@ def mouse(screen: curses.window, board: "workboard.Board", kind: str, x: int, y:
         n = len(board.columns()[ci].cards)
         board.row[ci] = min(max(board.row.get(ci, 0) + (1 if kind == "down" else -1), 0), max(n - 1, 0))
     else:
-        board.press = None
+        board.view.press = None
         if row is not None:
             board.row[ci] = row
             card = cast("conf.Card", board.current())
-            board.press = (card, ci)
+            board.view.press = (card, ci)
             now = time.monotonic()
-            if board.last_click[0] == card["key"] and now - board.last_click[1] < conf.DOUBLE_CLICK:
-                board.press, board.last_click = None, ("", 0.0)  # the popup takes the release; no drag after it
+            if board.view.last_click[0] == card["key"] and now - board.view.last_click[1] < conf.DOUBLE_CLICK:
+                board.view.press, board.view.last_click = None, ("", 0.0)  # the popup takes the release; no drag after it
                 details.show_details(screen, board, card["key"])  # a double-click opens the card, as Enter does
                 return
-            board.last_click = (card["key"], now)
+            board.view.last_click = (card["key"], now)
 
 
 SHIFT_LEFT, SHIFT_RIGHT = curses.KEY_SLEFT, curses.KEY_SRIGHT
@@ -142,7 +143,7 @@ def animating(board: "workboard.Board") -> bool:
 def should_draw(dirty: bool, board: "workboard.Board", now: float, drawn_at: float) -> bool:
     """Whether the main loop draws this time: after a change (`dirty`), while something moves, and once a second for the
     age of the data. Drawing 7 times a second with nothing to show costs time on a large board."""
-    return dirty or animating(board) or now - drawn_at >= 1.0 or (paint.hover_resting(board, now) and not board.hover_drawn)
+    return dirty or animating(board) or now - drawn_at >= 1.0 or (paint.hover_resting(board, now) and not board.view.hover_drawn)
 
 
 def due_for_refresh(board: "workboard.Board", now: float, after: int | None = None) -> bool:
@@ -290,7 +291,7 @@ def handle_key(screen: curses.window, board: "workboard.Board", boards: "navigat
             board.msg = "The backlog has no swimlanes"
         else:
             board.lanes = workboard.LANES[(workboard.LANES.index(board.lanes) + 1) % len(workboard.LANES)]
-            board.lane_top, board.msg = 0, f"Swimlanes by {board.lanes}" if board.lanes else "No swimlanes"
+            board.view.lane_top, board.msg = 0, f"Swimlanes by {board.lanes}" if board.lanes else "No swimlanes"
     elif keypress == ord("b"):
         if not board.flat and not (conf.PROJECT or conf.env("BACKLOG_JQL")):
             # Without a project the backlog query would be every open issue of the whole site.
@@ -376,9 +377,11 @@ def run(screen: curses.window) -> None:
         if should_draw(dirty, board, time.monotonic(), drawn_at):
             paint.draw(screen, board)
             dirty, drawn_at = False, time.monotonic()
-            board.hover_drawn = paint.hover_resting(board, drawn_at)
-        due = board.hover is not None and not board.hover_drawn
-        wait = int((conf.HOVER_DELAY - (time.monotonic() - board.hover[3])) * 1000) + 1 if due and board.hover else conf.POLL_MS
+            board.view.hover_drawn = paint.hover_resting(board, drawn_at)
+        hover = board.view.hover
+        wait = conf.POLL_MS
+        if hover and not board.view.hover_drawn:
+            wait = int((conf.HOVER_DELAY - (time.monotonic() - hover[3])) * 1000) + 1
         screen.timeout(max(1, min(conf.POLL_MS, wait)))  # wake up when a card's preview is due
         keypress = screen.getch()
         if cache.clear_marker() != seen:
@@ -407,18 +410,18 @@ def run(screen: curses.window) -> None:
                 board = handle_request(screen, board, boards, request)
                 dirty = True
             continue
-        hovered, board.moved = board.hover, False
+        hovered, board.view.moved = board.view.hover, False
         before, board = board, handle_key(screen, board, boards, keypress)
-        if not before.moved:  # a mouse move changes no view, and comes many times a second
+        if not before.view.moved:  # a mouse move changes no view, and comes many times a second
             navigate.save_view(before)  # the window can close at any moment (cmd+shift+j), so the view is saved after every key
         if board is None:
             return
-        if not before.moved:
+        if not before.view.moved:
             navigate.save_view(board)
-        if before.moved:  # a mouse move changes the screen only when it reaches another card
-            dirty = dirty or board is not before or board.hover != hovered
+        if before.view.moved:  # a mouse move changes the screen only when it reaches another card
+            dirty = dirty or board is not before or board.view.hover != hovered
         else:
-            dirty, before.hover = True, None
+            dirty, before.view.hover = True, None
 
 
 def main() -> None:

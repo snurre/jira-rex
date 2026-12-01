@@ -403,5 +403,15 @@ def test_copy_choices_list_the_key_url_branch_and_markdown_link():
     assert choices["Markdown link"] == "[ABC-12: Fix the login](https://acme.atlassian.net/browse/ABC-12)"
 
 
+def test_notify_sets_the_status_line_and_tells_a_frontend_that_listens():
+    b, heard = board([]), []
+    b.notify("quiet")
+    assert b.msg == "quiet"
+    b.on_notify = heard.append
+    b.notify("Moved A-1")
+    b.notify("")  # clearing the line is not news
+    assert b.msg == "" and heard == ["Moved A-1"]
+
+
 if __name__ == "__main__":
     run(globals())

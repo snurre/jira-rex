@@ -78,6 +78,29 @@ def days_left(end: str, today: datetime.date | None = None) -> int | None:
         return None
 
 
+class TerminalView:
+    """What the terminal frontend remembers about the screen: how far each column is scrolled, where each card was drawn,
+    and the mouse. The board's data and logic never read it, so another frontend leaves it alone or replaces it."""
+
+    def __init__(self) -> None:
+        self.scroll: dict[int, int] = {}  # column: the first row in view
+        self.lane_top = 0  # the first line in view of the swimlane layout
+        self.hits: list[tuple[int, int, int, int, int, int | None]] = []  # (x0, x1, y0, y1, column, card row or None) drawn last
+        self.press: tuple[conf.Card, int] | None = None  # the card under the left button and its column, for a drag
+        self.last_click = ("", 0.0)  # the key of the last clicked card and when, for a double click
+        self.hover: tuple[str, int, int, float] | None = None  # (key, x, y, since when) of the card under the mouse
+        self.hover_issue: dict[str, Any] | None = None  # the saved ticket of that card, for the description in its preview
+        self.hover_drawn = False  # whether the preview of the hovered card is on the screen
+        self.moved = False  # whether the last input was only a mouse move
+
+    def at(self, x: int, y: int) -> tuple[int, int | None] | None:
+        """Returns (column, card row or None) under the screen cell, or None."""
+        for x0, x1, y0, y1, ci, row in reversed(self.hits):
+            if x0 <= x < x1 and y0 <= y < y1:
+                return ci, row
+        return None
+
+
 class Board:
     def __init__(self, me: str = "", columns: list[tuple[str, list[str]]] | None = None, backlog: bool = False) -> None:
         self.cards = []
@@ -130,22 +153,15 @@ class Board:
         self.saved_view = None  # the view as last saved, so it is written only when it changes
         self.facets = {}
         self.lanes: str = ""
-        self.lane_top = 0
         self.search = ""
-        self.ci = 0
+        self.ci = 0  # the selected column, and in `row` the selected card of each column: the board's cursor
         self.row = {}
-        self.scroll = {}
-        self.h0 = 0
-        self.msg = ""
-        self.hits = []
-        self.press = None
-        self.last_click = ("", 0.0)
+        self.h0 = 0  # the first column in view, saved with the view
+        self.msg = ""  # the status line: the last thing a change or a refresh said
+        self.on_notify: Callable[[str], None] | None = None  # set by a frontend that shows a message in its own way
         self.error = ""  # the last refresh error, kept apart from msg, which any action changes
         self.fetch_note = None  # the note of the refresh that runs, which it clears when it lands
-        self.hover = None  # (key, x, y, since when) of the card under the mouse
-        self.hover_issue = None  # the saved ticket of that card, for the description in its preview
-        self.hover_drawn = False  # whether the preview of the hovered card is on the screen
-        self.moved = False  # whether the last input was only a mouse move
+        self.view = TerminalView()
 
     def start_fetch(self, note: str = "Refreshing…", keep: bool = False) -> None:
         """Refreshes in the background. Does nothing while a refresh is already running, or when no project is set.
@@ -153,7 +169,7 @@ class Board:
         `note` shows on the status line while the refresh runs, and the refresh clears it when it lands. With `keep`, the
         note is a message for the user, such as why a change failed, and stays after the refresh."""
         if not self.query:
-            self.msg = "No project is set. Press p to choose a board."
+            self.notify("No project is set. Press p to choose a board.")
             return
         if self.worker:
             return
@@ -226,12 +242,12 @@ class Board:
                         if key in cards:
                             cards[key].update(fields)
                         self.overlay.pop(key, None)
-                    self.msg = f"{failure} failed: {error}"
+                    self.notify(f"{failure} failed: {error}")
                 else:
                     for key, fields in changes.items():
                         if fields:
                             self.overlay[key] = {**fields, "until": time.time() + OVERLAY_SECONDS}
-                    self.msg = message
+                    self.notify(message)
                 if self.query and (refresh == "always" or (refresh == "on error" and error)):
                     self.refresh_soon(None, keep=True)
                 continue
@@ -255,14 +271,14 @@ class Board:
                 moved = (
                     f"{results[0][0]} → {results[0][2]}" if len(results) == 1 and done else f"Moved {len(done)} of {len(results)} tickets"
                 )
-                self.msg = prefix + (f"{moved} · failed: {'; '.join(failed)}" if failed else moved)
+                self.notify(prefix + (f"{moved} · failed: {'; '.join(failed)}" if failed else moved))
             else:
                 keys, who, person, before, error, record, prefix = rest
                 for key in keys:
                     self.busy.pop(key, None)
                 label = ",".join(keys) if len(keys) < 4 else f"{len(keys)} tickets"
                 if error:
-                    self.msg = f"{prefix}Assigning {label} failed: {error}"
+                    self.notify(f"{prefix}Assigning {label} failed: {error}")
                     continue
                 if record:
                     self.undo = ("assign", before)
@@ -274,7 +290,7 @@ class Board:
                             cards[key]["assignee"] = person
                         self.overlay[key] = {**self.overlay.get(key, {}), "assignee": person, "until": time.time() + OVERLAY_SECONDS}
                 target = person["displayName"] if person else {None: "nobody", "@me": "you"}.get(who, who)
-                self.msg = f"{prefix}{label} assigned to {target}"
+                self.notify(f"{prefix}{label} assigned to {target}")
         return True
 
     def poll(self) -> bool:
@@ -303,7 +319,8 @@ class Board:
         kind, value = self.pending
         self.pending = self.worker = None
         if kind == "err":
-            self.msg = self.error = f"Refresh failed: {value}"
+            self.error = f"Refresh failed: {value}"
+            self.notify(self.error)
             self.failed = not self.cards  # nothing to show: the main loop offers other boards
             return True
         self.error = ""
@@ -322,9 +339,9 @@ class Board:
             self.layout = derived_columns(self.cards)
         self.fetched = time.time()
         if value["note"]:
-            self.msg = value["note"]
+            self.notify(value["note"])
         elif self.msg == self.fetch_note:  # the refresh's own note, such as "Refreshing…"; other messages stay
-            self.msg = ""
+            self.notify("")
         if self.wanted:  # the card selected when the board last closed; the cache did not have it
             key, self.wanted = self.wanted, ""
         if key:
@@ -372,12 +389,12 @@ class Board:
         self.saved = json.dumps(self.cards)
         return True
 
-    def at(self, x: int, y: int) -> tuple[int, int | None] | None:
-        """Returns (column, card row or None) under the screen cell, or None."""
-        for x0, x1, y0, y1, ci, row in reversed(self.hits):
-            if x0 <= x < x1 and y0 <= y < y1:
-                return ci, row
-        return None
+    def notify(self, text: str) -> None:
+        """Says `text` on the status line, and tells `on_notify` when a frontend has set it. Core code reports through this,
+        so a frontend can show the message its own way."""
+        self.msg = text
+        if text and self.on_notify:
+            self.on_notify(text)
 
     def matches(self, card: conf.Card) -> bool:
         """Whether `card` passes the search (every word in its key, summary or assignee, ignoring case) and the filters
