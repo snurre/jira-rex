@@ -7,7 +7,7 @@ import time
 from collections.abc import Callable, Iterable
 from typing import TYPE_CHECKING, Any, Literal, TypeVar, overload
 
-from . import images, keymap, mainloop, measure, paint, rexio
+from . import images, keymap, measure, paint
 
 if TYPE_CHECKING:
     from . import workboard
@@ -20,16 +20,9 @@ LIVE_BOARD: list = []  # the board on show, for the idle work while a popup is o
 
 
 def idle_work(board: "workboard.Board") -> None:
-    """What the board does while it waits for a key, also behind a popup: applies the writes and agent states that
-    finished, starts a refresh when one is due, looks at the agent sessions and reports its state to Rex. A refresh that
-    lands while a popup is open waits until the popup closes, because the popup may hold cards that it would replace."""
-    board.apply_finished()
-    if board.agents_pending is not None:
-        board.agents, board.agents_pending = board.agents_pending, None
-    if mainloop.due_for_refresh(board, time.time()):
-        board.start_fetch(board.msg, keep=True)
-    rexio.start_agent_look(board, time.time())
-    rexio.report_status(*rexio.board_status(board))
+    """What the board does while it waits for a key, also behind a popup (see Board.tick). A refresh that lands while a
+    popup is open waits until the popup closes."""
+    board.tick(time.time(), popup_open=True)
 
 
 def read_key(screen: curses.window, wide: bool = True) -> str | int:

@@ -413,5 +413,30 @@ def test_notify_sets_the_status_line_and_tells_a_frontend_that_listens():
     assert b.msg == "" and heard == ["Moved A-1"]
 
 
+def test_tick_applies_a_landed_refresh_but_leaves_it_alone_behind_a_popup():
+    b = board([card("A-1", "To Do")])
+    b.snapshot = json.dumps(b.cards)
+    b.pending = ("ok", refresh_result([card("A-1", "To Do"), card("A-2", "To Do")]))
+    with mock.patch.object(jb, "start_agent_look", lambda *a: None), mock.patch.object(jb, "report_status", lambda *a: None):
+        assert not b.tick(100.0, popup_open=True) and len(b.cards) == 1 and b.pending is not None
+        assert b.tick(100.0) and len(b.cards) == 2 and b.pending is None
+
+
+def test_tick_starts_the_refresh_that_is_due_and_adopts_the_agent_states():
+    b = board([card("A-1", "To Do")])
+    b.query, b.fetched, b.agents_pending = "q", 100.0, {"A-1": "working"}
+    started = []
+    with (
+        mock.patch.object(jb, "REFRESH", 60),
+        mock.patch.object(jb, "start_agent_look", lambda *a: None),
+        mock.patch.object(jb, "report_status", lambda *a: None),
+        mock.patch.object(b, "start_fetch", lambda *a, **k: started.append(a)),
+    ):
+        b.tick(150.0, popup_open=True)
+        assert started == [] and b.agents == {"A-1": "working"}
+        b.tick(161.0, popup_open=True)
+    assert len(started) == 1
+
+
 if __name__ == "__main__":
     run(globals())

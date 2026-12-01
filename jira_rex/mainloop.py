@@ -86,7 +86,7 @@ def handle_request(
     data is older than OPEN_REFRESH seconds; "select" selects a card (after the first refresh, when it is not loaded yet),
     "open" opens a ticket in the details view, also one that is not on the board, and "new" starts a new ticket. Returns
     the board on show."""
-    if request.get("shown") and due_for_refresh(board, time.time(), conf.OPEN_REFRESH):
+    if request.get("shown") and workboard.due_for_refresh(board, time.time(), conf.OPEN_REFRESH):
         board.start_fetch(board.msg, keep=True)
     key = str(request.get("open") or request.get("select") or "").upper()
     if key and not adf.TICKET_KEY.fullmatch(key):
@@ -112,15 +112,6 @@ def should_draw(dirty: bool, board: "workboard.Board", now: float, drawn_at: flo
     """Whether the main loop draws this time: after a change (`dirty`), while something moves, and once a second for the
     age of the data. Drawing 7 times a second with nothing to show costs time on a large board."""
     return dirty or animating(board) or now - drawn_at >= 1.0 or (paint.hover_resting(board, now) and not board.view.hover_drawn)
-
-
-def due_for_refresh(board: "workboard.Board", now: float, after: int | None = None) -> bool:
-    """Whether the board on show should refresh by itself: `after` seconds (REFRESH by default) after its last refresh or
-    try. Never when REFRESH is 0."""
-    wait = conf.REFRESH if after is None else after
-    return bool(
-        conf.REFRESH and wait and board.query and board.fetched and not board.worker and now - max(board.fetched, board.tried) >= wait
-    )
 
 
 TicketHandler = Callable[[curses.window, "workboard.Board", conf.Card, list[conf.Card], int], None]
@@ -386,8 +377,7 @@ def run(screen: curses.window) -> None:
             navigate.start_board_list()
             dirty = True
             continue
-        dirty |= board.poll()
-        rexio.report_status(*rexio.board_status(board))
+        dirty |= board.tick(time.time())
         if board.failed:
             board.failed = False
             auth = jira.auth_kind(board.msg) or jira.check_login()
@@ -398,9 +388,6 @@ def run(screen: curses.window) -> None:
             dirty = True
             continue
         if keypress == -1:
-            if due_for_refresh(board, time.time()):
-                board.start_fetch(board.msg, keep=True)
-            rexio.start_agent_look(board, time.time())
             request = cache.take_request()
             if request:
                 board = handle_request(screen, board, boards, request)

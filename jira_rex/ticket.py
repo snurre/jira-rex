@@ -1,9 +1,12 @@
-"""A ticket as plain data, for a details view: what the ticket holds, not how a frontend draws it."""
+"""A ticket as plain data, for a details view: what the ticket holds, not how a frontend draws it. Also the loading of the
+tickets and web previews that a details view shows."""
 
+import concurrent.futures
+import time
 from dataclasses import dataclass, field
 from typing import Any
 
-from . import adf
+from . import adf, cache, conf, jira, measure, reads, webpreviews
 
 
 def person_name(value: dict[str, Any] | None) -> str:
@@ -129,3 +132,123 @@ def of_issue(issue: dict[str, Any]) -> Ticket:
         comments=comments,
         comment_total=comment.get("total", len(comments)),
     )
+
+
+class Tickets:
+    """The tickets of one details popup. A ticket shows at once from the cache when it was opened before, and loads in
+    the background once per popup to bring it up to date. Results arrive in `arrived`, which `apply` takes in the main
+    loop, so the popup never waits for Jira."""
+
+    def __init__(self, email: str) -> None:
+        self.email = email
+        self.issues = {}  # key: issue
+        self.fetched = {}  # key: when the issue on show was fetched
+        self.errors = {}  # key: why the last load failed
+        self.loading = set()
+        self.loaded = set()  # loaded during this popup, so not loaded again
+        self.arrived = {}
+        self.links_loading = set()  # tickets whose web links are still loading; the ticket itself shows before they arrive
+        self.links_arrived = {}  # key: its web links, or None when they could not load
+        self.previews = {}  # url: the data of its web preview (see load_preview); the saved copy shows until the load ends
+        self.previews_loaded = set()  # loaded during this popup, so not loaded again
+        self.preview_errors = {}
+        self.preview_loading = set()
+        self.previews_arrived = {}
+
+    def open_preview(self, url: str) -> None:
+        """Shows the saved web preview of `url` at once, and loads it in the background, once per popup."""
+        if url not in self.previews:
+            saved = cache.read_preview(url)
+            if saved:
+                self.previews[url] = saved
+        if url in self.previews_loaded or url in self.preview_loading or url in self.preview_errors:
+            return
+        self.preview_loading.add(url)
+
+        def work() -> None:
+            try:
+                preview = webpreviews.load_preview(self.email or jira.my_email(), url)
+                cache.write_preview(url, preview)
+                self.previews_arrived[url] = ("ok", preview)
+            except Exception as e:
+                self.previews_arrived[url] = ("err", str(e))
+
+        conf.background(work)
+
+    def open(self, key: str) -> None:
+        """Shows `key` from the cache if it is there, and loads it in the background unless this popup did already."""
+        if key not in self.issues:
+            saved = cache.read_ticket(key)
+            if saved:
+                self.issues[key], self.fetched[key] = saved
+        if key not in self.loading and key not in self.loaded:
+            self.loading.add(key)
+            self.links_loading.add(key)
+            self.errors.pop(key, None)
+
+            saved_id = str((self.issues.get(key) or {}).get("id") or "")
+
+            def work() -> None:
+                with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+                    remote = pool.submit(reads.fetch_remote_links, self.email or jira.my_email(), key)  # needs only the key
+                    try:
+                        issue = reads.load_issue(key, self.email, saved_id)
+                    except Exception as e:
+                        self.arrived[key] = ("err", str(e))
+                        self.links_arrived[key] = None
+                        return
+                    cache.write_ticket(key, issue)  # here, not in apply: a popup closed before the load ends still caches it
+                    self.arrived[key] = ("ok", issue)
+                    try:
+                        links = remote.result()
+                    except Exception:  # no API token, or Jira refused: the ticket stays as it is
+                        self.links_arrived[key] = None
+                        return
+                cache.write_ticket(key, {**issue, "remotelinks": links})
+                self.links_arrived[key] = links
+
+            conf.background(work)
+
+    def reload(self, key: str) -> None:
+        """Loads `key` again, for example after a subtask was added to it."""
+        self.loaded.discard(key)
+        self.open(key)
+
+    def apply(self) -> list[str]:
+        """Takes the loads that finished. Returns the ticket keys that failed."""
+        for url in list(self.previews_arrived):
+            kind, value = self.previews_arrived.pop(url)
+            self.preview_loading.discard(url)
+            if kind == "ok":
+                self.previews[url] = value
+                self.previews_loaded.add(url)
+            elif url in self.previews:  # the saved copy stays on show
+                self.previews_loaded.add(url)
+            else:
+                self.preview_errors[url] = value
+        failed = []
+        for key in list(self.arrived):
+            kind, value = self.arrived.pop(key)
+            self.loading.discard(key)
+            self.loaded.add(key)
+            if kind == "ok":
+                saved_links = (self.issues.get(key) or {}).get("remotelinks")  # kept until the new ones arrive
+                self.issues[key] = value if saved_links is None else {**value, "remotelinks": saved_links}
+                self.fetched[key] = time.time()
+            else:
+                self.errors[key] = value
+                failed.append(key)
+        for key in list(self.links_arrived):
+            links = self.links_arrived.pop(key)
+            self.links_loading.discard(key)
+            if links is not None and key in self.issues:
+                self.issues[key] = {**self.issues[key], "remotelinks": links}
+        return failed
+
+    def status(self, key: str) -> str:
+        """The bottom line's note about `key`: how old the copy on show is while it refreshes, or why it failed."""
+        if key in self.errors:
+            return f"refresh failed: {self.errors[key]}" if key in self.issues else ""
+        if key in self.loading and key in self.issues:
+            return f"saved {measure.age(time.time() - self.fetched[key])} ago · refreshing…"
+        return ""

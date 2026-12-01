@@ -10,7 +10,7 @@ from collections.abc import Callable, Collection
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, NamedTuple
 
-from . import cache, conf, jira, reads
+from . import cache, conf, jira, reads, rexio
 
 
 class Column(NamedTuple):
@@ -76,6 +76,15 @@ def days_left(end: str, today: datetime.date | None = None) -> int | None:
         return (datetime.date.fromisoformat(end) - (today or datetime.date.today())).days
     except ValueError:
         return None
+
+
+def due_for_refresh(board: "Board", now: float, after: int | None = None) -> bool:
+    """Whether the board on show should refresh by itself: `after` seconds (REFRESH by default) after its last refresh or
+    try. Never when REFRESH is 0."""
+    wait = conf.REFRESH if after is None else after
+    return bool(
+        conf.REFRESH and wait and board.query and board.fetched and not board.worker and now - max(board.fetched, board.tried) >= wait
+    )
 
 
 class TerminalView:
@@ -349,6 +358,25 @@ class Board:
         self.save_cache()
         self.start_avatars()
         return True
+
+    def tick(self, now: float, popup_open: bool = False) -> bool:
+        """What a board does by itself, for a frontend to call every few hundred milliseconds: applies the finished writes,
+        refreshes and agent states, starts a refresh when one is due, looks at the agent sessions and reports its state to
+        Rex. `now` is the wall-clock time. Returns whether something changed that the frontend should draw.
+
+        With `popup_open`, a refresh that landed waits until the popup closes, because the popup may hold cards that it
+        would replace."""
+        if popup_open:
+            changed = self.apply_finished()
+            if self.agents_pending is not None:
+                self.agents, self.agents_pending = self.agents_pending, None
+        else:
+            changed = self.poll()
+        if due_for_refresh(self, now):
+            self.start_fetch(self.msg, keep=True)
+        rexio.start_agent_look(self, now)
+        rexio.report_status(*rexio.board_status(self))
+        return changed
 
     def save_cache(self) -> None:
         self.saved = json.dumps(self.cards)

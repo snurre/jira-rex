@@ -93,7 +93,7 @@ A test checks that every command has keys, that no key runs two commands, and th
 ### Threads and state
 
 - A step that must wait for Jira before it can ask the next question runs through `wait_for()`: the work runs in the background, a spinner turns on the status line, and Esc stops waiting. Never call Jira on the main thread without it.
-- Popups wait for keys with `read_key()`, which does the board's `idle_work()` every `IDLE_MS` (writes and agent states that finished, a refresh when one is due, the Rex status). A refresh that lands behind a popup waits until it closes, because the popup may hold cards that it would replace. Use `read_key()` in every new popup.
+- Popups wait for keys with `read_key()`, which calls `Board.tick(now, popup_open=True)` through `idle_work()` every `IDLE_MS` (it applies the writes and agent states that finished, starts a refresh when one is due, and reports the Rex status). A refresh that lands behind a popup waits until it closes, because the popup may hold cards that it would replace. Use `read_key()` in every new popup.
 - `start_fetch(note, keep=True)` keeps a change's message after the refresh; without `keep`, the refresh clears its own note when it lands. A change asks for its refresh with `refresh_soon()`, which starts it `REFRESH_DEBOUNCE` seconds after the last request (and after a running refresh ends), so changes in a row cause one refresh; `poll()` starts it. The key `r`, the timer (`due_for_refresh()`), a login and a switch of board call `start_fetch()` at once. `board.error` holds the last refresh error apart from `msg`, for `needed_logins()` and the Rex status.
 - A key that changes Jira checks `board.busy` in `ticket_action()` before it asks anything, so the user's typing is never thrown away.
 - Background work runs in daemon threads started with `background()`. A thread only hands over its result: a refresh in `Board.pending`, a move, assignment or other write in `Board.finished`, a ticket in `Tickets.arrived`, a web preview in `Tickets.previews_arrived`, the agent states in `Board.agents_pending`. The main loop applies them (`Board.poll()`, `Board.apply_finished()`, `Tickets.apply()`). Do not change UI state from a thread.
@@ -143,9 +143,9 @@ The core modules:
 | `webpreviews` | The data of web previews (`load_preview()`): Confluence pages through the REST API, and GitHub pull requests through `gh`, and the plain facts of a pull request (`pull_state()`, `pull_health()`, `checks_text()`). |
 | `cache` | Files in the cache folder, the board lock, pruning and clearing, downloaded attachments (`download_attachment()`), and the saved list of project keys (`load_project_keys()`). |
 | `adf` | Ticket text: ADF to blocks (`parse()`, `Block`), which a frontend lays out itself, and `layout()` / `adf_lines()`, which wrap the blocks to a width as lines of (text, style) spans. Also links and ticket keys. A style is a list of names, such as "lozenge green", that the view turns into colours. |
-| `ticket` | A ticket as plain data (`of_issue()`, `Ticket`): the facts, description blocks, subtasks, links, pull requests, attachments and comments of an issue, with no wrapping or colours. |
+| `ticket` | A ticket as plain data (`of_issue()`, `Ticket`): the facts, description blocks, subtasks, links, pull requests, attachments and comments of an issue, with no wrapping or colours. Also `Tickets`, which loads tickets and web previews in the background, shows the saved copy at once, and hands each result over in `arrived` for `apply()`. |
 | `rexio` | Status reports to Rex, the `rex` command, sessions, and the agent states on cards. |
-| `workboard` | The `Board` class: cards, columns (`Column`: title, statuses, cards), the cursor (`ci`, `row`), `notify()` for the status line (a frontend may set `on_notify`), `TerminalView` (`board.view`: scroll, drawn hit areas and the mouse, which only the curses frontend uses), filters (`filter_menu()`, `set_facet()`), the overlay of changes in flight, and what the copy menu offers (`copy_choices()`, `branch_name()`). |
+| `workboard` | The `Board` class: cards, columns (`Column`: title, statuses, cards), the cursor (`ci`, `row`), `tick()`, which a frontend calls every few hundred milliseconds to apply finished work, refresh when due, look at the agents and report to Rex, `notify()` for the status line (a frontend may set `on_notify`), `TerminalView` (`board.view`: scroll, drawn hit areas and the mouse, which only the curses frontend uses), filters (`filter_menu()`, `set_facet()`), the overlay of changes in flight, and what the copy menu offers (`copy_choices()`, `branch_name()`). |
 | `commands` | The commands a user can run, with their flags (`COMMANDS`, `BY_NAME`). A frontend binds its own keys or menu entries to the names. It imports nothing else of the package. |
 | `changes` | The changes to tickets, with no screen: `change_in_background()`, `transition()`, `assign()`, `rank()`, `undo()`, the labels, priority, comment and link changes, the rows of the assignee, label and link pickers, the rules of a status move (`neighbour_steps()`, `permitted_moves()`, `common_statuses()`), and the steps of a new ticket (`new_draft()`, `finish_created()`, `note_created()`). A frontend asks the user, then calls one of these. |
 
@@ -156,9 +156,9 @@ The view modules:
 | `agents` | The coding agents that `i` starts. |
 | `images` | The kitty graphics protocol and round avatars. |
 | `paint` | Drawing the board and cards, colours, labels and the card preview. |
-| `popups` | `list_popup()`, `pick_person()`, `ask()`, help, `read_key()` and `idle_work()`. |
+| `popups` | `list_popup()`, `pick_person()`, `ask()`, help, `read_key()` and `idle_work()` (which calls `Board.tick()`). |
 | `previews` | The lines of the previews of tickets, Confluence pages and pull requests, and the setup steps they offer. |
-| `details` | The ticket details view (`Tickets`, `show_details()`), and `ticket_lines()`, which draws a `ticket.Ticket` as wrapped lines. |
+| `details` | The ticket details view (`show_details()`), and `ticket_lines()`, which draws a `ticket.Ticket` as wrapped lines. |
 | `attachments` | Viewing an attachment: images through `images`, Markdown and text as styled lines (`markdown_lines()`). |
 | `actions` | The keys that change a ticket: what they ask (pickers, text boxes, the editor). The change itself is a call to `changes`. `wait_for()`. |
 | `onboarding` | Installs and logins (`needed_logins()`, `setup_step()`). |
