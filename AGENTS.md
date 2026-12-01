@@ -66,7 +66,9 @@ To add an option, change all of these:
 3. The variable list in the package docstring, `jira_rex/__init__.py`.
 4. The options table in `README.md`.
 
-The login state is one per run: the email, site, account ID and token are cached in `jira`, so one process serves one Jira account.
+### Scope
+
+One Jira account per run and one list of projects per run (`conf.PROJECTS`) are by design. The email, site, account ID and token are cached in `jira` for the run. A frontend that wants more starts more processes.
 
 ### Keys
 
@@ -182,7 +184,7 @@ The view modules:
 | `ticketkeys` | The keys that act on a ticket, the same on the board and in the details view (`ticket_action()`, `TICKET_HANDLERS`). |
 | `mainloop` | Key dispatch for the board (`handle_key()`), the mouse, the main loop (`run()`) and `main()`. |
 
-No module imports another in a circle, and a test checks it. The view modules stack as `measure`, `term` and `keymap`; `textlayout`; `popups`, `previews` and `onboarding`; `agents`; `paint`; `actions`; `attachments`, `navigate` and `ticketkeys`; `details`; and `mainloop` on top. A new import must point down that list.
+No module imports another in a circle, and a test checks it. The view modules stack as `images`, `keymap`, `measure` and `rexio`; `term` and `textlayout`; `onboarding`, `popups` and `previews`; `agents`; `paint`; `actions`; `attachments`, `navigate` and `ticketkeys`; `details`; and `mainloop` on top. A new import must point down that list. `rexio` is an integration, not a view: it uses the core, and the core does not use it.
 
 A module uses another module's names as `module.name`, never with `from .module import name`. Then a test that replaces a name, and any code that changes a setting, reach every module. A module must not use another module's names while it is imported, except `conf`, `system` and `commands`, which import nothing else of the package.
 
