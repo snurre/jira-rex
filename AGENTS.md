@@ -166,7 +166,7 @@ The view modules:
 | `textlayout` | Text wrapped to a width: `wrap_spans()`, `layout()` (blocks to lines), `adf_lines()`, tables. |
 | `paint` | Drawing the board and cards, and the card preview. |
 | `popups` | `list_popup()`, `pick_person()`, `ask()`, help, `read_key()` and `idle_work()` (which calls `Board.tick()`). |
-| `previews` | The lines of the previews of tickets, Confluence pages and pull requests. |
+| `previews` | The lines of the hover previews of tickets, Confluence pages and pull requests, wrapped to a width. The data is in `previewdata`. |
 | `details` | The ticket details view (`show_details()`), `ticket_lines()`, which draws a `ticket.Ticket` as wrapped lines, and `offer_fix()`, which offers the setup step that a failed preview needs. |
 | `attachments` | Viewing an attachment: images through `images`, Markdown and text as styled lines (`markdown_lines()`). |
 | `actions` | The keys that change a ticket: what they ask (pickers, text boxes, the editor). The change itself is a call to `changes`. `wait_for()`. |
