@@ -7,7 +7,7 @@ import time
 from collections.abc import Callable, Iterable
 from typing import TYPE_CHECKING, Any, Literal, TypeVar, overload
 
-from . import images, keymap, measure, paint
+from . import images, keymap, measure, term
 
 if TYPE_CHECKING:
     from . import workboard
@@ -107,16 +107,16 @@ def list_popup(
             win = popup(h, w, ph, pw, y0, x0)
             win.box()
             count = f" {len(shown)}/{len(options)}" if query else ""
-            paint.put(win, 0, 2, frame_title(f"{title}{count}", pw))
-            paint.put(win, 1, 2, measure.clip_end("> " + query, pw - 4))
+            term.put(win, 0, 2, frame_title(f"{title}{count}", pw))
+            term.put(win, 1, 2, measure.clip_end("> " + query, pw - 4))
             rule(win, 2, pw)
             for n, row in enumerate(rows[top : top + page]):
-                paint.put(win, 3 + n, 2, measure.fit(row, pw - 4), curses.A_REVERSE if top + n == idx else 0)
+                term.put(win, 3 + n, 2, measure.fit(row, pw - 4), curses.A_REVERSE if top + n == idx else 0)
             if not rows:
-                paint.put(win, 3, 2, "no match", curses.A_DIM)
-            paint.put(win, ph - 2, 2, hint[: pw - 4], curses.A_DIM)
+                term.put(win, 3, 2, "no match", curses.A_DIM)
+            term.put(win, ph - 2, 2, hint[: pw - 4], curses.A_DIM)
             win.move(1, min(4 + measure.text_width(query), pw - 2))
-            paint.show(win)
+            term.show(win)
             keypress = read_key(screen)
             if keypress in ("\n", "\r"):
                 if multi:
@@ -231,8 +231,8 @@ def pick_person(
             screen.touchwin()
             win = popup(h, w, ph, pw, y0, x0)
             win.box()
-            paint.put(win, 0, 2, frame_title(title, pw))
-            paint.put(win, 1, 2, measure.clip_end("> " + query, pw - 4))
+            term.put(win, 0, 2, frame_title(title, pw))
+            term.put(win, 1, 2, measure.clip_end("> " + query, pw - 4))
             rule(win, 2, pw)
             text_x = 2 + AVATAR_COLS + 1
             visible = shown[top : top + per]
@@ -240,13 +240,13 @@ def pick_person(
                 y = 3 + n * PERSON_STRIDE
                 attr = curses.A_REVERSE if top + n == idx else 0
                 for row in range(PERSON_ROWS):
-                    paint.put(win, y + row, 1, " " * (pw - 2), attr)
+                    term.put(win, y + row, 1, " " * (pw - 2), attr)
                 room = pw - text_x - 2
-                paint.put(win, y, text_x, measure.clip(e["name"], room), attr | curses.A_BOLD)
+                term.put(win, y, text_x, measure.clip(e["name"], room), attr | curses.A_BOLD)
                 for row, line in enumerate(filter(None, (e.get("email"), e.get("detail"))), 1):
-                    paint.put(win, y + row, text_x, measure.clip(line, room), attr | curses.A_DIM)
+                    term.put(win, y + row, text_x, measure.clip(line, room), attr | curses.A_DIM)
             win.move(1, min(4 + measure.text_width(query), pw - 2))
-            paint.show(screen, win)
+            term.show(screen, win)
             if images.KITTY:
                 images.kitty_clear()
                 for n, e in enumerate(visible):
@@ -305,12 +305,12 @@ def ask(screen: curses.window, title: str, initial: str = "") -> str | None:
             pw = min(max(70, len(title) + 6), w - 2)
             win = popup(h, w, 5, pw, (h - 5) // 2, (w - pw) // 2)
             win.box()
-            paint.put(win, 0, 2, frame_title(title, pw))
+            term.put(win, 0, 2, frame_title(title, pw))
             shown = measure.clip_end(text, pw - 6)
-            paint.put(win, 2, 2, "> " + shown)
-            paint.put(win, 3, 2, "enter send · esc cancel", curses.A_DIM)
+            term.put(win, 2, 2, "> " + shown)
+            term.put(win, 3, 2, "enter send · esc cancel", curses.A_DIM)
             win.move(2, 4 + measure.text_width(shown))
-            paint.show(win)
+            term.show(win)
             keypress = read_key(screen)
             if keypress in ("\n", "\r"):
                 return text.strip()
@@ -354,18 +354,18 @@ def show_help(screen: curses.window, keys: list[tuple[str, str]] | None = None) 
         top = max(0, min(top, tallest - page))
         win = popup(h, w, height, width, (h - height) // 2, (w - width) // 2)
         win.box()
-        paint.put(win, 0, 2, " Keys ")
+        term.put(win, 0, 2, " Keys ")
         for g, rows in enumerate(groups):
             x = 2 + g * column
             for n, (shortcut, text) in enumerate(rows[top : top + page]):
                 if shortcut:
-                    paint.put(win, 1 + n, x, shortcut, curses.A_BOLD)
-                    paint.put(win, 1 + n, x + label, text[: max(width - x - label - 2, 0)])
+                    term.put(win, 1 + n, x, shortcut, curses.A_BOLD)
+                    term.put(win, 1 + n, x + label, text[: max(width - x - label - 2, 0)])
                 else:
-                    paint.put(win, 1 + n, x, text[: width - x - 2], curses.A_UNDERLINE)
+                    term.put(win, 1 + n, x, text[: width - x - 2], curses.A_UNDERLINE)
         scrolls = tallest > page
-        paint.put(win, height - 2, 2, ("j/k scroll · any other key closes" if scrolls else "any key closes")[: width - 4], curses.A_DIM)
-        paint.show(win)
+        term.put(win, height - 2, 2, ("j/k scroll · any other key closes" if scrolls else "any key closes")[: width - 4], curses.A_DIM)
+        term.show(win)
         keypress = read_key(screen, wide=False)
         if scrolls and keypress in (ord("j"), curses.KEY_DOWN, ord("k"), curses.KEY_UP):
             top += 1 if keypress in (ord("j"), curses.KEY_DOWN) else -1
@@ -390,12 +390,12 @@ def preview_window(title: str, rows: list[tuple[str, str] | list[tuple[str, str]
     ty = y + 1 if y + 1 + tall <= h else max(y - tall, 0)
     tip = popup(h, w, tall, wide, ty, max(min(x - 2, w - wide), 0))
     tip.box()
-    paint.put(tip, 0, 2, frame_title(title, wide), curses.A_BOLD)
+    term.put(tip, 0, 2, frame_title(title, wide), curses.A_BOLD)
     for n, row in enumerate(rows[: tall - 2]):
         x = 2
         for text, style in row if isinstance(row, list) else [row]:  # a row is one (text, style) or a list of spans
             shown = measure.clip(text, width + 2 - x)
-            paint.put(tip, 1 + n, x, shown, paint.style_attr(style))
+            term.put(tip, 1 + n, x, shown, term.style_attr(style))
             x += measure.text_width(shown)
     return tip
 

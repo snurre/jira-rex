@@ -9,7 +9,7 @@ import time
 from collections.abc import Callable
 from typing import Any, TypeVar
 
-from . import changes, conf, images, paint, popups, reads, rexio, system, workboard
+from . import changes, conf, images, paint, popups, reads, rexio, system, term, workboard
 
 T = TypeVar("T")
 
@@ -69,7 +69,7 @@ def wait_for(screen: curses.window, board: "workboard.Board", note: str, work: C
         screen.timeout(100)
         try:
             while not result:
-                board.msg = f"{paint.spinner(time.monotonic())} {note}"
+                board.msg = f"{term.spinner(time.monotonic())} {note}"
                 paint.draw(screen, board)
                 if screen.getch() == 27 and popups.read_mouse(screen) is None:
                     raise RuntimeError("cancelled")
@@ -200,7 +200,7 @@ def edit_text(screen: curses.window, board: "workboard.Board", name: str, text: 
         f.write(text + "\n")
     try:
         editor = os.environ.get("VISUAL") or os.environ.get("EDITOR") or system.default_editor()
-        with paint.outside_curses(screen):
+        with term.outside_curses(screen):
             try:
                 subprocess.run([*shlex.split(editor), f.name], check=False)
             except (OSError, ValueError) as e:
@@ -307,7 +307,7 @@ def search_board(screen: curses.window, board: "workboard.Board") -> None:
             paint.draw(screen, board, flush=False)
             h, w = screen.getmaxyx()
             screen.move(h - 2, min(len(board.msg), w - 1))
-            paint.show(screen)
+            term.show(screen)
             screen.timeout(-1)
             keypress = popups.read_key(screen)
             if keypress in ("\n", "\r"):

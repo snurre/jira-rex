@@ -668,3 +668,11 @@ def copy_choices(card: conf.Card) -> list[tuple[str, str]]:
         ("Branch name", branch_name(card)),
         ("Markdown link", f"[{card['key']}: {card['summary']}]({url})"),
     ]
+
+
+def card_for(board: "Board", key: str, issue: dict[str, Any] | None) -> conf.Card:
+    """The card of ticket `key` for the keys of the details view: the board's own card when the board shows the ticket,
+    so a change shows on the board too, else a card made from the loaded issue."""
+    return next((c for c in board.cards if c["key"] == key), None) or reads.to_card(
+        {"key": key, "flagged": (issue or {}).get("flagged"), "fields": (issue or {}).get("fields") or {}}
+    )

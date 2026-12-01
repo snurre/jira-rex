@@ -7,7 +7,7 @@ import struct
 import subprocess
 from typing import TYPE_CHECKING, Any
 
-from . import actions, adf, cache, images, jira, measure, paint, popups, system
+from . import actions, adf, cache, images, jira, measure, paint, popups, system, term
 
 if TYPE_CHECKING:
     from . import workboard
@@ -203,7 +203,7 @@ def show_attachment(screen: curses.window, board: "workboard.Board", attachment:
             win = popups.popup(h, w, ph, pw, y0, x0)
             win.erase()
             win.box()
-            paint.put(win, 0, 2, popups.frame_title(name, pw), curses.A_BOLD)
+            term.put(win, 0, 2, popups.frame_title(name, pw), curses.A_BOLD)
             page = ph - 2
             if kind == "text":
                 lines = markdown_lines(content, pw - 4)
@@ -211,14 +211,14 @@ def show_attachment(screen: curses.window, board: "workboard.Board", attachment:
                 for n, line in enumerate(lines[top : top + page]):
                     x = 2
                     for text, style in line:
-                        paint.put(win, 1 + n, x, text, paint.style_attr(style))
+                        term.put(win, 1 + n, x, text, term.style_attr(style))
                         x += measure.text_width(text)
                 more = f" {top + 1}-{min(top + page, len(lines))} of {len(lines)} " if len(lines) > page else ""
             else:
                 lines, more = [], ""
             hint = f" o open in the browser · q close {more}"
-            paint.put(win, ph - 1, 2, measure.clip(hint, pw - 4), curses.A_DIM)
-            paint.show(win)
+            term.put(win, ph - 1, 2, measure.clip(hint, pw - 4), curses.A_DIM)
+            term.show(win)
             if kind == "image":
                 cols, rows = fit_image(*png_size(content), pw - 4, ph - 2)
                 images.kitty_place(content, y0 + 1 + (ph - 2 - rows) // 2, x0 + 2 + (pw - 4 - cols) // 2, (cols, rows))

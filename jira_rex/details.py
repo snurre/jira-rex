@@ -2,7 +2,7 @@
 
 import curses
 import time
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from . import (
     actions,
@@ -12,18 +12,18 @@ from . import (
     conf,
     jira,
     keymap,
-    mainloop,
+    logins,
     measure,
+    onboarding,
     paint,
     popups,
     previews,
-    reads,
+    term,
     ticket,
+    ticketkeys,
     webpreviews,
+    workboard,
 )
-
-if TYPE_CHECKING:
-    from . import workboard
 
 Selection = tuple[tuple[int, int], tuple[int, int]]  # two (line, column) points
 
@@ -50,23 +50,23 @@ def detail_lines(issue: dict[str, Any], width: int) -> list["adf.Line"]:
 
 def ticket_lines(item: "ticket.Ticket", width: int) -> list["adf.Line"]:
     """The lines of the details view for a ticket, wrapped to `width`."""
-    glyph, type_color = paint.TYPES.get(item.type, ("•", 0))
+    glyph, type_color = term.TYPES.get(item.type, ("•", 0))
     if conf.ICONS == "ascii":
         glyph = item.type[:1].upper() or "•"
-    head = [(glyph, f"bold {paint.COLOR_NAMES[type_color]}".strip()), (" ", ""), (item.key, "bold"), (f"  {item.type}  ", "dim")]
-    head.append(paint.status_lozenge(item.status))
+    head = [(glyph, f"bold {term.COLOR_NAMES[type_color]}".strip()), (" ", ""), (item.key, "bold"), (f"  {item.type}  ", "dim")]
+    head.append(term.status_lozenge(item.status))
     if item.priority:
-        symbol, prio_color = paint.PRIORITIES.get(item.priority, ("", 0))
-        head += [("  ", ""), (f"{symbol} {item.priority}".strip(), paint.COLOR_NAMES[prio_color])]
+        symbol, prio_color = term.PRIORITIES.get(item.priority, ("", 0))
+        head += [("  ", ""), (f"{symbol} {item.priority}".strip(), term.COLOR_NAMES[prio_color])]
     if item.flagged:
-        head += [("  ", ""), (f"{paint.FLAG} Flagged", "bold red")]
+        head += [("  ", ""), (f"{term.FLAG} Flagged", "bold red")]
     lines = [head, [], *adf.wrap_spans(adf.linked_spans(item.summary, "bold"), width), []]
 
     parent = item.parent
     facts = [
         ("Assignee", [(item.assignee, "bold")] if item.assignee else [("Unassigned", "dim")]),
         ("Reporter", [(item.reporter, "")] if item.reporter else []),
-        ("Labels", [span for label in item.labels for span in ((label, paint.label_style(label)), ("  ", ""))][:-1]),
+        ("Labels", [span for label in item.labels for span in ((label, term.label_style(label)), ("  ", ""))][:-1]),
         ("Parent", [adf.ticket_span(parent["key"], "bold"), ("  ", ""), (parent["summary"], "")] if parent else []),
         ("Created", [(item.created, ""), ("   updated ", "dim"), (item.updated, "")] if item.created else []),
     ]
@@ -80,20 +80,20 @@ def ticket_lines(item: "ticket.Ticket", width: int) -> list["adf.Line"]:
     if item.subtasks:
         lines += section(f"Subtasks ({len(item.subtasks)})", width)
         for task in item.subtasks:
-            icon, color = paint.STATUS_ICONS.get(task.category, paint.STATUS_ICONS["new"])
+            icon, color = term.STATUS_ICONS.get(task.category, term.STATUS_ICONS["new"])
             spans = [
                 adf.ticket_span(task.key, "bold"),
                 ("  ", ""),
                 (task.summary, "dim" if task.category == "done" else ""),
                 ("  ", ""),
             ]
-            lines += adf.wrap_spans([*spans, paint.status_lozenge(task.status)], width, [(icon + " ", color)], [("  ", "")])
+            lines += adf.wrap_spans([*spans, term.status_lozenge(task.status)], width, [(icon + " ", color)], [("  ", "")])
 
     if item.links:
         lines += section("Links", width)
         for link in item.links:
             spans = [(link.verb, "dim"), (" ", ""), adf.ticket_span(link.key, "bold"), ("  ", ""), (link.summary, ""), ("  ", "")]
-            lines += adf.wrap_spans([*spans, paint.status_lozenge(link.status)] if link.status else spans, width, rest=[("  ", "")])
+            lines += adf.wrap_spans([*spans, term.status_lozenge(link.status)] if link.status else spans, width, rest=[("  ", "")])
 
     if item.web_links:
         lines += section(f"Web links ({len(item.web_links)})", width)
@@ -127,14 +127,6 @@ def ticket_lines(item: "ticket.Ticket", width: int) -> list["adf.Line"]:
     if item.comment_total > len(item.comments):
         lines += [[], [(f"{item.comment_total - len(item.comments)} older comments are only in the browser", "dim")]]
     return lines
-
-
-def card_for(board: "workboard.Board", key: str, issue: dict[str, Any] | None) -> conf.Card:
-    """The card of ticket `key` for the keys of the details view: the board's own card when the board shows the ticket,
-    so a change shows on the board too, else a card made from the loaded issue."""
-    return next((c for c in board.cards if c["key"] == key), None) or reads.to_card(
-        {"key": key, "flagged": (issue or {}).get("flagged"), "fields": (issue or {}).get("fields") or {}}
-    )
 
 
 def pinned_rows(lines: list["adf.Line"], page: int) -> int:
@@ -205,7 +197,7 @@ def waiting_lines(tickets: "ticket.Tickets", key: str, now: float) -> list["adf.
             [],
             [("[ goes back · q closes", "dim")],
         ]
-    return [[(paint.spinner(now), "bold")]]
+    return [[(term.spinner(now), "bold")]]
 
 
 def details_tip(board: "workboard.Board", tickets: "ticket.Tickets", hover: tuple[str, int, int, float], h: int, w: int) -> curses.window:
@@ -218,13 +210,13 @@ def details_tip(board: "workboard.Board", tickets: "ticket.Tickets", hover: tupl
         tickets.open_preview(url)
         pull = webpreviews.preview_kind(url) == "pull"
         failed = tickets.preview_errors.get(url)
-        note = f"could not load: {failed}" if failed else paint.spinner(time.monotonic())
+        note = f"could not load: {failed}" if failed else term.spinner(time.monotonic())
         rows = (previews.pull_preview_lines if pull else previews.page_preview_lines)(
             tickets.previews.get(url), popups.preview_width(w), note
         )
         return popups.preview_window("GitHub" if pull else "Confluence", rows, x, y, h, w)
     tickets.open(link)  # shows the saved copy at once and brings it up to date, so a click opens it at once
-    note = f"could not load: {tickets.errors[link]}" if link in tickets.errors else paint.spinner(time.monotonic())
+    note = f"could not load: {tickets.errors[link]}" if link in tickets.errors else term.spinner(time.monotonic())
     return popups.preview_window(
         link, previews.preview_lines(previews.preview_card(board, tickets, link), popups.preview_width(w), note), x, y, h, w
     )
@@ -269,7 +261,7 @@ def show_details(screen: curses.window, board: "workboard.Board", ticket_key: st
                 del history[at]
                 at, note = at - 1, f"{key} failed: {tickets.errors[key]}"
         if len(tickets.preview_errors) > failed_previews:  # a preview just failed: offer the step that fixes it
-            previews.offer_fix(screen, board, tickets)
+            offer_fix(screen, board, tickets)
         key = history[at]
         h, w = screen.getmaxyx()
         ph, pw = max(h - 2, 5), max(min(w - 2, 100), 20)
@@ -292,34 +284,34 @@ def show_details(screen: curses.window, board: "workboard.Board", ticket_key: st
         win = popups.popup(h, w, ph, pw, y0, x0)
         win.box()
         position = f" {at + 1}/{len(history)}" if len(history) > 1 else ""
-        busy = f" {paint.spinner(time.monotonic())}" if (key in tickets.loading or key in tickets.links_loading) and issue else ""
-        paint.put(win, 0, 2, popups.frame_title(f"{key}{position}{busy}", pw), curses.A_BOLD)
+        busy = f" {term.spinner(time.monotonic())}" if (key in tickets.loading or key in tickets.links_loading) and issue else ""
+        term.put(win, 0, 2, popups.frame_title(f"{key}{position}{busy}", pw), curses.A_BOLD)
         selected = links[focus] if focus is not None else None
         hits = []
         for n, index in enumerate(rows):
             line = lines[index]
             if top and index == pin - 1:  # the blank line under the pinned title becomes a rule while the rest is scrolled
-                paint.put(win, 1 + n, 2, "─" * (pw - 4), curses.A_DIM)
+                term.put(win, 1 + n, 2, "─" * (pw - 4), curses.A_DIM)
             x = 2
             for text, style in line:
                 focused = selected is not None and selected[0] == index and selected[1] == x - 2
-                paint.put(win, 1 + n, x, text, paint.style_attr(style) | (curses.A_REVERSE if focused else 0))
+                term.put(win, 1 + n, x, text, term.style_attr(style) | (curses.A_REVERSE if focused else 0))
                 if adf.link_of(style):
                     hits.append((y0 + 1 + n, x0 + x, x0 + x + measure.text_width(text), adf.link_of(style)))
                 x += measure.text_width(text)
             span = selection_span(lines, selection, index)
             if span:
                 text = adf.plain(line)
-                paint.put(win, 1 + n, 2 + measure.text_width(text[: span[0]]), text[span[0] : span[1]], curses.A_REVERSE)
+                term.put(win, 1 + n, 2 + measure.text_width(text[: span[0]]), text[span[0] : span[1]], curses.A_REVERSE)
         more = f" {pin + top + 1 if top else 1}-{rows[-1] + 1} of {len(lines)} " if len(lines) > page else ""
         nav = ("[ back" if at else "", "] forward" if at < len(history) - 1 else "", "tab links", "? keys", "q close")
         hint = note or tickets.status(key) or "click a link to open it, drag to copy text"
-        paint.put(win, ph - 1, 2, f" {hint} · {' · '.join(x for x in nav if x)} {more}"[: pw - 4], curses.A_DIM)
+        term.put(win, ph - 1, 2, f" {hint} · {' · '.join(x for x in nav if x)} {more}"[: pw - 4], curses.A_DIM)
         windows = [win]
         resting = hover is not None and time.monotonic() - hover[3] >= conf.HOVER_DELAY
         if hover is not None and resting:
             windows.append(details_tip(board, tickets, hover, h, w))
-        paint.show(*windows)
+        term.show(*windows)
         if hover is not None and not resting:  # wake up when the preview is due
             screen.timeout(max(1, min(conf.POLL_MS, int((conf.HOVER_DELAY - (time.monotonic() - hover[3])) * 1000) + 1)))
         else:
@@ -367,7 +359,9 @@ def show_details(screen: curses.window, board: "workboard.Board", ticket_key: st
             note = f"{key} is still loading"
         elif keypress in keymap.TICKET_KEYS:
             before = board.msg
-            mainloop.ticket_action(screen, board, card_for(board, key, issue), [card_for(board, key, issue)], keypress)
+            ticketkeys.ticket_action(
+                screen, board, workboard.card_for(board, key, issue), [workboard.card_for(board, key, issue)], keypress
+            )
             note = board.msg if board.msg != before else ""  # a cancelled action says nothing, not the board's old message
             if keypress in keymap.CHANGING_KEYS:
                 if key in board.busy:
@@ -435,3 +429,37 @@ def show_details(screen: curses.window, board: "workboard.Board", ticket_key: st
     first = ticket_key
     if first in tickets.errors and first not in tickets.issues:
         board.msg = f"Loading {first} failed: {tickets.errors[first]}"
+
+
+OFFERED: set[str] = set()  # the setup steps a preview has offered in this run, so a "Not now" is not asked again
+
+
+def fix_for(error: str) -> str | None:
+    """The setup step (see LOGINS) that fixes a preview that failed with `error`, or None."""
+    if error in (webpreviews.GH_MISSING, webpreviews.GH_LOGGED_OUT):
+        return "gh"
+    return "token" if jira.auth_kind(error) == "token" else None
+
+
+def offer_fix(screen: curses.window, board: "workboard.Board", tickets: "ticket.Tickets") -> bool:
+    """Asks once per run to run the setup step that fixes a failed web preview, such as installing gh for pull
+    requests, and runs it on a yes. After it works, the failed previews load again. Returns whether it ran a step."""
+    for error in list(tickets.preview_errors.values()):
+        kind = fix_for(error)
+        if not kind or kind in OFFERED:
+            continue
+        OFFERED.add(kind)
+        if kind == "gh":
+            what, action = "Pull request previews need gh", logins.login_entry("gh")["name"][2:]
+            question = f"{what}. {'Log in now?' if error == webpreviews.GH_LOGGED_OUT else 'Install it now?'}"
+        else:
+            question, action = "Confluence previews need a Jira API token. Store one now?", logins.LOGINS["token"][0]
+        paint.draw(screen, board, flush=False)
+        if popups.pick(screen, question, [(action, "yes"), ("Not now", "no")]) != "yes":
+            return False
+        ok = onboarding.run_login(screen, kind)
+        board.msg = "Done" if ok else "The step did not finish"
+        if ok:
+            tickets.preview_errors.clear()  # load the failed previews again, now that the step worked
+        return ok
+    return False

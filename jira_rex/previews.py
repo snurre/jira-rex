@@ -1,12 +1,8 @@
 """Previews of tickets, Confluence pages and GitHub pull requests."""
 
-import curses
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
-from . import adf, conf, details, jira, logins, measure, onboarding, paint, popups, ticket, webpreviews
-
-if TYPE_CHECKING:
-    from . import workboard
+from . import adf, conf, measure, term, ticket, webpreviews, workboard
 
 
 def page_preview_lines(page: dict[str, Any] | None, width: int, note: str = "") -> list["adf.Span | adf.Line"]:
@@ -21,9 +17,6 @@ def page_preview_lines(page: dict[str, Any] | None, width: int, note: str = "") 
     if text:
         rows += [("", ""), *[(line, "") for line in text[:5]]] + ([("…", "dim")] if len(text) > 5 else [])
     return rows
-
-
-OFFERED: set[str] = set()  # the setup steps a preview has offered in this run, so a "Not now" is not asked again
 
 
 def wrap_text_lines(text: str, width: int) -> list[str]:
@@ -59,37 +52,6 @@ def pull_preview_lines(pull: dict[str, Any] | None, width: int, note: str = "") 
     return rows
 
 
-def fix_for(error: str) -> str | None:
-    """The setup step (see LOGINS) that fixes a preview that failed with `error`, or None."""
-    if error in (webpreviews.GH_MISSING, webpreviews.GH_LOGGED_OUT):
-        return "gh"
-    return "token" if jira.auth_kind(error) == "token" else None
-
-
-def offer_fix(screen: curses.window, board: "workboard.Board", tickets: "ticket.Tickets") -> bool:
-    """Asks once per run to run the setup step that fixes a failed web preview, such as installing gh for pull
-    requests, and runs it on a yes. After it works, the failed previews load again. Returns whether it ran a step."""
-    for error in list(tickets.preview_errors.values()):
-        kind = fix_for(error)
-        if not kind or kind in OFFERED:
-            continue
-        OFFERED.add(kind)
-        if kind == "gh":
-            what, action = "Pull request previews need gh", logins.login_entry("gh")["name"][2:]
-            question = f"{what}. {'Log in now?' if error == webpreviews.GH_LOGGED_OUT else 'Install it now?'}"
-        else:
-            question, action = "Confluence previews need a Jira API token. Store one now?", logins.LOGINS["token"][0]
-        paint.draw(screen, board, flush=False)
-        if popups.pick(screen, question, [(action, "yes"), ("Not now", "no")]) != "yes":
-            return False
-        ok = onboarding.run_login(screen, kind)
-        board.msg = "Done" if ok else "The step did not finish"
-        if ok:
-            tickets.preview_errors.clear()  # load the failed previews again, now that the step worked
-        return ok
-    return False
-
-
 def preview_lines(card: conf.Card | None, width: int, note: str = "") -> list["adf.Span | adf.Line"]:
     """The lines of a ticket's hover preview as (text, style): the key, type, status and priority, up to three lines of
     the summary and the assignee. With no card, the key's line is `note` alone, such as the throbber."""
@@ -108,7 +70,7 @@ def board_preview_lines(card: conf.Card, issue: dict[str, Any] | None, width: in
     description when the ticket is saved (`issue`)."""
     rows = preview_lines(card, width)
     if card.get("labels"):
-        rows.append([("Labels  ", "dim"), *paint.label_spans(card["labels"], width - 8)])
+        rows.append([("Labels  ", "dim"), *term.label_spans(card["labels"], width - 8)])
     parent = card.get("parent")
     if parent:
         rows.append((measure.clip(f"Parent  {parent['key']}  {parent.get('summary', '')}", width), "dim"))
@@ -125,6 +87,6 @@ def preview_card(board: "workboard.Board", tickets: "ticket.Tickets", key: str) 
     """The card a hover preview shows for `key`: the board's own, else one made from the ticket loaded or saved."""
     issue = tickets.issues.get(key)
     try:
-        return details.card_for(board, key, issue) if issue or any(c["key"] == key for c in board.cards) else None
+        return workboard.card_for(board, key, issue) if issue or any(c["key"] == key for c in board.cards) else None
     except (KeyError, TypeError):
         return None

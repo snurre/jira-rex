@@ -85,7 +85,7 @@ A test checks that every command has keys, that no key runs two commands, and th
 
 ### Rex integration
 
-- The board also runs without Rex. Check `REX_BLOCK` before any use of Rex, and give it a fallback: outside Rex the status reports and agent states are off, the picker is the board's own list, and `i` runs the agent in the board's terminal (`run_agent_here()`). Hand the terminal to another program with `paint.outside_curses()`.
+- The board also runs without Rex. Check `REX_BLOCK` before any use of Rex, and give it a fallback: outside Rex the status reports and agent states are off, the picker is the board's own list, and `i` runs the agent in the board's terminal (`launch.run_here()`). Hand the terminal to another program with `paint.outside_curses()`.
 - The key hides the board (`session.set_layer_state` to `minimized`) instead of closing it, so the board process keeps running. The board hides itself in the same way, with `rexio.hide_board()`, for `q` and `Esc` and when it starts an agent. `show()` in the Lua plugin has the modes toggle, open, hide and close. Code must not assume that the board starts fresh each time it is shown.
 - Only one board runs. `find_board()` in the plugin looks in the current session, then in every other one (`rex session inspect`, because a plugin can only view its own session), and the key goes to that session (`select_session()`) instead of starting a second board. Methods on another session go through `rex api call` (`call()`).
 - Palette actions reach a running board through `request.json` in the cache: the Lua plugin writes it, and the board reads and removes it (`take_request()`, `handle_request()`) at start and while it is idle. Add a new request kind there, not a new way to talk to the board. `send_request()` adds to a request that the board has not read yet, so two requests do not replace each other. `show()` adds `shown` when it brings back a hidden board, and the board then refreshes if its data is older than `OPEN_REFRESH` (5 minutes).
@@ -116,7 +116,7 @@ A test checks that every command has keys, that no key runs two commands, and th
 
 ### UI
 
-- Write to the screen only through `put()`. It ignores the `curses.error` that curses raises at the edge of the screen.
+- Write to the screen only through `term.put()`. It ignores the `curses.error` that curses raises at the edge of the screen.
 - Measure text that comes from Jira with `text_width()`, and cut or wrap it with `clip()`, `fit()` and `wrap_text()`, not with `len()` or slices. A wide character, such as CJK or an emoji, takes two cells.
 - Colour a label with `label_style()`, which picks one of `LABEL_PALETTE` from its name, so a label has the same colour everywhere.
 - Show the `spinner()` while something loads, not a "Loading" text. Text is fine only for a status line during a call that blocks, because the screen cannot animate then.
@@ -160,16 +160,20 @@ The view modules:
 | --- | --- |
 | `agents` | The coding agents that `i` starts: the questions it asks (`choose_agent()`, `ask_agent()`), the marks on the cards, and `start_agent()`, which calls `launch`. |
 | `images` | The kitty graphics protocol and round avatars. |
-| `paint` | Drawing the board and cards, colours, labels and the card preview. |
+| `term` | The terminal: `put()`, `show()`, `style_attr()`, the throbber, `outside_curses()`, the mouse reports, and the labels, icons and glyphs that cards and details share. Every view module builds on it. |
+| `paint` | Drawing the board and cards, and the card preview. |
 | `popups` | `list_popup()`, `pick_person()`, `ask()`, help, `read_key()` and `idle_work()` (which calls `Board.tick()`). |
-| `previews` | The lines of the previews of tickets, Confluence pages and pull requests, and the setup steps they offer. |
-| `details` | The ticket details view (`show_details()`), and `ticket_lines()`, which draws a `ticket.Ticket` as wrapped lines. |
+| `previews` | The lines of the previews of tickets, Confluence pages and pull requests. |
+| `details` | The ticket details view (`show_details()`), `ticket_lines()`, which draws a `ticket.Ticket` as wrapped lines, and `offer_fix()`, which offers the setup step that a failed preview needs. |
 | `attachments` | Viewing an attachment: images through `images`, Markdown and text as styled lines (`markdown_lines()`). |
 | `actions` | The keys that change a ticket: what they ask (pickers, text boxes, the editor). The change itself is a call to `changes`. `wait_for()`. |
 | `onboarding` | The setup steps in a terminal: `login()`, `logout()`, `setup_step()` and `run_login()`. What they need is in `logins`. |
 | `navigate` | The board list popup (`browse_boards()`) and `forget()`: the curses side of choosing what the board shows. The choice itself is in `projects`. |
 | `keymap` | The curses frontend's keys: `BINDINGS` (command to key codes and help label), the key sets derived from them, and the `?` popups' lists (`KEYS`, `DETAIL_KEYS`). |
-| `mainloop` | Key dispatch (`handle_key()`, `ticket_action()`, `TICKET_HANDLERS`), the mouse, the main loop (`run()`) and `main()`. |
+| `ticketkeys` | The keys that act on a ticket, the same on the board and in the details view (`ticket_action()`, `TICKET_HANDLERS`). |
+| `mainloop` | Key dispatch for the board (`handle_key()`), the mouse, the main loop (`run()`) and `main()`. |
+
+No module imports another in a circle, and a test checks it. The view modules stack as `term` and `keymap`; `popups`, `previews` and `onboarding`; `agents`; `paint`; `actions`; `attachments`, `navigate` and `ticketkeys`; `details`; and `mainloop` on top. A new import must point down that list.
 
 A module uses another module's names as `module.name`, never with `from .module import name`. Then a test that replaces a name, and any code that changes a setting, reach every module. A module must not use another module's names while it is imported, except `conf`, `system` and `commands`, which import nothing else of the package.
 

@@ -6,7 +6,7 @@ import os
 import re
 import subprocess
 
-from . import cache, jira, logins, paint, system
+from . import cache, jira, logins, system, term
 
 
 def logout() -> int:
@@ -116,7 +116,7 @@ def setup_step(kind: str) -> bool:
 def run_login(screen: curses.window, kind: str) -> bool:
     """Leaves curses to run setup step `kind` (an install or a login, see LOGINS) in the terminal. Returns whether it
     worked."""
-    with paint.outside_curses(screen):
+    with term.outside_curses(screen):
         try:
             print(f"\n{logins.LOGINS[kind][0]}…\n")
             ok = setup_step(kind)

@@ -2,7 +2,7 @@
 
 import curses
 
-from . import conf, launch, paint, popups, workboard
+from . import conf, launch, popups, term, workboard
 
 AGENT_MARKS = {"working": ("", 6), "blocked": ("?", 1), "error": ("!", 2), "done": ("✓", 4), "idle": ("◆", 5), "open": ("◆", 5)}
 
@@ -14,7 +14,7 @@ def agent_mark(state: str, now: float) -> tuple[str, int]:
     if state not in AGENT_MARKS:
         return "", 0
     glyph, color = AGENT_MARKS[state]
-    return (glyph or paint.spinner(now)), color
+    return (glyph or term.spinner(now)), color
 
 
 def choose_agent(screen: curses.window, board: "workboard.Board") -> str | None:
@@ -48,4 +48,4 @@ def ask_agent(screen: curses.window, board: "workboard.Board", card: conf.Card) 
 def start_agent(screen: curses.window, board: "workboard.Board", card: conf.Card) -> None:
     """`i`: switches to the agent session of the ticket, or starts one after asking which agent to use (see
     launch.launch_agent). Outside Rex, the agent runs in this terminal, and the board shows again when it ends."""
-    launch.launch_agent(board, card, lambda: ask_agent(screen, board, card), lambda: paint.outside_curses(screen))
+    launch.launch_agent(board, card, lambda: ask_agent(screen, board, card), lambda: term.outside_curses(screen))

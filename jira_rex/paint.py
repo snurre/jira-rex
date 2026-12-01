@@ -1,16 +1,13 @@
 """Drawing the board, the cards and their colours."""
 
-import contextlib
 import curses
 import datetime
 import functools
 import os
 import time
-import zlib
-from collections.abc import Generator
 from typing import Any
 
-from . import adf, agents, conf, measure, popups, previews, workboard
+from . import agents, conf, measure, popups, previews, term, workboard
 
 
 def visible_columns(total: int, width: int, wanted: int) -> int:
@@ -20,37 +17,6 @@ def visible_columns(total: int, width: int, wanted: int) -> int:
 
 
 HELP = " ? keys · v details · g key · / search · f filter · s lanes · b backlog · i agent · M move · A assign · C comment · N new"
-# Colour pairs: 1 yellow, 2 red, 3 magenta, 4 green, 5 cyan, 6 blue. Glyphs are Nerd Font (Font Awesome) icons.
-TYPES = {
-    "Bug": ("", 2),
-    "Epic": ("", 3),
-    "Story": ("", 4),
-    "Task": ("", 5),
-    "Tech debt": ("", 1),
-}
-FLAG = "⚑"  # marks a ticket that Jira shows as flagged
-PRIORITIES = {"Highest": ("▲▲", 2), "High": ("▲", 2), "Low": ("▼", 6), "Lowest": ("▼▼", 6)}
-# 1002 reports drags (text selection), 1003 also moves without a button (previews on hover).
-MOUSE_ON = b"\033[?1000h\033[?1002h\033[?1003h\033[?1006h"
-MOUSE_OFF = b"\033[?1006l\033[?1003l\033[?1002l\033[?1000l"
-
-
-@contextlib.contextmanager
-def outside_curses(screen: curses.window) -> Generator[None]:
-    """Hands the terminal to another program, such as an editor: ends curses and the mouse reports, and brings both
-    back after."""
-    curses.endwin()
-    os.write(1, MOUSE_OFF)
-    try:
-        yield
-    finally:
-        os.write(1, MOUSE_ON)
-        screen.refresh()
-
-
-def put(screen: curses.window, y: int, x: int, text: str, attr: int = 0) -> None:
-    with contextlib.suppress(curses.error):
-        screen.addstr(y, x, text, attr)
 
 
 def summary_lines(card: conf.Card, width: int) -> list[str]:
@@ -89,24 +55,16 @@ def scroll_marks(off: int, end: int, total: int) -> str:
     return " ".join(m for m in (f"▲{off}" if off else "", f"▼{total - end}" if end < total else "") if m)
 
 
-SPINNER = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
-
-
-def spinner(now: float) -> str:
-    """The frame of the throbber at time `now`."""
-    return SPINNER[int(now * 10) % len(SPINNER)]
-
-
 def loading_text(board: "workboard.Board", now: float) -> str:
     """The throbber of a board that is fetching with nothing to show yet, neither cached nor refreshed. Else empty."""
-    return spinner(now) if board.worker and not board.fetched else ""
+    return term.spinner(now) if board.worker and not board.fetched else ""
 
 
 def draw_loading(screen: curses.window, board: "workboard.Board", h: int, w: int) -> bool:
     """Centres the spinner on the screen while the first load runs."""
     text = loading_text(board, time.monotonic())
     if text:
-        put(screen, h // 2, max((w - len(text)) // 2, 0), text, curses.A_BOLD)
+        term.put(screen, h // 2, max((w - len(text)) // 2, 0), text, curses.A_BOLD)
     return bool(text)
 
 
@@ -133,46 +91,46 @@ def draw_list(screen: curses.window, board: "workboard.Board", column: "workboar
             break
         card = items[row]
         if heights[row] == 2:
-            put(screen, y, 1, f"{groups[row]} ({counts[groups[row]]})"[: w - 2], curses.A_BOLD | curses.A_UNDERLINE)
+            term.put(screen, y, 1, f"{groups[row]} ({counts[groups[row]]})"[: w - 2], curses.A_BOLD | curses.A_UNDERLINE)
             y += 1
         attr = curses.A_REVERSE if row == sel else 0
-        glyph, type_color = TYPES.get(card["type"], ("•", 0))
+        glyph, type_color = term.TYPES.get(card["type"], ("•", 0))
         if conf.ICONS == "ascii":
             glyph = card["type"][:1].upper()
         if card["key"] in board.marked:
             glyph, type_color = "✓", 4
         elif card["key"] in board.changed:
             glyph, type_color = "●", 1
-        symbol, prio_color = PRIORITIES.get(card["priority"], ("", 0))
-        put(screen, y, 0, " " * (w - 1), attr)
-        put(screen, y, 1, glyph, attr | curses.color_pair(type_color) | curses.A_BOLD)
-        put(screen, y, 3, card["key"][:key_width], attr | curses.A_BOLD)
+        symbol, prio_color = term.PRIORITIES.get(card["priority"], ("", 0))
+        term.put(screen, y, 0, " " * (w - 1), attr)
+        term.put(screen, y, 1, glyph, attr | curses.color_pair(type_color) | curses.A_BOLD)
+        term.put(screen, y, 3, card["key"][:key_width], attr | curses.A_BOLD)
         room = max(w - text_x - 1 - right - 3, 10)
         flag_width = 2 if card.get("flagged") else 0
         if flag_width:
-            put(screen, y, text_x, FLAG, attr | curses.color_pair(2) | curses.A_BOLD)
+            term.put(screen, y, text_x, term.FLAG, attr | curses.color_pair(2) | curses.A_BOLD)
         summary = measure.clip(card["summary"], room - flag_width)
-        put(screen, y, text_x + flag_width, summary, attr)
+        term.put(screen, y, text_x + flag_width, summary, attr)
         if conf.SHOW_LABELS and card.get("labels") and room - flag_width - measure.text_width(summary) > 6:
             lx = text_x + flag_width + measure.text_width(summary) + 2
-            for text, style in label_spans(card["labels"], room - flag_width - measure.text_width(summary) - 2):
-                put(screen, y, lx, text, attr | style_attr(style))
+            for text, style in term.label_spans(card["labels"], room - flag_width - measure.text_width(summary) - 2):
+                term.put(screen, y, lx, text, attr | term.style_attr(style))
                 lx += measure.text_width(text)
         if symbol:
-            put(screen, y, text_x + room + 1, symbol, attr | curses.color_pair(prio_color) | curses.A_BOLD)
+            term.put(screen, y, text_x + room + 1, symbol, attr | curses.color_pair(prio_color) | curses.A_BOLD)
         who = (card["assignee"] or {}).get("displayName", "unassigned")
         status = card["status"]
         busy = board.busy.get(card["key"], "")
         if busy:  # a spinner in the field that Jira is changing
-            turning = spinner(time.monotonic())
+            turning = term.spinner(time.monotonic())
             status, who = (status, f"{turning} assigning…") if busy == "assign" else (f"{turning} {status}", who)
-        put(screen, y, w - right - 1, measure.fit(status, 16) + " " + (measure.clip(who, 17) if wide else ""), attr | curses.A_DIM)
+        term.put(screen, y, w - right - 1, measure.fit(status, 16) + " " + (measure.clip(who, 17) if wide else ""), attr | curses.A_DIM)
         board.view.hits.append((0, w, y, y + 1, 0, row))
         y += 1
         end = row + 1
     marks = scroll_marks(off, end, len(items))
     label = f" {len(items)} issues" if headings else f" Backlog ({len(items)})"
-    put(screen, 2, 0, label.ljust(w - 1 - len(marks)) + marks, curses.A_REVERSE)
+    term.put(screen, 2, 0, label.ljust(w - 1 - len(marks)) + marks, curses.A_REVERSE)
 
 
 def draw_card(
@@ -193,33 +151,33 @@ def draw_card(
     card (`busy` "move") or changes it ("update"), a spinner turns after its key; while Jira assigns it ("assign"), in
     place of the assignee. The
     state of the ticket's agent session (`agent`) shows as a mark after the key, see agent_mark."""
-    turning = spinner(time.monotonic())
+    turning = term.spinner(time.monotonic())
     if busy in ("move", "update"):
         tag, changed = f"{tag} {turning}", False
-    glyph, type_color = TYPES.get(card["type"], ("•", 0))
+    glyph, type_color = term.TYPES.get(card["type"], ("•", 0))
     if conf.ICONS == "ascii":
         glyph = card["type"][:1].upper()
     if marked:
         glyph, type_color = "✓", 4
-    symbol, prio_color = PRIORITIES.get(card["priority"], ("", 0))
+    symbol, prio_color = term.PRIORITIES.get(card["priority"], ("", 0))
     mark, mark_color = agents.agent_mark(agent, time.monotonic())
-    put(screen, y, x + 1, " " * width, attr)
-    put(screen, y, x + 1, glyph, attr | curses.color_pair(type_color) | curses.A_BOLD)
+    term.put(screen, y, x + 1, " " * width, attr)
+    term.put(screen, y, x + 1, glyph, attr | curses.color_pair(type_color) | curses.A_BOLD)
     flagged = bool(card.get("flagged"))
     room = width - 2 - (len(symbol) + 1 if symbol else 0) - (2 if changed else 0) - (2 if mark else 0) - (2 if flagged else 0)
     head = measure.clip(card["key"] + tag, room)
-    put(screen, y, x + 3, head, attr | curses.A_BOLD)
+    term.put(screen, y, x + 3, head, attr | curses.A_BOLD)
     after = x + 4 + measure.text_width(head)
     if flagged:
-        put(screen, y, after, FLAG, attr | curses.color_pair(2) | curses.A_BOLD)
+        term.put(screen, y, after, term.FLAG, attr | curses.color_pair(2) | curses.A_BOLD)
         after += 2
     if mark:
-        put(screen, y, after, mark, attr | curses.color_pair(mark_color) | curses.A_BOLD)
+        term.put(screen, y, after, mark, attr | curses.color_pair(mark_color) | curses.A_BOLD)
         after += 2
     if changed:
-        put(screen, y, after, "●", attr | curses.color_pair(1) | curses.A_BOLD)
+        term.put(screen, y, after, "●", attr | curses.color_pair(1) | curses.A_BOLD)
     if symbol:
-        put(screen, y, x + 1 + width - len(symbol), symbol, attr | curses.color_pair(prio_color) | curses.A_BOLD)
+        term.put(screen, y, x + 1 + width - len(symbol), symbol, attr | curses.color_pair(prio_color) | curses.A_BOLD)
     lines = [(t, attr) for t in summary_lines(card, width)]
     if conf.SHOW_LABELS and card.get("labels"):
         lines.append(("", attr))  # drawn below, in the colours of the labels
@@ -228,11 +186,11 @@ def draw_card(
     else:
         lines.append(((card["assignee"] or {}).get("displayName", "unassigned"), attr | curses.A_DIM))
     for n, (text, a) in enumerate(lines, 1):
-        put(screen, y + n, x + 1, measure.fit(text, width), a)
+        term.put(screen, y + n, x + 1, measure.fit(text, width), a)
     if conf.SHOW_LABELS and card.get("labels"):
         lx = x + 1
-        for text, style in label_spans(card["labels"], width):
-            put(screen, y + 1 + len(summary_lines(card, width)), lx, text, attr | style_attr(style))
+        for text, style in term.label_spans(card["labels"], width):
+            term.put(screen, y + 1 + len(summary_lines(card, width)), lx, text, attr | term.style_attr(style))
             lx += measure.text_width(text)
 
 
@@ -301,7 +259,7 @@ def draw_lanes(screen: curses.window, board: "workboard.Board", cols: list["work
         ly = top + y - board.view.lane_top
         if top <= ly < bottom:
             count = sum(1 for col in cols for card in col.cards if board.lane(card) == lane)  # every column, also the ones out of view
-            put(screen, ly, 0, f" ▾ {lane} ({count})"[: w - 1].ljust(w - 1), curses.color_pair(5) | curses.A_BOLD | curses.A_UNDERLINE)
+            term.put(screen, ly, 0, f" ▾ {lane} ({count})"[: w - 1].ljust(w - 1), curses.color_pair(5) | curses.A_BOLD | curses.A_UNDERLINE)
         for idx, placed in cells.items():
             x = (idx - board.h0) * cw
             for row, card, cy in placed:
@@ -327,27 +285,6 @@ def draw_lanes(screen: curses.window, board: "workboard.Board", cols: list["work
     return " ".join(m for m in ("▲" if board.view.lane_top else "", "▼" if board.view.lane_top + (bottom - top) < total else "") if m)
 
 
-SYNC: bool = False  # set when the board runs in a terminal; the markers below then wrap each frame
-SYNC_ON, SYNC_OFF = b"\x1b[?2026h", b"\x1b[?2026l"  # synchronized output: the terminal shows the frame only when it is complete
-
-
-def show(*windows: curses.window) -> None:
-    """Puts `windows` on the screen in one update, in this order, so a popup never flickers over the board under it.
-
-    Each window is prepared with noutrefresh and the screen changes once, in a synchronized-output frame. A terminal
-    without synchronized output ignores the markers.
-    """
-    for win in windows:
-        win.noutrefresh()
-    if SYNC:
-        os.write(1, SYNC_ON)
-    try:
-        curses.doupdate()
-    finally:
-        if SYNC:
-            os.write(1, SYNC_OFF)
-
-
 def key_help() -> str:
     """The keys of the bottom line. In Rex, q hides the window and Q ends the board; without Rex, q quits."""
     return HELP + (" · q hide · Q quit" if os.environ.get("REX_BLOCK") else " · q quit")
@@ -370,11 +307,11 @@ def draw(screen: curses.window, board: "workboard.Board", flush: bool = True) ->
     cols = board.columns()
     if not cols:
         if not draw_loading(screen, board, h, w):
-            put(screen, 1, 1, board.msg or "No tickets match the query.")
-        put(screen, h - 1, 0, help_line(w), curses.A_DIM)
+            term.put(screen, 1, 1, board.msg or "No tickets match the query.")
+        term.put(screen, h - 1, 0, help_line(w), curses.A_DIM)
         screen.noutrefresh()
         if flush:
-            show()
+            term.show()
         return
     board.ci = min(board.ci, len(cols) - 1)
     nvis = visible_columns(len(cols), w, conf.VISIBLE)
@@ -383,7 +320,7 @@ def draw(screen: curses.window, board: "workboard.Board", flush: bool = True) ->
     board.h0 = max(min(max(board.h0, board.ci - nvis + 1), board.ci, len(cols) - nvis), 0)
     if len(cols) > nvis:
         span = f"◀ {board.h0 + 1}-{board.h0 + nvis} of {len(cols)} ▶ "
-        put(screen, 0, max(w - len(span), 0), span, curses.A_DIM)
+        term.put(screen, 0, max(w - len(span), 0), span, curses.A_DIM)
     updated = f"updated {measure.age(time.time() - board.fetched)} ago " if board.fetched else ""
     facets = "".join(
         f" · {' / '.join(workboard.facet_label(board, kind, v) for v in values)}"
@@ -392,12 +329,12 @@ def draw(screen: curses.window, board: "workboard.Board", flush: bool = True) ->
     )
     search = f" · /{board.search}" if board.search else ""
     lanes = f" · lanes by {board.lanes}" if board.lanes and not board.flat else ""
-    busy = f" · {spinner(time.monotonic())}" if board.worker else ""
+    busy = f" · {term.spinner(time.monotonic())}" if board.worker else ""
     header = f" {project_tabs(board.flat)}{board.who()}{facets}{search}{lanes} · {sum(len(col.cards) for col in cols)} open{busy}"
     room = w - 1 - (len(span) + 1 if len(cols) > nvis else 0)
-    put(screen, 0, 0, measure.clip(header, max(room, 0)), curses.color_pair(1) | curses.A_BOLD)
+    term.put(screen, 0, 0, measure.clip(header, max(room, 0)), curses.color_pair(1) | curses.A_BOLD)
     if not board.flat and board.sprints:
-        put(screen, 1, 1, sprint_text(board.sprints)[: w - 2], curses.color_pair(5))
+        term.put(screen, 1, 1, sprint_text(board.sprints)[: w - 2], curses.color_pair(5))
     avail = h - 6
     width = cw - 3
     board.view.hits = []
@@ -406,7 +343,7 @@ def draw(screen: curses.window, board: "workboard.Board", flush: bool = True) ->
     for j in range(0 if board.flat else nvis):
         board.view.hits.append((j * cw, (j + 1) * cw, 2, h - 2, board.h0 + j, None))
         for y in range(2, h - 2):
-            put(screen, y, (j + 1) * cw - 1, "│", curses.A_DIM)
+            term.put(screen, y, (j + 1) * cw - 1, "│", curses.A_DIM)
     lane_marks = draw_lanes(screen, board, cols, nvis, cw, h, w) if board.lanes and not board.flat else None
     for j in range(0 if board.flat else nvis):
         idx = board.h0 + j
@@ -443,74 +380,14 @@ def draw(screen: curses.window, board: "workboard.Board", flush: bool = True) ->
                 end = row + 1
             marks = scroll_marks(off, end, len(items))
         label, color = column_title(board, title, statuses, items, cw - 1, marks)
-        put(screen, 2, x, label, color | (curses.A_REVERSE if idx == board.ci else curses.A_BOLD))
+        term.put(screen, 2, x, label, color | (curses.A_REVERSE if idx == board.ci else curses.A_BOLD))
     draw_loading(screen, board, h, w)
-    put(screen, h - 2, 0, board.msg[: w - 1], curses.A_BOLD)
-    put(screen, h - 1, 0, help_line(w, updated), curses.A_DIM)
+    term.put(screen, h - 2, 0, board.msg[: w - 1], curses.A_BOLD)
+    term.put(screen, h - 1, 0, help_line(w, updated), curses.A_DIM)
     screen.noutrefresh()
     if flush:
         tip = board_tip(board, h, w)
-        show(*([tip] if tip else []))
-
-
-# The details view draws lines of (text, style) spans. A style is a space-separated list of the names in `style_attr`.
-COLOR_NAMES = {0: "", 1: "yellow", 2: "red", 3: "magenta", 4: "green", 5: "cyan", 6: "blue"}
-LABEL_PALETTE = [33, 37, 71, 136, 166, 168, 134, 30, 100, 131, 61, 172]  # xterm-256 colours that read on dark and light
-LABEL_PAIR = 16  # the first curses colour pair of the label colours
-LABEL_COLORS: list[int] = []  # the colour pairs of the labels, set when curses starts
-
-
-def label_style(label: str) -> str:
-    """The style of a label: a colour picked from its name, so a label has the same colour everywhere."""
-    return f"label{zlib.crc32(label.encode()) % len(LABEL_PALETTE)}"
-
-
-def label_spans(labels: list[str], width: int) -> list[tuple[str, str]]:
-    """The labels as coloured spans in at most `width` cells, with "+N" for the labels that do not fit."""
-    spans, used = [], 0
-    for n, label in enumerate(labels):
-        rest = len(labels) - n - 1
-        need = measure.text_width(label) + (1 if spans else 0) + (len(f" +{rest}") if rest else 0)
-        if used + need > width:
-            more = f"+{len(labels) - n}"
-            return spans + ([(" " + more if spans else more, "dim")] if used + len(more) + 1 <= width else [])
-        spans += [(" ", "")] if spans else []
-        spans.append((label, label_style(label)))
-        used += measure.text_width(label) + (1 if used else 0)
-    return spans
-
-
-STATUS_COLORS = {"new": "", "indeterminate": "blue", "done": "green"}
-STATUS_ICONS = {"new": ("○", "dim"), "indeterminate": ("◐", "blue"), "done": ("✓", "green")}
-
-
-@functools.cache
-def style_attr(style: str) -> int:
-    """The curses attribute of a style such as "bold red". Needs curses to be started, for the colours, and is kept per
-    style, so `run()` forgets the kept ones after it sets the colours."""
-    attrs = {
-        "bold": curses.A_BOLD,
-        "dim": curses.A_DIM,
-        "italic": getattr(curses, "A_ITALIC", 0),
-        "underline": curses.A_UNDERLINE,
-        "lozenge": curses.A_REVERSE | curses.A_BOLD,
-        "heading": curses.color_pair(1) | curses.A_BOLD,
-        "code": curses.color_pair(5),
-        "link": curses.color_pair(6) | curses.A_UNDERLINE,
-        "mention": curses.color_pair(5) | curses.A_BOLD,
-        **{color: curses.color_pair(pair) for pair, color in COLOR_NAMES.items() if color},
-        **{f"label{n}": curses.color_pair(LABEL_COLORS[n] if LABEL_COLORS else n % 6 + 1) for n in range(len(LABEL_PALETTE))},
-    }
-    value = 0
-    for name in style.split():
-        value |= attrs.get(name, 0)
-    return value
-
-
-def status_lozenge(status: dict[str, Any] | None) -> tuple[str, str]:
-    """The lozenge of a Jira status, coloured by its category: blue in progress, green done."""
-    status = status or {}
-    return adf.lozenge(status.get("name") or "", STATUS_COLORS.get((status.get("statusCategory") or {}).get("key"), ""))
+        term.show(*([tip] if tip else []))
 
 
 def hover_resting(board: "workboard.Board", now: float) -> bool:
