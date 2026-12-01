@@ -7,7 +7,7 @@ import os
 import time
 from typing import Any
 
-from . import agents, conf, humanize, measure, popups, previews, term, workboard
+from . import agents, boardcolumns, conf, humanize, measure, popups, previews, term, workboard
 
 
 def visible_columns(total: int, width: int, wanted: int) -> int:
@@ -68,7 +68,7 @@ def draw_loading(screen: curses.window, board: "workboard.Board", h: int, w: int
     return bool(text)
 
 
-def draw_list(screen: curses.window, board: "workboard.Board", column: "workboard.Column", h: int, w: int) -> None:
+def draw_list(screen: curses.window, board: "workboard.Board", column: "boardcolumns.Column", h: int, w: int) -> None:
     """The backlog: one row per issue, with a heading above the first row of each group (a sprint, then the backlog)."""
     _, _, items = column
     counts = {}
@@ -198,7 +198,7 @@ def sprint_text(sprints: list[dict[str, Any]], today: datetime.date | None = Non
     """The sprint line under the header: each active sprint's name, the days left and its goal. Empty without sprints."""
     parts = []
     for sp in sprints:
-        left = workboard.days_left(sp.get("end", ""), today)
+        left = boardcolumns.days_left(sp.get("end", ""), today)
         when = "" if left is None else f"{left} days left" if left > 1 else "last day" if left in (0, 1) else f"ended {-left} days ago"
         parts.append(" · ".join(x for x in (sp.get("name", ""), when, sp.get("goal", "")) if x))
     return "   ".join(parts)
@@ -215,7 +215,7 @@ def column_title(
 
 
 def lane_layout(
-    board: "workboard.Board", cols: list["workboard.Column"], first: int, count: int, width: int
+    board: "workboard.Board", cols: list["boardcolumns.Column"], first: int, count: int, width: int
 ) -> list[tuple[str, int, int, dict[int, list[tuple[int, conf.Card, int]]]]]:
     """The rows of the swimlanes over the visible columns: [(lane, top, height, {column: [(row, card, top)]})]. A lane has a
     title row, then as many rows as its tallest column needs."""
@@ -236,7 +236,9 @@ def lane_layout(
     return layout
 
 
-def draw_lanes(screen: curses.window, board: "workboard.Board", cols: list["workboard.Column"], nvis: int, cw: int, h: int, w: int) -> str:
+def draw_lanes(
+    screen: curses.window, board: "workboard.Board", cols: list["boardcolumns.Column"], nvis: int, cw: int, h: int, w: int
+) -> str:
     """The board in swimlanes: a title row for each lane across all columns, its cards below in their columns. One
     scroll moves all lanes and keeps the selected card in view."""
     width, top, bottom = cw - 3, 4, h - 2
@@ -323,7 +325,7 @@ def draw(screen: curses.window, board: "workboard.Board", flush: bool = True) ->
         term.put(screen, 0, max(w - len(span), 0), span, curses.A_DIM)
     updated = f"updated {humanize.age(time.time() - board.fetched)} ago " if board.fetched else ""
     facets = "".join(
-        f" · {' / '.join(workboard.facet_label(board, kind, v) for v in values)}"
+        f" · {' / '.join(boardcolumns.facet_label(board, kind, v) for v in values)}"
         for kind, values in board.facets.items()
         if kind != "assignee" and values
     )

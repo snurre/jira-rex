@@ -9,7 +9,7 @@ import time
 from collections.abc import Callable
 from typing import Any, TypeVar
 
-from . import changes, conf, images, paint, popups, reads, rexio, system, term, workboard
+from . import boardcolumns, changes, conf, images, paint, popups, reads, rexio, system, term, workboard
 
 T = TypeVar("T")
 
@@ -38,7 +38,7 @@ def allowed_moves(screen: curses.window, board: "workboard.Board", cards: list[c
 
 def drop(screen: curses.window, board: "workboard.Board", card: conf.Card, ci: int) -> None:
     title, statuses, _ = board.columns()[ci]
-    many = workboard.targets(board, card)
+    many = boardcolumns.targets(board, card)
     allowed = allowed_moves(screen, board, many)
     if allowed is None:
         return
@@ -350,10 +350,10 @@ def set_priority(screen: curses.window, board: "workboard.Board", cards: list[co
 def choose_filter(screen: curses.window, board: "workboard.Board") -> None:
     """The `f` key: picks a filter, then its values from a checklist. Several values of one filter show the cards that
     have any of them; different filters work together."""
-    kind = popups.pick(screen, "Filter", workboard.filter_menu(board))
+    kind = popups.pick(screen, "Filter", boardcolumns.filter_menu(board))
     if kind == "clear":
         board.facets.clear()
     elif kind:
-        values = popups.pick_many(screen, workboard.FACETS[kind], workboard.facet_options(board, kind), board.facets.get(kind) or [])
+        values = popups.pick_many(screen, boardcolumns.FACETS[kind], boardcolumns.facet_options(board, kind), board.facets.get(kind) or [])
         if values is not None:
-            workboard.set_facet(board, kind, values)
+            boardcolumns.set_facet(board, kind, values)

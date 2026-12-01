@@ -5,7 +5,7 @@ import re
 from collections.abc import Callable
 from typing import Any
 
-from . import adf, conf, jira, reads, workboard, writes
+from . import adf, conf, inflight, jira, reads, workboard, writes
 
 
 def change_in_background(
@@ -24,7 +24,7 @@ def change_in_background(
     waiting = [c for c in cards if c["key"] in board.busy]
     cards = [c for c in cards if c["key"] not in board.busy]
     if not cards:
-        board.notify(f"Jira is still working on {workboard.busy_names(waiting)}. Try again in a moment.")
+        board.notify(f"Jira is still working on {inflight.busy_names(waiting)}. Try again in a moment.")
         return
     keys = [c["key"] for c in cards]
     by_key = {c["key"]: c for c in cards}
@@ -57,7 +57,7 @@ def transition(board: "workboard.Board", moves: list[tuple[conf.Card, str]], rec
     moves = [(c, status) for c, status in moves if c["status"] != status and c["key"] not in board.busy]
     if not moves:
         if waiting:
-            board.notify(f"Jira is still working on {workboard.busy_names(waiting)}. Try again in a moment.")
+            board.notify(f"Jira is still working on {inflight.busy_names(waiting)}. Try again in a moment.")
         return
     planned = [(c["key"], c["status"], status) for c, status in moves]
     for card, status in moves:
@@ -417,7 +417,7 @@ def refuse_while_busy(board: "workboard.Board", cards: list[conf.Card]) -> bool:
     """Whether Jira still works on every one of `cards`. Then the bottom line says so and the caller does nothing, so that
     it asks for no text that would be thrown away."""
     if cards and all(c["key"] in board.busy for c in cards):
-        board.notify(f"Jira is still working on {workboard.busy_names(cards)}. Try again in a moment.")
+        board.notify(f"Jira is still working on {inflight.busy_names(cards)}. Try again in a moment.")
         return True
     return False
 

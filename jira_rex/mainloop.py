@@ -13,6 +13,8 @@ from typing import Any, cast
 from . import (
     actions,
     adf,
+    boardcolumns,
+    boardsync,
     cache,
     changes,
     conf,
@@ -88,7 +90,7 @@ def handle_request(
     data is older than OPEN_REFRESH seconds; "select" selects a card (after the first refresh, when it is not loaded yet),
     "open" opens a ticket in the details view, also one that is not on the board, and "new" starts a new ticket. Returns
     the board on show."""
-    if request.get("shown") and workboard.due_for_refresh(board, time.time(), conf.OPEN_REFRESH):
+    if request.get("shown") and boardsync.due_for_refresh(board, time.time(), conf.OPEN_REFRESH):
         board.start_fetch(board.msg, keep=True)
     key = str(request.get("open") or request.get("select") or "").upper()
     if key and not adf.TICKET_KEY.fullmatch(key):
@@ -149,7 +151,7 @@ def handle_key(screen: curses.window, board: "workboard.Board", boards: "project
         return board
     items = cols[min(board.ci, len(cols) - 1)].cards if cols else []
     card = board.current()
-    many = workboard.targets(board, card) if card else []
+    many = boardcolumns.targets(board, card) if card else []
     # Commands that select, filter and show views change nothing in Jira.
     if name == "quit":
         return None
@@ -185,7 +187,7 @@ def handle_key(screen: curses.window, board: "workboard.Board", boards: "project
         if board.flat:
             board.msg = "The backlog has no swimlanes"
         else:
-            board.lanes = workboard.LANES[(workboard.LANES.index(board.lanes) + 1) % len(workboard.LANES)]
+            board.lanes = boardcolumns.LANES[(boardcolumns.LANES.index(board.lanes) + 1) % len(boardcolumns.LANES)]
             board.view.lane_top, board.msg = 0, f"Swimlanes by {board.lanes}" if board.lanes else "No swimlanes"
     elif name == "backlog":
         if not board.flat and not (board.settings.project or board.settings.env("BACKLOG_JQL")):
