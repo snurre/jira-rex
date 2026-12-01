@@ -116,5 +116,19 @@ def test_an_avatar_is_cut_to_a_circle_and_saved_as_a_png():
         pass
 
 
+def test_download_says_why_a_file_cannot_be_shown_and_names_its_kind():
+    pdf = {"id": 1, "filename": "a.pdf", "mimeType": "application/pdf", "size": 10}
+    big = {"id": 2, "filename": "a.png", "mimeType": "image/png", "size": 30_000_000}
+    for attachment, reason in ((pdf, "cannot show this kind"), (big, "press o to open it")):
+        try:
+            jb.download("me@example.com", attachment)
+            raise AssertionError("expected RuntimeError")
+        except RuntimeError as e:
+            assert reason in str(e)
+    note = {"id": 3, "filename": "n.md", "mimeType": "text/markdown", "size": 5}
+    with mock.patch.object(jb, "download_attachment", lambda email, a: b"# hi"):
+        assert jb.download("me@example.com", note) == ("text", b"# hi")
+
+
 if __name__ == "__main__":
     run(globals())

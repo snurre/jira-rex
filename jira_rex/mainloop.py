@@ -14,7 +14,6 @@ from . import (
     actions,
     adf,
     boardcolumns,
-    boardsync,
     cache,
     changes,
     conf,
@@ -86,21 +85,12 @@ def mouse(screen: curses.window, board: "workboard.Board", kind: str, x: int, y:
 def handle_request(
     screen: curses.window, board: "workboard.Board", boards: "projects.OpenBoards", request: dict[str, Any]
 ) -> "workboard.Board":
-    """Acts on a request of the Rex plugin: "shown" says the board was hidden and is shown again, so it refreshes when its
-    data is older than OPEN_REFRESH seconds; "select" selects a card (after the first refresh, when it is not loaded yet),
-    "open" opens a ticket in the details view, also one that is not on the board, and "new" starts a new ticket. Returns
-    the board on show."""
-    if request.get("shown") and boardsync.due_for_refresh(board, time.time(), conf.OPEN_REFRESH):
-        board.start_fetch(board.msg, keep=True)
-    key = str(request.get("open") or request.get("select") or "").upper()
-    if key and not adf.TICKET_KEY.fullmatch(key):
-        board.msg = f"Not a ticket key: {key[:30]}"
-        return board
-    if key and not board.select(key):
-        board.wanted = key
-    if request.get("open"):
+    """Acts on a request of the Rex plugin (see rexio.apply_request): opens a ticket in the details view, also one that is
+    not on the board, or starts a new ticket. Returns the board on show."""
+    key, new = rexio.apply_request(board, request, time.time())
+    if key:
         details.show_details(screen, board, key)
-    elif request.get("new"):
+    elif new:
         actions.new_ticket(screen, board)
     return board
 

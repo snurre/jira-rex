@@ -23,6 +23,7 @@ from . import (
     term,
     textlayout,
     ticket,
+    ticketfiles,
     ticketkeys,
     webpreviews,
     workboard,
@@ -116,7 +117,7 @@ def ticket_lines(item: "ticket.Ticket", width: int) -> list["adf.Line"]:
     if item.attachments:
         lines += section(f"Attachments ({len(item.attachments)})", width)
         for a in item.attachments:
-            spans = [attachments.attachment_span(a), ("  ", ""), (humanize.size_text(a.get("size") or 0), "dim")]
+            spans = [adf.attachment_span(a), ("  ", ""), (humanize.size_text(a.get("size") or 0), "dim")]
             spans += [("  ", ""), (f"{ticket.person_name(a.get('author'))} · {(a.get('created') or '')[:10]}", "dim")]
             lines += textlayout.wrap_spans(spans, width, rest=[("  ", "")])
 
@@ -416,7 +417,7 @@ def show_details(screen: curses.window, board: "workboard.Board", ticket_key: st
                 anchor, pressed_link = None, None
             tops[key] = tops[key] + {"up": -3, "down": 3}.get(kind, 0)
         if target and target.startswith("file:"):
-            found = attachments.find(issue or {}, target[5:])
+            found = ticketfiles.find(issue or {}, target[5:])
             if found:
                 attachments.show_attachment(screen, board, found)
                 note = board.msg

@@ -240,3 +240,14 @@ def plain_block(block: Block) -> list[str]:
     if kind == "table":
         return [" │ ".join(" ".join(plain_lines(cell.children, gap=False)) for cell in row.children) for row in children]
     return [plain(child.spans) for child in children]
+
+
+def attachment_span(attachment: dict[str, Any]) -> Span:
+    """The span of an attachment in the details view. A click opens it in the board's viewer when it can show it, else
+    in the browser; the id is kept in the style as file=ID."""
+    return (attachment.get("filename", "file"), f"link file={attachment.get('id', '')}")
+
+
+def file_of(style: str) -> str | None:
+    """The attachment id a span links to, or None."""
+    return next((name[5:] for name in style.split() if name.startswith("file=")), None)

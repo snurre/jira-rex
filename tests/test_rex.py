@@ -150,5 +150,14 @@ def test_only_one_board_runs_and_a_second_one_learns_where_it_is():
         jb._lock.pop().close()
 
 
+def test_apply_request_selects_and_says_what_to_open():
+    b = board([card("A-1", "To Do")])
+    with mock.patch.object(jb, "REFRESH", 0):
+        assert jb.apply_request(b, {"select": "a-1"}, 100.0) == ("", False) and b.view is not None
+        assert jb.apply_request(b, {"open": "ab-7"}, 100.0) == ("AB-7", False) and b.wanted == "AB-7"  # not on the board yet
+        assert jb.apply_request(b, {"new": True}, 100.0) == ("", True)
+        assert jb.apply_request(b, {"open": "nonsense"}, 100.0) == ("", False) and b.msg == "Not a ticket key: NONSENSE"
+
+
 if __name__ == "__main__":
     run(globals())
