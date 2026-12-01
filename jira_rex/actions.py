@@ -9,7 +9,7 @@ import time
 from collections.abc import Callable
 from typing import Any, TypeVar
 
-from . import adf, changes, conf, images, jira, paint, popups, reads, rexio, system, workboard, writes
+from . import changes, conf, images, jira, paint, popups, reads, rexio, system, workboard
 
 T = TypeVar("T")
 
@@ -215,20 +215,21 @@ def edit_text(screen: curses.window, board: "workboard.Board", name: str, text: 
 def new_ticket(screen: curses.window, board: "workboard.Board", parent: str | None = None) -> None:
     """`N`: asks for the type and the summary, then shows a menu to add a description, assignee, priority, labels, parent,
     sprint and status before it creates the ticket. With `parent`, it creates a subtask of that ticket."""
-    if not board.settings.project:
-        board.msg = "Set the project option to create tickets"
+    problem = changes.new_ticket_problem(board)
+    if problem:
+        board.msg = problem
         return
+    project = board.settings.project
     if not board.project_info:
-        project = board.settings.project
         info = try_wait_for(screen, board, "Loading ticket types…", lambda: reads.load_project(project))
         if info is None:
             return
         board.project_info = info
-    types = reads.ticket_types(board.project_info, board.settings.default_type, subtasks=bool(parent))
+    types = changes.ticket_kinds(board, parent)
     if not types:
-        board.msg = f"{board.settings.project} has no subtask type"
+        board.msg = f"{project} has no subtask type"
         return
-    what = f"subtask of {parent}" if parent else f"{board.settings.project} ticket"
+    what = f"subtask of {parent}" if parent else f"{project} ticket"
     kind = types[0] if len(types) == 1 else popups.pick(screen, f"New {what}: type", [(name, name) for name in types])
     if not kind:
         board.msg = ""
@@ -249,33 +250,24 @@ def new_ticket(screen: curses.window, board: "workboard.Board", parent: str | No
             text = popups.ask(screen, "Description", draft["description"])
             draft["description"] = draft["description"] if text is None else text
         elif field == "assignee":
-            chosen = choose_assignee(screen, board, f"New {kind}: assignee")
-            if chosen and chosen[0]:
-                draft["assignee"] = (chosen[0], (chosen[1] or {}).get("displayName") or chosen[0])
+            changes.set_draft_assignee(draft, choose_assignee(screen, board, f"New {kind}: assignee"))
         elif field == "priority":
             draft["priority"] = choose_priority(screen, board, f"New {kind}: priority") or draft["priority"]
         elif field == "labels":
-            text = popups.ask(screen, "Labels, separated by spaces", " ".join(draft["labels"]))
-            draft["labels"] = draft["labels"] if text is None else text.split()
+            changes.set_draft_labels(draft, popups.ask(screen, "Labels, separated by spaces", " ".join(draft["labels"])))
         elif field == "parent":
-            text = (popups.ask(screen, "Parent ticket key", draft["parent"] or "") or "").strip().upper()
-            draft["parent"] = text if adf.TICKET_KEY.fullmatch(text) else None
+            changes.set_draft_parent(draft, popups.ask(screen, "Parent ticket key", draft["parent"] or ""))
         elif field == "sprint":
             try:
                 sprints = reads.board_sprints(board.me or jira.my_email(), board_id)
             except (RuntimeError, ValueError, KeyError) as e:
                 board.msg = f"Could not load sprints: {e}"
                 continue
-            chosen = popups.pick(
-                screen, "Sprint", [("Backlog (no sprint)", ""), *((f"{sp['name']} ({sp['state']})", str(sp["id"])) for sp in sprints)]
-            )
-            if chosen is not None:
-                draft["sprint"] = next(((str(sp["id"]), sp["name"]) for sp in sprints if str(sp["id"]) == chosen), None)
+            changes.set_draft_sprint(draft, sprints, popups.pick(screen, "Sprint", changes.sprint_rows(sprints)))
         elif field == "status":
             draft["status"] = popups.pick(screen, "Status after creating", [(name, name) for name in board.order()]) or draft["status"]
-    project = board.settings.project
     try:
-        key = wait_for(screen, board, "Creating ticket…", lambda: writes.create_ticket(project, kind, summary, draft))
+        key = wait_for(screen, board, "Creating ticket…", lambda: changes.create_new_ticket(board, kind, summary, draft))
     except RuntimeError as e:
         board.msg = f"Creating ticket failed: {e}"
         return

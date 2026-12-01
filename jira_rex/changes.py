@@ -475,3 +475,62 @@ def note_created(board: "workboard.Board", key: str | None, problems: list[str])
 def description_text(description: dict[str, Any] | None) -> tuple[bool, str]:
     """A ticket description (ADF) as (whether plain text keeps all of it, that plain text)."""
     return adf.plain_adf(description), "\n".join(adf.plain(line) for line in adf.adf_lines(description, 10**6))
+
+
+def new_ticket_problem(board: "workboard.Board") -> str:
+    """Why a new ticket cannot be made on this board, or "" when it can."""
+    return "" if board.settings.project else "Set the project option to create tickets"
+
+
+def ticket_kinds(board: "workboard.Board", parent: str | None = None) -> list[str]:
+    """The ticket types a new ticket can have on this board's project, the default first: the subtask types when `parent`
+    is set. `board.project_info` must be loaded (see reads.load_project)."""
+    return reads.ticket_types(board.project_info, board.settings.default_type, subtasks=bool(parent))
+
+
+def set_draft_assignee(draft: dict[str, Any], chosen: tuple[str | None, dict[str, Any] | None] | None) -> None:
+    """Puts the assignee of a picker's answer (see actions.choose_assignee) in the draft. Nothing changes without one."""
+    if chosen and chosen[0]:
+        draft["assignee"] = (chosen[0], (chosen[1] or {}).get("displayName") or chosen[0])
+
+
+def set_draft_labels(draft: dict[str, Any], text: str | None) -> None:
+    """Puts the labels in `text`, separated by spaces, in the draft. Nothing changes when `text` is None."""
+    if text is not None:
+        draft["labels"] = text.split()
+
+
+def set_draft_parent(draft: dict[str, Any], text: str | None) -> None:
+    """Puts the ticket key in `text` as the draft's parent, or none when it is not a ticket key."""
+    key = (text or "").strip().upper()
+    draft["parent"] = key if adf.TICKET_KEY.fullmatch(key) else None
+
+
+def sprint_rows(sprints: list[dict[str, Any]]) -> list[tuple[str, str]]:
+    """The rows of the sprint picker as (label, id): the backlog (id "") first, then each sprint."""
+    return [("Backlog (no sprint)", ""), *((f"{sp['name']} ({sp['state']})", str(sp["id"])) for sp in sprints)]
+
+
+def set_draft_sprint(draft: dict[str, Any], sprints: list[dict[str, Any]], chosen: str | None) -> None:
+    """Puts the sprint with the id `chosen` in the draft, or none for the backlog. Nothing changes when `chosen` is None."""
+    if chosen is not None:
+        draft["sprint"] = next(((str(sp["id"]), sp["name"]) for sp in sprints if str(sp["id"]) == chosen), None)
+
+
+def create_new_ticket(board: "workboard.Board", kind: str, summary: str, draft: dict[str, Any]) -> str | None:
+    """Creates a ticket in the board's project and returns its key, or None when Jira did not say it. Waits for Jira. The
+    fields that creation cannot set follow with finish_created()."""
+    return writes.create_ticket(board.settings.project, kind, summary, draft)
+
+
+def submit_draft(
+    board: "workboard.Board", kind: str, summary: str, draft: dict[str, Any], say: Callable[[str], None] = lambda text: None
+) -> tuple[str | None, list[str]]:
+    """Creates the ticket and sets the rest of its fields. Returns (key or None, the fields that were not set). `say`
+    hears what it is doing. Waits for Jira; raises RuntimeError when the creation fails."""
+    say("Creating ticket…")
+    key = create_new_ticket(board, kind, summary, draft)
+    if key is None:
+        return None, []
+    say(f"Setting the fields of {key}…")
+    return key, finish_created(board, key, draft)

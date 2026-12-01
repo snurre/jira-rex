@@ -143,5 +143,48 @@ def test_description_text_says_whether_plain_text_keeps_everything():
     assert jb.description_text(None) == (True, "")
 
 
+def test_the_draft_of_a_new_ticket_takes_each_field_from_the_answers():
+    draft = jb.new_draft()
+    jb.set_draft_assignee(draft, ("acc1", {"displayName": "Amy"}))
+    assert draft["assignee"] == ("acc1", "Amy")
+    jb.set_draft_assignee(draft, ("default", None))
+    assert draft["assignee"] == ("default", "default")
+    jb.set_draft_assignee(draft, (None, None))  # unassigned, or cancelled: nothing changes
+    jb.set_draft_assignee(draft, None)
+    assert draft["assignee"] == ("default", "default")
+    jb.set_draft_labels(draft, "web  auth")
+    jb.set_draft_labels(draft, None)
+    assert draft["labels"] == ["web", "auth"]
+    jb.set_draft_parent(draft, " ab-9 ")
+    assert draft["parent"] == "AB-9"
+    jb.set_draft_parent(draft, "nonsense")
+    assert draft["parent"] is None
+    sprints = [{"id": 11, "name": "S4", "state": "active"}]
+    assert jb.sprint_rows(sprints) == [("Backlog (no sprint)", ""), ("S4 (active)", "11")]
+    jb.set_draft_sprint(draft, sprints, "11")
+    assert draft["sprint"] == ("11", "S4")
+    jb.set_draft_sprint(draft, sprints, None)
+    assert draft["sprint"] == ("11", "S4")
+    jb.set_draft_sprint(draft, sprints, "")
+    assert draft["sprint"] is None
+
+
+def test_a_new_ticket_needs_a_project_and_a_type_and_is_made_in_the_boards_project():
+    b = board([])
+    b.settings = jb.ProjectSettings({})
+    assert jb.new_ticket_problem(b) == "Set the project option to create tickets"
+    b.settings = jb.ProjectSettings({"PROJECT": "WEB", "DEFAULT_TYPE": "Bug"})
+    b.project_info = {"issueTypes": [{"name": "Task"}, {"name": "Bug"}, {"name": "Sub-task", "subtask": True}]}
+    assert jb.new_ticket_problem(b) == "" and jb.ticket_kinds(b)[0] == "Bug" and jb.ticket_kinds(b, "WEB-1") == ["Sub-task"]
+    made, said = [], []
+    with (
+        mock.patch.object(jb, "create_ticket", lambda project, kind, summary, draft: made.append((project, kind, summary)) or "WEB-9"),
+        mock.patch.object(jb, "finish_new_ticket", lambda email, key, draft: ["sprint: HTTP 400"]),
+    ):
+        draft = {**jb.new_draft(), "priority": "High"}
+        assert jb.submit_draft(b, "Bug", "Fix it", draft, said.append) == ("WEB-9", ["sprint: HTTP 400"])
+    assert made == [("WEB", "Bug", "Fix it")] and said == ["Creating ticket…", "Setting the fields of WEB-9…"]
+
+
 if __name__ == "__main__":
     run(globals())
