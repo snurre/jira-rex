@@ -4,6 +4,7 @@ lock, the editor and the cache folder. macOS is tested; Linux and Windows are no
 import base64
 import ctypes
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -63,6 +64,14 @@ def open_page(url: str) -> bool:
         return webbrowser.open(url)
     except webbrowser.Error:
         return False
+
+
+def open_link(url: str) -> str:
+    """Opens a web address in the browser and returns "", or returns why it did not open. Only http and https open: a
+    ticket's text can hold any link, and the system's `open` would also start apps for file:// or custom schemes."""
+    if not re.match(r"https?://", url or ""):
+        return f"Not opened: only http and https links open ({url[:40]})"
+    return "" if open_page(url) else "Could not open the browser"
 
 
 def copy_text(text: str) -> None:

@@ -4,16 +4,11 @@ import contextlib
 import curses
 import json
 import os
-import re
 import shlex
 import shutil
 import subprocess
-from typing import TYPE_CHECKING
 
-from . import cache, conf, jira, paint, popups, rexio
-
-if TYPE_CHECKING:
-    from . import workboard
+from . import cache, conf, jira, paint, popups, rexio, workboard
 
 AGENT_MARKS = {"working": ("", 6), "blocked": ("?", 1), "error": ("!", 2), "done": ("✓", 4), "idle": ("◆", 5), "open": ("◆", 5)}
 
@@ -97,11 +92,11 @@ def agent_prompt(card: conf.Card, extra: str = "") -> str:
     """The prompt for the agent of ticket `card`, from the prompt option or default_prompt(), with extra instructions after
     it. {url} is the ticket's address on the Jira site, or empty when the site is not known."""
     try:
-        url = f"{jira.site()}/browse/{card['key']}"
+        url = jira.ticket_url(card["key"])
     except RuntimeError:
         url = ""
     template = conf.PROMPT or default_prompt()
-    prompt = template.replace("{key}", card["key"]).replace("{summary}", card["summary"]).replace("{branch}", branch_name(card))
+    prompt = template.replace("{key}", card["key"]).replace("{summary}", card["summary"]).replace("{branch}", workboard.branch_name(card))
     prompt = prompt.replace("{url}", url)
     return f"{prompt}\n\nAdditional instructions: {extra}" if extra else prompt
 
@@ -179,9 +174,3 @@ def start_agent(screen: curses.window, board: "workboard.Board", card: conf.Card
         if hidden:
             with contextlib.suppress(RuntimeError):
                 rexio.rex("do", "jira_open")
-
-
-def branch_name(card: conf.Card) -> str:
-    """A git branch name for a ticket: its key and summary in lower case, joined by hyphens, such as abc-12-fix-the-login."""
-    slug = re.sub(r"[^a-z0-9]+", "-", card["summary"].lower()).strip("-")[:50].rstrip("-")
-    return f"{card['key'].lower()}-{slug}" if slug else card["key"].lower()

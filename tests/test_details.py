@@ -592,9 +592,9 @@ def test_the_ticket_keys_work_in_the_details_view_on_the_ticket_on_show():
     )
     real_transition = jb.transition
 
-    def spy(s, b, moves, **kw):
+    def spy(b, moves, **kw):
         moved.append([(c["key"], status) for c, status in moves])
-        return real_transition(s, b, moves, **kw)
+        return real_transition(b, moves, **kw)
 
     with mock.patch.object(jb, "transition", spy):
         details_with([ord("M"), ord("?"), ord("U"), ord("q")], b, issue, extra)
@@ -610,7 +610,7 @@ def test_the_details_view_acts_on_a_ticket_that_is_not_on_the_board():
     assigned = []
     extra = (
         mock.patch.object(jb, "choose_assignee", lambda *a: ("@me", ME)),
-        mock.patch.object(jb, "assign", lambda s, b, cards, who, person, **kw: assigned.append((cards[0]["key"], cards[0]["status"], who))),
+        mock.patch.object(jb, "assign", lambda b, cards, who, person, **kw: assigned.append((cards[0]["key"], cards[0]["status"], who))),
         mock.patch.object(jb, "draw", lambda *a, **k: None),
     )
     details_with([ord("A"), ord("q")], b, issue, extra)

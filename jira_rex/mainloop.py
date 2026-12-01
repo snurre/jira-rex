@@ -10,7 +10,7 @@ import time
 import traceback
 from typing import Any, cast
 
-from . import actions, adf, agents, cache, conf, details, images, jira, navigate, onboarding, paint, popups, rexio, workboard
+from . import actions, adf, agents, cache, changes, conf, details, images, jira, navigate, onboarding, paint, popups, rexio, workboard
 
 KEYS = [
     ("", "Navigation"),
@@ -73,7 +73,7 @@ def mouse(screen: curses.window, board: "workboard.Board", kind: str, x: int, y:
         if press and target and target[0] != press[1]:
             actions.drop(screen, board, press[0], target[0])
         elif press and target and target[1] is not None:
-            actions.reorder(screen, board, press[0], target[0], target[1])
+            changes.reorder(board, press[0], target[0], target[1])
         return
     if kind in ("left", "right"):
         board.ci = min(max(board.ci + (1 if kind == "right" else -1), 0), max(len(board.columns()) - 1, 0))
@@ -161,56 +161,45 @@ def ticket_action(screen: curses.window, board: "workboard.Board", card: conf.Ca
 
     A key that changes Jira does nothing while Jira still works on every card it would change, and says so, before it
     asks anything, so that no text the user types is thrown away."""
-    changing = many if keypress in MANY_KEYS else [card]
-    if keypress in CHANGING_KEYS and changing and all(c["key"] in board.busy for c in changing):
-        board.msg = f"Jira is still working on {workboard.busy_names(changing)}. Try again in a moment."
+    if keypress in CHANGING_KEYS and changes.refuse_while_busy(board, many if keypress in MANY_KEYS else [card]):
         return True
     if keypress == ord("y"):
         actions.copy_menu(screen, board, card)
     elif keypress == ord("u"):
-        actions.copy(board, f"{jira.site()}/browse/{card['key']}")
+        actions.copy(board, jira.ticket_url(card["key"]))
     elif keypress == ord("o"):
-        actions.open_url(board, f"{jira.site()}/browse/{card['key']}")
+        actions.open_url(board, jira.ticket_url(card["key"]))
     elif keypress == ord("i"):
         agents.start_agent(screen, board, card)
     elif keypress in (ord("H"), ord("L"), SHIFT_LEFT, SHIFT_RIGHT):
-        order, step = board.order(), 1 if keypress in (ord("L"), SHIFT_RIGHT) else -1
-        steps = [
-            (card, order[order.index(card["status"]) + step])
-            for card in many
-            if card["status"] in order and 0 <= order.index(card["status"]) + step < len(order)
-        ]
+        steps = changes.neighbour_steps(board, many, 1 if keypress in (ord("L"), SHIFT_RIGHT) else -1)
         allowed = actions.allowed_moves(screen, board, [card for card, _ in steps]) if steps else {}
         if allowed is None:
             return True
-        moves = [(card, status) for card, status in steps if status in allowed[card["key"]]]
-        if moves:
-            actions.transition(screen, board, moves)
+        if changes.move_by_step(board, steps, allowed):
             board.marked.clear()
-        elif steps:
-            board.msg = f"The workflow does not allow {steps[0][0]['key']} → {steps[0][1]}. M shows the statuses it allows."
     elif keypress == ord("M"):
         allowed = actions.allowed_moves(screen, board, many)
         if allowed is None:
             return True
-        options = [(o, o) for o in board.order() if all(o in allowed[c["key"]] for c in many)]
+        options = [(o, o) for o in changes.common_statuses(many, allowed, board.order())]
         if not options:
             board.msg = f"The workflow allows no status that all {len(many)} tickets can move to"
             return True
         status = popups.pick(screen, f"{card['key']} →" if len(many) == 1 else f"{len(many)} tickets →", options)
         if status:
-            actions.transition(screen, board, [(card, status) for card in many])
+            changes.transition(board, [(card, status) for card in many])
             board.marked.clear()
     elif keypress == ord("A"):
         chosen = actions.choose_assignee(screen, board, f"{card['key']} assignee" if len(many) == 1 else f"Assignee of {len(many)} tickets")
         if chosen:
-            actions.assign(screen, board, many, *chosen)
+            changes.assign(board, many, *chosen)
             board.marked.clear()
     elif keypress == ord("P"):
         actions.set_priority(screen, board, many)
         board.marked.clear()
     elif keypress == ord("!"):
-        actions.toggle_flag(board, many)
+        changes.toggle_flag(board, many)
         board.marked.clear()
     elif keypress == ord("T"):
         actions.edit_labels(screen, board, many)
@@ -225,7 +214,7 @@ def ticket_action(screen: curses.window, board: "workboard.Board", card: conf.Ca
     elif keypress == ord("D"):
         actions.edit_description(screen, board, card)
     elif keypress == ord("W"):
-        actions.toggle_watch(screen, board, card)
+        changes.toggle_watch(board, card)
     elif keypress == ord("X"):
         actions.link_ticket(screen, board, card)
     else:
@@ -321,7 +310,7 @@ def handle_key(screen: curses.window, board: "workboard.Board", boards: "navigat
     elif keypress == ord("N"):
         actions.new_ticket(screen, board)
     elif keypress == ord("U"):  # needs no selected card: the moved cards may have left the column on show
-        actions.undo(screen, board)
+        changes.undo(board)
     elif not card:
         pass
     elif keypress == ord("x"):
@@ -333,7 +322,7 @@ def handle_key(screen: curses.window, board: "workboard.Board", boards: "navigat
         step = 1 if keypress in (ord("J"), SHIFT_DOWN) else -1
         at = items.index(card) + step
         if 0 <= at < len(items):
-            actions.rank(screen, board, card, items[at], step < 0)
+            changes.rank(board, card, items[at], step < 0)
     else:
         ticket_action(screen, board, card, many, keypress)
     seen = board.current()

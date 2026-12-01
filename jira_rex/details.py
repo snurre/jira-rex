@@ -5,7 +5,7 @@ import curses
 import time
 from typing import TYPE_CHECKING, Any
 
-from . import actions, adf, attachments, cache, conf, jira, mainloop, measure, paint, popups, previews
+from . import actions, adf, attachments, cache, changes, conf, jira, mainloop, measure, paint, popups, previews
 
 if TYPE_CHECKING:
     from . import workboard
@@ -528,11 +528,11 @@ def show_details(screen: curses.window, board: "workboard.Board", ticket_key: st
         elif keypress in (10, 13) and selected:
             target = selected[3]
         elif keypress in (10, 13):
-            actions.open_url(board, f"{jira.site()}/browse/{key}")
+            actions.open_url(board, jira.ticket_url(key))
         elif keypress == ord("?"):
             popups.show_help(screen, DETAIL_KEYS)
         elif keypress == ord("U"):
-            actions.undo(screen, board)
+            changes.undo(board)
             note = board.msg
             waiting |= set(board.busy)
         elif keypress in mainloop.TICKET_KEYS and not issue:

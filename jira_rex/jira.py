@@ -355,6 +355,11 @@ def site() -> str:
     return _site[0].rstrip("/")
 
 
+def ticket_url(key: str) -> str:
+    """The address of ticket `key` on the Jira site."""
+    return f"{site()}/browse/{key}"
+
+
 def on_site(host: str) -> bool:
     """Whether `host` is the Jira site's host. Before the site is known, any atlassian.net site counts."""
     site_host = urllib.parse.urlsplit(_site[0]).hostname if _site else None

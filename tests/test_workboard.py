@@ -386,5 +386,22 @@ def test_a_refresh_that_ended_behind_a_popup_is_not_reported_as_working():
     assert jb.board_status(b)[0] == "working"
 
 
+def test_set_facet_replaces_a_filter_and_an_empty_list_removes_it():
+    b = board([card("A-1", "To Do")])
+    jb.set_facet(b, "type", ["Bug"])
+    assert b.facets == {"type": ["Bug"]} and ("Clear all filters", "clear") in jb.filter_menu(b)
+    jb.set_facet(b, "type", [])
+    assert b.facets == {} and ("Clear all filters", "clear") not in jb.filter_menu(b)
+
+
+def test_copy_choices_list_the_key_url_branch_and_markdown_link():
+    c = {**card("ABC-12", "To Do"), "summary": "Fix the login"}
+    with mock.patch.object(jb, "site", lambda: "https://acme.atlassian.net"):
+        choices = dict(jb.copy_choices(c))
+    assert choices["Key"] == "ABC-12" and choices["URL"] == "https://acme.atlassian.net/browse/ABC-12"
+    assert choices["Branch name"] == "abc-12-fix-the-login"
+    assert choices["Markdown link"] == "[ABC-12: Fix the login](https://acme.atlassian.net/browse/ABC-12)"
+
+
 if __name__ == "__main__":
     run(globals())

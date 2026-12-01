@@ -3,6 +3,7 @@
 import datetime
 import json
 import os
+import re
 import threading
 import time
 from collections.abc import Callable, Collection
@@ -581,3 +582,38 @@ def facet_options(board: Board, kind: str) -> list[tuple[str, str]]:
         return [(f"{facet_label(board, kind, v)}  ({counts.get(v, 0)})", v) for v in order]
     rows = [(f"{facet_label(board, kind, v)}  ({n})", v) for v, n in sorted(counts.items(), key=lambda t: (-t[1], t[0]))]
     return rows + ([(f"{facet_label(board, kind, NONE)}  ({missing})", NONE)] if missing else [])
+
+
+def filter_menu(board: Board) -> list[tuple[str, str]]:
+    """The rows of the filter menu as (label, kind): each filter with its values, then "Clear all filters" when one is on."""
+    rows = []
+    for kind, title in FACETS.items():
+        values = board.facets.get(kind) or []
+        shown = board.who() if kind == "assignee" else ", ".join(facet_label(board, kind, v) for v in values) or "any"
+        rows.append((f"{title}: {shown}", kind))
+    return rows + ([("Clear all filters", "clear")] if any(board.facets.values()) else [])
+
+
+def set_facet(board: Board, kind: str, values: list[str]) -> None:
+    """Shows the cards that have any of `values` for the filter `kind`, or stops filtering by `kind` when `values` is empty."""
+    if values:
+        board.facets[kind] = values
+    else:
+        board.facets.pop(kind, None)
+
+
+def branch_name(card: conf.Card) -> str:
+    """A git branch name for a ticket: its key and summary in lower case, joined by hyphens, such as abc-12-fix-the-login."""
+    slug = re.sub(r"[^a-z0-9]+", "-", card["summary"].lower()).strip("-")[:50].rstrip("-")
+    return f"{card['key'].lower()}-{slug}" if slug else card["key"].lower()
+
+
+def copy_choices(card: conf.Card) -> list[tuple[str, str]]:
+    """What the copy menu offers for a ticket, as (name, text): its key, address, branch name and a Markdown link."""
+    url = jira.ticket_url(card["key"])
+    return [
+        ("Key", card["key"]),
+        ("URL", url),
+        ("Branch name", branch_name(card)),
+        ("Markdown link", f"[{card['key']}: {card['summary']}]({url})"),
+    ]

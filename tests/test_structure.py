@@ -8,7 +8,7 @@ from support import run
 
 import jira_rex
 
-CORE_MODULES = {"conf", "system", "measure", "jira", "cache", "adf", "rexio", "workboard"}
+CORE_MODULES = {"conf", "system", "measure", "jira", "cache", "adf", "rexio", "workboard", "changes"}
 
 
 def test_the_core_imports_no_view_module_and_the_view_reaches_jira_only_through_named_operations():

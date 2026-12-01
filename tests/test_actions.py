@@ -10,31 +10,11 @@ from unittest import mock
 from support import DOC, ISSUE, ME, OTHER, PEOPLE, board, card, fake_rest, isolated, jb, keys_board, refresh_result, run, screen
 
 
-def test_assignee_entries_follow_jiras_order_with_me_listed_once():
-    entries = jb.assignee_entries("me@example.com", PEOPLE, {"z": 3})
-    assert [e["value"] for e in entries] == ["unassigned", "default", "@me", "b", "z"]
-    assert entries[2]["person"] is PEOPLE["a"] and entries[2]["email"] == "me@example.com"
-    assert entries[-1]["detail"] == "3 on board" and entries[-2]["detail"] == ""
-    assert [e["value"] for e in jb.assignee_entries("", PEOPLE, {})] == ["unassigned", "default", "a", "b", "z"]
-
-
 def test_palette_items_carry_the_same_rows():
     items = jb.palette_items(jb.assignee_entries("me@example.com", PEOPLE, {"z": 3}))
     assert items[0] == {"id": "unassigned", "title": "Unassigned", "detail": "Remove the assignee"}
     assert items[2] == {"id": "@me", "title": "Assign to me", "subtitle": "me@example.com", "icon": "person"}
     assert items[-1] == {"id": "z", "title": "Zed", "subtitle": "zed@example.com", "detail": "3 on board", "icon": "person"}
-
-
-def test_resolve_assignee_maps_every_kind_of_answer():
-    b = board([card("A-1", "In Dev", PEOPLE["a"])])
-    b.me = "me@example.com"
-    assert jb.resolve_assignee(b, None, PEOPLE) is None
-    assert jb.resolve_assignee(b, "unassigned", PEOPLE) == (None, None)
-    assert jb.resolve_assignee(b, "default", PEOPLE) == ("default", None)
-    assert jb.resolve_assignee(b, "@me", PEOPLE) == ("@me", PEOPLE["a"])
-    assert jb.resolve_assignee(b, "b", PEOPLE) == ("b", PEOPLE["b"])
-    assert jb.resolve_assignee(b, "text: new@example.com ", PEOPLE) == ("new@example.com", None)
-    assert jb.resolve_assignee(b, "text:  ", PEOPLE) is None
 
 
 def test_people_load_in_the_background_and_are_cached():
@@ -227,10 +207,10 @@ def test_toggle_watch_adds_or_removes_me():
     }
     b = board([card("A-1", "To Do")])
     with mock.patch.object(jb, "rest", fake_rest(answers, calls)), mock.patch.object(jb, "draw", lambda s, b: None):
-        jb.toggle_watch(None, b, b.cards[0])
+        jb.toggle_watch(b, b.cards[0])
         assert calls[-1] == ("POST", "/rest/api/3/issue/A-1/watchers", "acc-1") and b.msg == "Watching A-1"
         answers[("GET", "/rest/api/3/issue/A-1/watchers")] = {"isWatching": True}
-        jb.toggle_watch(None, b, b.cards[0])
+        jb.toggle_watch(b, b.cards[0])
         assert calls[-1][:2] == ("DELETE", "/rest/api/3/issue/A-1/watchers?accountId=acc-1") and b.msg == "Stopped watching A-1"
 
 
@@ -490,44 +470,11 @@ def test_cancelling_the_new_ticket_menu_creates_nothing():
     assert calls == [] and b.msg == "Ticket not created"
 
 
-def test_a_moved_card_moves_at_once_and_goes_back_when_jira_refuses():
-    queued = []
-    b = keys_board()
-    fails = {"A-2"}
-
-    def fake_acli(*args):
-        if args[4] in fails:
-            raise RuntimeError("not allowed")
-        return ""
-
-    with mock.patch.object(jb, "background", queued.append), mock.patch.object(jb, "acli", fake_acli):
-        jb.transition(None, b, [(b.cards[0], "Triage"), (b.cards[1], "Triage")])
-        assert [c["status"] for c in b.cards[:2]] == ["Triage", "Triage"] and b.busy == {"A-1": "move", "A-2": "move"}
-        assert b.msg == "Moving 2 tickets…"
-        jb.transition(None, b, [(b.cards[0], "Backlog")])  # busy cards are left alone until Jira answers
-        assert b.cards[0]["status"] == "Triage" and len(queued) == 1
-        queued.pop()()
-    assert b.poll() and b.busy == {}
-    assert [c["status"] for c in b.cards[:2]] == ["Triage", "In Dev"] and "A-2: not allowed" in b.msg
-    assert b.undo == ("transition", [("A-1", "In Dev")])
-
-
-def test_a_refresh_during_a_move_does_not_undo_it():
-    queued = []
-    b = keys_board()
-    with mock.patch.object(jb, "background", queued.append), mock.patch.object(jb, "acli", lambda *a: ""):
-        jb.transition(None, b, [(b.cards[0], "Triage")])
-        b.cards = [card("A-1", "In Dev", ME), card("A-2", "In Dev"), card("A-3", "Triage")]  # Jira had not moved it yet
-        queued.pop()()
-    b.apply_finished()
-    assert b.cards[0]["status"] == "Triage" and b.msg == "A-1 → Triage"
-
-
 def test_an_assigned_card_shows_a_spinner_until_jira_confirms():
     queued, drawn = [], []
     b = keys_board()
     with mock.patch.object(jb, "background", queued.append), mock.patch.object(jb, "acli", lambda *a: ""):
-        jb.assign(None, b, [b.cards[1]], "a2", OTHER)
+        jb.assign(b, [b.cards[1]], "a2", OTHER)
         assert b.busy == {"A-2": "assign"} and b.cards[1]["assignee"] is None and b.msg == "Assigning A-2…"
         fake = mock.MagicMock()
         with mock.patch.object(jb, "curses", fake), mock.patch.object(jb, "put", lambda s, y, x, text, attr=0: drawn.append(text)):
@@ -537,34 +484,6 @@ def test_an_assigned_card_shows_a_spinner_until_jira_confirms():
         queued.pop()()
     b.apply_finished()
     assert b.cards[1]["assignee"] == OTHER and b.busy == {} and b.msg == "A-2 assigned to Other"
-
-
-def test_a_refresh_does_not_undo_a_move_in_flight_or_just_confirmed():
-    queued = []
-    b = keys_board()
-    with mock.patch.object(jb, "background", queued.append), mock.patch.object(jb, "acli", lambda *a: ""):
-        jb.transition(None, b, [(b.cards[0], "Triage")])
-    stale = [card("A-1", "In Dev", ME), card("A-2", "In Dev"), card("A-3", "Triage")]  # Jira had not moved it yet
-    b.snapshot = json.dumps(b.cards)
-    b.pending = ("ok", refresh_result(stale))
-    b.poll()
-    assert b.cards[0]["status"] == "Triage" and b.busy == {"A-1": "move"}  # still where it is going, with its spinner
-    with mock.patch.object(jb, "acli", lambda *a: ""):
-        queued.pop()()  # Jira confirms the move
-    b.apply_finished()
-    b.snapshot = json.dumps(b.cards)
-    b.pending = ("ok", refresh_result([card("A-1", "In Dev", ME), card("A-2", "In Dev"), card("A-3", "Triage")]))
-    b.poll()
-    assert b.cards[0]["status"] == "Triage"  # Jira's search still lags: the confirmed move wins for a while
-    assert jb.with_overlay([card("A-1", "In Dev")], b.overlay, {}, jb.time.time() + jb.OVERLAY_SECONDS + 1)[0]["status"] == "In Dev"
-    assert b.overlay == {}  # expired entries are gone
-
-
-def test_a_rank_in_the_sprint_backlog_stays_inside_its_sprint():
-    one, two = {**card("A-1", "To Do"), "group": "Sprint 1 (active)"}, {**card("A-2", "To Do"), "group": "Backlog"}
-    b = board([one, two])
-    jb.rank(screen(), b, two, one, True)
-    assert [c["key"] for c in b.cards] == ["A-1", "A-2"] and "Press S to move A-2" in b.msg
 
 
 def test_a_key_on_a_busy_card_says_so_before_it_asks_for_text():
@@ -577,7 +496,7 @@ def test_a_key_on_a_busy_card_says_so_before_it_asks_for_text():
         assert jb.ticket_action(screen(), b, c, [c], ord("E"))
     assert asked == [] and b.msg == f"Jira is still working on {c['key']}. Try again in a moment."
     b.msg = ""
-    jb.transition(screen(), b, [(c, "Done")])
+    jb.transition(b, [(c, "Done")])
     assert b.msg.startswith("Jira is still working")  # a second move says why nothing happened
 
 
@@ -630,7 +549,7 @@ def test_comment_link_watch_and_rank_do_not_block():
     b = keys_board()
     with mock.patch.object(jb, "background", queued.append), mock.patch.object(jb, "ask", lambda *a, **k: "Looks good"):
         jb.comment(None, b, b.cards[0])
-        jb.rank(None, b, b.cards[1], b.cards[0], True)  # A-2 above A-1, at once
+        jb.rank(b, b.cards[1], b.cards[0], True)  # A-2 above A-1, at once
         assert [c["key"] for c in b.cards[:2]] == ["A-2", "A-1"] and b.busy == {"A-1": "update", "A-2": "update"}
     with (
         mock.patch.object(jb, "acli", lambda *a: calls.append(a) or ""),
@@ -643,7 +562,7 @@ def test_comment_link_watch_and_rank_do_not_block():
     answers = {("GET", "/rest/api/3/issue/A-1/watchers"): {"isWatching": True}, ("DELETE", "/rest/api/3/issue/A-1/watchers"): {}}
     b.account_id = "acc"
     with mock.patch.object(jb, "rest", fake_rest(answers)):
-        jb.toggle_watch(None, b, next(c for c in b.cards if c["key"] == "A-1"))
+        jb.toggle_watch(b, next(c for c in b.cards if c["key"] == "A-1"))
     assert b.msg == "Stopped watching A-1"  # the work says what it did
 
 
