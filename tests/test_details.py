@@ -3,6 +3,8 @@
 import contextlib
 import json
 import os
+import struct
+import tempfile
 from pathlib import Path
 from unittest import mock
 
@@ -974,11 +976,11 @@ def test_a_picture_in_the_description_keeps_lines_for_its_image_when_images_show
 
 def test_pictures_load_into_the_cache_and_show_only_when_all_their_lines_are_on_screen():
     b = board([card("A-1", "In Dev")])
-    with isolated(KITTY=True, PICTURE_FILES={}):
+    with isolated(KITTY=True, FILES={}, LOADING=set()):
         item = jb.of_issue(PICTURE_ISSUE)
         with mock.patch.object(jb, "load", lambda email, attachment: ("image", f"/cache/{attachment['id']}.png")):
             jb.fetch_pictures(b, item)
-        assert jb.PICTURE_FILES == {"51": "/cache/51.png"}
+        assert jb.FILES == {"51": ("image", "/cache/51.png")} and not jb.LOADING
         lines = jb.detail_lines(PICTURE_ISSUE, 60)
         at = next(n for n, line in enumerate(lines) if line and jb.picture_of(line[0][1]))
         wanted = []
@@ -993,6 +995,54 @@ def test_pictures_load_into_the_cache_and_show_only_when_all_their_lines_are_on_
         assert place([0, 1, *range(at + 1, at + 9)]) == set()  # starts below the top edge
         with mock.patch.object(jb, "want_picture", lambda *a: False):  # the image is not in the cache: the caption stays
             assert jb.place_pictures(list(range(at - 2, at + 10)), lines, 3, 5) == set()
+
+
+def test_the_hover_preview_covers_only_the_attachments_it_can_show():
+    png = {"id": "1", "filename": "a.png", "mimeType": "image/png"}
+    note = {"id": "2", "filename": "notes.md", "mimeType": "text/markdown"}
+    pdf = {"id": "3", "filename": "a.pdf", "mimeType": "application/pdf"}
+    with isolated(KITTY=True):
+        assert [jb.previewable(a) for a in (png, note, pdf, None)] == [True, True, False, False]
+    with isolated(KITTY=False):
+        assert [jb.previewable(a) for a in (png, note)] == [False, True]
+
+
+def test_the_hover_preview_of_an_attachment_shows_text_an_image_a_spinner_or_the_failure():
+    note = {"id": "2", "filename": "notes.md", "mimeType": "text/markdown"}
+    png = {"id": "1", "filename": "a.png", "mimeType": "image/png"}
+    b = board([card("A-1", "In Dev")])
+    shown, wanted = [], []
+    tip = mock.MagicMock()
+    tip.getbegyx.return_value = (4, 6)
+
+    def window(title, rows, x, y, h, w):
+        shown.append((title, rows))
+        return tip
+
+    with tempfile.TemporaryDirectory() as directory:
+        image = os.path.join(directory, "a.png")
+        with open(image, "wb") as f:
+            f.write(jb.PNG_MAGIC + struct.pack(">I4sII", 13, b"IHDR", 800, 400))
+        with (
+            isolated(KITTY=True, FILES={}, LOADING=set()),
+            mock.patch.object(jb, "preview_window", window),
+            mock.patch.object(jb, "fetch_files", lambda *a: None),
+            mock.patch.object(jb, "want_picture", lambda path, row, col, cells: wanted.append((path, row, col, cells))),
+        ):
+            jb.attachment_tip(b, note, 0, 0, 40, 80)
+            assert "…" not in [jb.plain(row) for row in shown[-1][1]] and "|" not in jb.plain(
+                shown[-1][1][0]
+            )  # a spinner, nothing to read yet
+            jb.FILES["2"] = ("text", "\n\n".join(f"line {n}" for n in range(30)))
+            jb.attachment_tip(b, note, 0, 0, 40, 80)
+            title, rows = shown[-1]
+            assert title == "notes.md" and len(rows) == jb.PREVIEW_ROWS + 1 and jb.plain(rows[-1]) == "…" and jb.plain(rows[0]) == "line 0"
+            jb.FILES["1"] = ("image", image)
+            jb.attachment_tip(b, png, 0, 0, 40, 80)
+            assert len(shown[-1][1]) == 12 and wanted == [(image, 5, 8, (48, 12))]  # 2:1, so the 12 lines set the size
+            jb.FILES["1"] = ("error", "no token")
+            jb.attachment_tip(b, png, 0, 0, 40, 80)
+            assert any("could not load: no token" in jb.plain(row) for row in shown[-1][1])
 
 
 if __name__ == "__main__":

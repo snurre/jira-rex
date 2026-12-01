@@ -1,7 +1,7 @@
 """The ticket details view."""
 
-import contextlib
 import curses
+import struct
 import time
 from typing import Any
 
@@ -32,7 +32,11 @@ from . import (
 )
 
 Selection = tuple[tuple[int, int], tuple[int, int]]  # two (line, column) points
-PICTURE_FILES: dict[str, str] = {}  # the PNG file of each picture that has loaded, by attachment ID
+FILES: dict[
+    str, tuple[str, str]
+] = {}  # what each attachment that has loaded shows, by ID: ("image", PNG file), ("text", text) or ("error", reason)
+LOADING: set[str] = set()  # the IDs of the attachments that are loading
+PREVIEW_ROWS = 12  # the most lines in the preview of an attachment
 
 
 def section(title: str, width: int) -> list["adf.Line"]:
@@ -69,20 +73,32 @@ def fetch_avatars(board: "workboard.Board", people: list[dict[str, Any]]) -> Non
     conf.background(work)
 
 
-def fetch_pictures(board: "workboard.Board", item: "ticket.Ticket") -> None:
-    """Loads the pictures in the description and comments of `item` into the cache, in the background, and notes their PNG
-    files in `PICTURE_FILES`. The view shows them on its next frame. A picture that cannot load stays a caption. Does nothing
-    when the terminal cannot show images."""
-    wanted = [a for a in ticket.picture_files(item) if str(a["id"]) not in PICTURE_FILES]
-    if not images.KITTY or not wanted:
+def fetch_files(board: "workboard.Board", wanted: list[dict[str, Any]]) -> None:
+    """Loads the attachments in `wanted` that have not loaded yet into the cache, in the background, and notes what each shows
+    in `FILES`. The view shows them on its next frame."""
+    wanted = [a for a in wanted if str(a["id"]) not in FILES and str(a["id"]) not in LOADING]
+    if not wanted:
         return
     email = board.me
+    LOADING.update(str(a["id"]) for a in wanted)
 
     def load(attachment: dict[str, Any]) -> None:
-        with contextlib.suppress(RuntimeError, OSError):
-            PICTURE_FILES[str(attachment["id"])] = attachments.load(email or jira.my_email(), attachment)[1]
+        ident = str(attachment["id"])
+        try:
+            FILES[ident] = attachments.load(email or jira.my_email(), attachment)
+        except (RuntimeError, OSError) as e:
+            FILES[ident] = ("error", str(e))
+        finally:
+            LOADING.discard(ident)
 
     conf.background(lambda: conf.side_by_side(load, wanted))
+
+
+def fetch_pictures(board: "workboard.Board", item: "ticket.Ticket") -> None:
+    """Loads the pictures in the description and comments of `item`. A picture that cannot load stays a caption. Does nothing
+    when the terminal cannot show images."""
+    if images.KITTY:
+        fetch_files(board, ticket.picture_files(item))
 
 
 def place_pictures(rows: list[int], lines: list["adf.Line"], y0: int, x0: int) -> set[int]:
@@ -95,7 +111,8 @@ def place_pictures(rows: list[int], lines: list["adf.Line"], y0: int, x0: int) -
         for text, style in lines[index]:
             picture = images.picture_of(style)
             whole = picture and rows[n : n + picture[1]] == list(range(index, index + picture[1]))
-            if picture and whole and images.want_picture(PICTURE_FILES.get(picture[0]), y0 + 1 + n, x0 + x, (picture[2], picture[1])):
+            kind, path = FILES.get(picture[0] if picture else "", ("", ""))
+            if picture and whole and kind == "image" and images.want_picture(path, y0 + 1 + n, x0 + x, (picture[2], picture[1])):
                 covered.update(range(index, index + picture[1]))
             x += measure.text_width(text)
     return covered
@@ -247,11 +264,48 @@ def waiting_lines(tickets: "ticket.Tickets", key: str, now: float, width: int, p
     return [*[[]] * ((page - 1) // 2), [(" " * ((width - 1) // 2), ""), (term.spinner(now), "bold")]]
 
 
-def details_tip(board: "workboard.Board", tickets: "ticket.Tickets", hover: tuple[str, int, int, float], h: int, w: int) -> curses.window:
+def previewable(attachment: dict[str, Any] | None) -> bool:
+    """Whether the hover preview can show an attachment: a text file, or an image when the terminal shows images."""
+    kind = ticketfiles.kind_of(attachment) if attachment else None
+    return kind == "text" or (kind == "image" and images.KITTY)
+
+
+def attachment_tip(board: "workboard.Board", attachment: dict[str, Any], x: int, y: int, h: int, w: int) -> curses.window:
+    """The preview window of an attachment: an image scaled to fit, or the start of a Markdown or text file as styled lines.
+    The file loads in the background, and the window shows a spinner or the reason it failed until it has."""
+    ident, width = str(attachment["id"]), popups.preview_width(w)
+    fetch_files(board, [attachment])
+    kind, content = FILES.get(ident, ("", ""))
+    size = (0, 0)
+    if kind == "image":
+        try:
+            size = images.fit_image(*attachments.png_size(content), width, PREVIEW_ROWS)
+        except (OSError, struct.error):
+            kind, content = "error", "this image could not be read"
+    rows: list[adf.Span | adf.Line]
+    if kind == "image":
+        rows = [[] for _ in range(size[1])]
+    elif kind == "text":
+        lines = attachments.markdown_lines(content, width)
+        rows = [*lines[:PREVIEW_ROWS], *([[("…", "dim")]] if len(lines) > PREVIEW_ROWS else [])]
+    else:
+        rows = previews.loading_rows(f"could not load: {content}" if kind == "error" else term.spinner(time.monotonic()), width)
+    tip = popups.preview_window(attachment.get("filename", "file"), rows, x, y, h, w)
+    if kind == "image":
+        top, left = tip.getbegyx()
+        images.want_picture(content, top + 1, left + 2, size)
+    return tip
+
+
+def details_tip(
+    board: "workboard.Board", tickets: "ticket.Tickets", issue: dict[str, Any] | None, hover: tuple[str, int, int, float], h: int, w: int
+) -> curses.window:
     """The preview window of the link under the mouse in the details view, for `hover` as (link, x, y, since). A ticket
-    link previews the ticket; a web link previews its Confluence page or pull request. The data loads in the background
-    (through `tickets`), and the window shows a spinner or the error until it has."""
+    link previews the ticket; a web link previews its Confluence page or pull request; an attachment previews its image or
+    text. The data loads in the background (through `tickets`), and the window shows a spinner or the error until it has."""
     link, x, y, _ = hover
+    if link.startswith("file:"):
+        return attachment_tip(board, ticketfiles.find(issue or {}, link[5:]) or {"id": 0}, x, y, h, w)
     if link.startswith("url:"):
         url = link[4:]
         tickets.open_preview(url)
@@ -305,7 +359,7 @@ def show_details(screen: curses.window, board: "workboard.Board", ticket_key: st
     rendered: tuple[dict[str, Any] | None, int, list[adf.Line]] = (None, 0, [])
     # The view draws after a key or a change, while a spinner turns, when a preview is due, and once a second for the
     # board under it, not on every mouse move or idle wake-up.
-    dirty, drawn_at, tip_drawn = True, 0.0, False
+    dirty, drawn_at, tip_drawn, was_loading = True, 0.0, False, False
     hits: list[tuple[int, int, int, str | None]] = []  # the links drawn last, as (y, x0, x1, link)
     while True:
         if board.apply_finished():
@@ -350,7 +404,10 @@ def show_details(screen: curses.window, board: "workboard.Board", ticket_key: st
         selected = links[focus] if focus is not None else None
         now = time.monotonic()
         resting = hover is not None and now - hover[3] >= conf.HOVER_DELAY
-        loading = tickets.loading or tickets.links_loading or tickets.preview_loading
+        files_loading = bool(LOADING)
+        dirty = dirty or (was_loading and not files_loading)  # a file just loaded
+        was_loading = files_loading
+        loading = tickets.loading or tickets.links_loading or tickets.preview_loading or files_loading
         if dirty or loading or (resting and not tip_drawn) or paint.animating(board) or now - drawn_at >= 1.0:
             if fill:
                 screen.erase()
@@ -389,7 +446,7 @@ def show_details(screen: curses.window, board: "workboard.Board", ticket_key: st
             term.put(win, ph - 1, 2, f" {hint} · {' · '.join(x for x in nav if x)} {more}"[: pw - 4], curses.A_DIM)
             windows = [win]
             if hover is not None and resting:
-                windows.append(details_tip(board, tickets, hover, h, w))
+                windows.append(details_tip(board, tickets, issue, hover, h, w))
             term.show(*windows)
             images.keep_avatars()
             dirty, drawn_at, tip_drawn = False, now, resting
@@ -462,8 +519,10 @@ def show_details(screen: curses.window, board: "workboard.Board", ticket_key: st
             if kind == "move":
                 hovered = hover
                 over = ticket_at(hits, mx, my)
-                if over and (over.startswith("file:") or (over.startswith("url:") and not webpreviews.preview_kind(over[4:]))):
-                    over = None  # an attachment, or a web link with no kind of preview
+                if over and over.startswith("file:"):
+                    over = over if previewable(ticketfiles.find(issue or {}, over[5:])) else None  # an attachment the preview cannot show
+                elif over and over.startswith("url:") and not webpreviews.preview_kind(over[4:]):
+                    over = None  # a web link with no kind of preview
                 over = over if over != key else None
                 if not over:
                     hover = None
