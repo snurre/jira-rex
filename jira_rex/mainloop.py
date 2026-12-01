@@ -8,49 +8,27 @@ import os
 import sys
 import time
 import traceback
+from collections.abc import Callable
 from typing import Any, cast
 
-from . import actions, adf, agents, cache, changes, conf, details, images, jira, navigate, onboarding, paint, popups, rexio, workboard
-
-KEYS = [
-    ("", "Navigation"),
-    ("arrows h j k l", "select a column / card"),
-    ("enter v space", "ticket details (also a double-click)"),
-    ("g", "go to a ticket by its key, such as ABC-123"),
-    ("/", "search the key, summary and assignee; Esc clears"),
-    ("f", "filter: assignee, type, priority, label, epic"),
-    ("s", "swimlanes: none / by epic / by assignee"),
-    ("b", "switch between the board and its backlog"),
-    ("p", "projects: a board, my work or a saved filter"),
-    ("Tab / S-Tab", "next / previous project"),
-    ("x", "mark a card; M A P T S ! H L then change all"),
-    ("Esc", "clear the marks, then the search, then hide the board"),
-    ("y", "copy: key, URL, branch name, Markdown link"),
-    ("u", "copy the URL"),
-    ("o", "open in the browser"),
-    ("i", "start a coding agent on the ticket"),
-    ("r", f"refresh (also every {conf.REFRESH} s by itself)" if conf.REFRESH else "refresh"),
-    ("rest on a card", "preview the ticket"),
-    ("q", "hide the board, which keeps running (without Rex: quit)"),
-    ("Q", "quit the board"),
-    ("", ""),
-    ("", "Actions"),
-    ("H L  S-← →", "move to the previous / next status (or drag)"),
-    ("J K  S-↓ ↑", "move down / up in the column (or drag)"),
-    ("M", "move to any status"),
-    ("A", "assign, or unassign"),
-    ("P", "set the priority"),
-    ("!", "flag as an impediment / remove the flag"),
-    ("C", "comment"),
-    ("E", "edit the summary"),
-    ("D", "edit the description in $EDITOR"),
-    ("T", "add or remove a label"),
-    ("S", "move to a sprint or the backlog"),
-    ("W", "watch / stop watching"),
-    ("X", "link to another ticket"),
-    ("N", "new ticket, with its fields"),
-    ("U", "undo the last move or assignment"),
-]
+from . import (
+    actions,
+    adf,
+    agents,
+    cache,
+    changes,
+    conf,
+    details,
+    images,
+    jira,
+    keymap,
+    navigate,
+    onboarding,
+    paint,
+    popups,
+    rexio,
+    workboard,
+)
 
 
 def mouse(screen: curses.window, board: "workboard.Board", kind: str, x: int, y: int) -> None:
@@ -100,17 +78,6 @@ def mouse(screen: curses.window, board: "workboard.Board", kind: str, x: int, y:
             board.view.last_click = (card["key"], now)
 
 
-SHIFT_LEFT, SHIFT_RIGHT = curses.KEY_SLEFT, curses.KEY_SRIGHT
-SHIFT_UP, SHIFT_DOWN = curses.KEY_SR, curses.KEY_SF
-# The keys of `ticket_action`, which work on the board and in the details view; CHANGING_KEYS are the ones that change Jira.
-CHANGING_KEYS = {ord(ch) for ch in "HLMAPTSCEDWX!"} | {SHIFT_LEFT, SHIFT_RIGHT}
-MANY_KEYS = {ord(ch) for ch in "HLMAPTS!"} | {SHIFT_LEFT, SHIFT_RIGHT}  # the keys that change every marked card
-TICKET_KEYS = CHANGING_KEYS | {ord(ch) for ch in "yuoi"}
-# Keys that work while the board has no columns: refresh, filter, search, new ticket, undo, help, backlog, projects, Tab,
-# hide, quit and Esc.
-EMPTY_BOARD_KEYS = {ord(ch) for ch in "rf/gNU?bpqQ"} | {9, curses.KEY_BTAB, 27}
-
-
 def handle_request(
     screen: curses.window, board: "workboard.Board", boards: "navigate.OpenBoards", request: dict[str, Any]
 ) -> "workboard.Board":
@@ -155,71 +122,97 @@ def due_for_refresh(board: "workboard.Board", now: float, after: int | None = No
     )
 
 
+TicketHandler = Callable[[curses.window, "workboard.Board", conf.Card, list[conf.Card], int], None]
+
+
+def on_step_status(screen: curses.window, board: "workboard.Board", card: conf.Card, many: list[conf.Card], keypress: int) -> None:
+    """`H` and `L`: moves each card to the previous or next status that its workflow allows."""
+    steps = changes.neighbour_steps(board, many, 1 if keypress in (ord("L"), keymap.SHIFT_RIGHT) else -1)
+    allowed = actions.allowed_moves(screen, board, [c for c, _ in steps]) if steps else {}
+    if allowed is not None and changes.move_by_step(board, steps, allowed):
+        board.marked.clear()
+
+
+def on_move_status(screen: curses.window, board: "workboard.Board", card: conf.Card, many: list[conf.Card], keypress: int) -> None:
+    """`M`: asks for a status that every card may move to, and moves them."""
+    allowed = actions.allowed_moves(screen, board, many)
+    if allowed is None:
+        return
+    options = [(o, o) for o in changes.common_statuses(many, allowed, board.order())]
+    if not options:
+        board.msg = f"The workflow allows no status that all {len(many)} tickets can move to"
+        return
+    status = popups.pick(screen, f"{card['key']} →" if len(many) == 1 else f"{len(many)} tickets →", options)
+    if status:
+        changes.transition(board, [(card, status) for card in many])
+        board.marked.clear()
+
+
+def on_assign(screen: curses.window, board: "workboard.Board", card: conf.Card, many: list[conf.Card], keypress: int) -> None:
+    """`A`: asks who to assign to, and assigns the cards."""
+    chosen = actions.choose_assignee(screen, board, f"{card['key']} assignee" if len(many) == 1 else f"Assignee of {len(many)} tickets")
+    if chosen:
+        changes.assign(board, many, *chosen)
+        board.marked.clear()
+
+
+def on_priority(screen: curses.window, board: "workboard.Board", card: conf.Card, many: list[conf.Card], keypress: int) -> None:
+    """`P`: asks for a priority and sets it on the cards."""
+    actions.set_priority(screen, board, many)
+    board.marked.clear()
+
+
+def on_flag(screen: curses.window, board: "workboard.Board", card: conf.Card, many: list[conf.Card], keypress: int) -> None:
+    """`!`: flags the cards, or removes the flag when all of them have it."""
+    changes.toggle_flag(board, many)
+    board.marked.clear()
+
+
+def on_labels(screen: curses.window, board: "workboard.Board", card: conf.Card, many: list[conf.Card], keypress: int) -> None:
+    """`T`: adds or removes a label on the cards."""
+    actions.edit_labels(screen, board, many)
+    board.marked.clear()
+
+
+def on_sprint(screen: curses.window, board: "workboard.Board", card: conf.Card, many: list[conf.Card], keypress: int) -> None:
+    """`S`: moves the cards to a sprint or the backlog."""
+    actions.move_to_sprint(screen, board, many)
+    board.marked.clear()
+
+
+TICKET_HANDLERS: dict[str, TicketHandler] = {
+    "copy_menu": lambda screen, board, card, many, keypress: actions.copy_menu(screen, board, card),
+    "copy_url": lambda screen, board, card, many, keypress: actions.copy(board, jira.ticket_url(card["key"])),
+    "open_in_browser": lambda screen, board, card, many, keypress: actions.open_url(board, jira.ticket_url(card["key"])),
+    "start_agent": lambda screen, board, card, many, keypress: agents.start_agent(screen, board, card),
+    "step_status": on_step_status,
+    "move_status": on_move_status,
+    "assign": on_assign,
+    "priority": on_priority,
+    "flag": on_flag,
+    "labels": on_labels,
+    "sprint": on_sprint,
+    "comment": lambda screen, board, card, many, keypress: actions.comment(screen, board, card),
+    "summary": lambda screen, board, card, many, keypress: actions.edit_summary(screen, board, card),
+    "description": lambda screen, board, card, many, keypress: actions.edit_description(screen, board, card),
+    "watch": lambda screen, board, card, many, keypress: changes.toggle_watch(board, card),
+    "link": lambda screen, board, card, many, keypress: actions.link_ticket(screen, board, card),
+}
+
+
 def ticket_action(screen: curses.window, board: "workboard.Board", card: conf.Card, many: list[conf.Card], keypress: int) -> bool:
     """The keys that act on a ticket, the same on the board and in the details view: copy (y, u), open in the browser (o),
-    start the agent (i), and the uppercase keys that change it in Jira. `many` is what M, A, P, T, S, !, H and L change: the
+    start the agent (i), and the uppercase keys that change it in Jira. `many` is what the commands with `many` change: the
     marked cards on the board, or just `card`. Returns whether `keypress` is one of these keys.
 
     A key that changes Jira does nothing while Jira still works on every card it would change, and says so, before it
     asks anything, so that no text the user types is thrown away."""
-    if keypress in CHANGING_KEYS and changes.refuse_while_busy(board, many if keypress in MANY_KEYS else [card]):
-        return True
-    if keypress == ord("y"):
-        actions.copy_menu(screen, board, card)
-    elif keypress == ord("u"):
-        actions.copy(board, jira.ticket_url(card["key"]))
-    elif keypress == ord("o"):
-        actions.open_url(board, jira.ticket_url(card["key"]))
-    elif keypress == ord("i"):
-        agents.start_agent(screen, board, card)
-    elif keypress in (ord("H"), ord("L"), SHIFT_LEFT, SHIFT_RIGHT):
-        steps = changes.neighbour_steps(board, many, 1 if keypress in (ord("L"), SHIFT_RIGHT) else -1)
-        allowed = actions.allowed_moves(screen, board, [card for card, _ in steps]) if steps else {}
-        if allowed is None:
-            return True
-        if changes.move_by_step(board, steps, allowed):
-            board.marked.clear()
-    elif keypress == ord("M"):
-        allowed = actions.allowed_moves(screen, board, many)
-        if allowed is None:
-            return True
-        options = [(o, o) for o in changes.common_statuses(many, allowed, board.order())]
-        if not options:
-            board.msg = f"The workflow allows no status that all {len(many)} tickets can move to"
-            return True
-        status = popups.pick(screen, f"{card['key']} →" if len(many) == 1 else f"{len(many)} tickets →", options)
-        if status:
-            changes.transition(board, [(card, status) for card in many])
-            board.marked.clear()
-    elif keypress == ord("A"):
-        chosen = actions.choose_assignee(screen, board, f"{card['key']} assignee" if len(many) == 1 else f"Assignee of {len(many)} tickets")
-        if chosen:
-            changes.assign(board, many, *chosen)
-            board.marked.clear()
-    elif keypress == ord("P"):
-        actions.set_priority(screen, board, many)
-        board.marked.clear()
-    elif keypress == ord("!"):
-        changes.toggle_flag(board, many)
-        board.marked.clear()
-    elif keypress == ord("T"):
-        actions.edit_labels(screen, board, many)
-        board.marked.clear()
-    elif keypress == ord("S"):
-        actions.move_to_sprint(screen, board, many)
-        board.marked.clear()
-    elif keypress == ord("C"):
-        actions.comment(screen, board, card)
-    elif keypress == ord("E"):
-        actions.edit_summary(screen, board, card)
-    elif keypress == ord("D"):
-        actions.edit_description(screen, board, card)
-    elif keypress == ord("W"):
-        changes.toggle_watch(board, card)
-    elif keypress == ord("X"):
-        actions.link_ticket(screen, board, card)
-    else:
+    command = keymap.COMMAND_OF_KEY.get(keypress)
+    if command is None or not command.ticket:
         return False
+    if command.changes_jira and changes.refuse_while_busy(board, many if command.many else [card]):
+        return True
+    TICKET_HANDLERS[command.name](screen, board, card, many, keypress)
     return True
 
 
@@ -249,21 +242,23 @@ def handle_key(screen: curses.window, board: "workboard.Board", boards: "navigat
     """Applies `keypress` (a key code from getch) to `board`, drawn on the curses `screen`. `boards` holds the boards
     made so far, by project index (and (index, "backlog") for a backlog). Returns the board on show, which the keys
     `b`, `p`, Tab and the board list can change, or None when the key closes the board."""
+    command = keymap.COMMAND_OF_KEY.get(keypress)
+    name = command.name if command else ""
     cols = board.columns()
-    if not cols and keypress not in EMPTY_BOARD_KEYS:
+    if not cols and (command is None or command.needs_card):
         return board
     items = cols[min(board.ci, len(cols) - 1)].cards if cols else []
     card = board.current()
     many = workboard.targets(board, card) if card else []
-    # Lowercase keys: select, filter and views. Nothing here changes Jira.
-    if keypress == ord("Q"):
+    # Commands that select, filter and show views change nothing in Jira.
+    if name == "quit":
         return None
-    if keypress == ord("q"):
+    if name == "hide":
         if not os.environ.get("REX_BLOCK"):
             return None  # without Rex there is no window to hide
         hide_window(board)
         return board
-    if keypress == 27:
+    if name == "escape":
         event = popups.read_mouse(screen)
         if event is not None:
             mouse(screen, board, *event)
@@ -274,53 +269,53 @@ def handle_key(screen: curses.window, board: "workboard.Board", boards: "navigat
             board.search = ""
         elif os.environ.get("REX_BLOCK"):
             hide_window(board)
-    elif keypress == ord("/"):
+    elif name == "search":
         actions.search_board(screen, board)
-    elif keypress in (ord("l"), curses.KEY_RIGHT):
+    elif name == "right":
         board.ci = min(board.ci + 1, len(cols) - 1)
-    elif keypress in (ord("h"), curses.KEY_LEFT):
+    elif name == "left":
         board.ci = max(board.ci - 1, 0)
-    elif keypress in (ord("j"), curses.KEY_DOWN):
+    elif name == "down":
         board.row[board.ci] = min(board.row.get(board.ci, 0) + 1, max(len(items) - 1, 0))
-    elif keypress in (ord("k"), curses.KEY_UP):
+    elif name == "up":
         board.row[board.ci] = max(board.row.get(board.ci, 0) - 1, 0)
-    elif keypress == ord("f"):
+    elif name == "filter":
         actions.choose_filter(screen, board)
-    elif keypress == ord("s"):
+    elif name == "lanes":
         if board.flat:
             board.msg = "The backlog has no swimlanes"
         else:
             board.lanes = workboard.LANES[(workboard.LANES.index(board.lanes) + 1) % len(workboard.LANES)]
             board.view.lane_top, board.msg = 0, f"Swimlanes by {board.lanes}" if board.lanes else "No swimlanes"
-    elif keypress == ord("b"):
+    elif name == "backlog":
         if not board.flat and not (conf.PROJECT or conf.env("BACKLOG_JQL")):
             # Without a project the backlog query would be every open issue of the whole site.
             board.msg = "This view has no backlog: it is not one project (set backlog_jql for it)"
             return board
         return navigate.show_project(boards, conf.CURRENT, backlog=not board.flat)
-    elif keypress == ord("p"):
+    elif name == "projects":
         return navigate.browse_boards(screen, board, boards)
-    elif keypress in (9, curses.KEY_BTAB) and len(conf.PROJECTS) > 1:
-        return navigate.show_project(boards, (conf.CURRENT + (1 if keypress == 9 else -1)) % len(conf.PROJECTS))
-    elif keypress == ord("?"):
+    elif name in ("next_project", "previous_project") and len(conf.PROJECTS) > 1:
+        return navigate.show_project(boards, (conf.CURRENT + (1 if name == "next_project" else -1)) % len(conf.PROJECTS))
+    elif name == "help":
         popups.show_help(screen)
-    elif keypress == ord("r"):
+    elif name == "refresh":
         board.start_fetch()
-    elif keypress == ord("g"):
+    elif name == "go_to_ticket":
         go_to_ticket(screen, board)
-    elif keypress == ord("N"):
+    elif name == "new_ticket":
         actions.new_ticket(screen, board)
-    elif keypress == ord("U"):  # needs no selected card: the moved cards may have left the column on show
+    elif name == "undo":  # needs no selected card: the moved cards may have left the column on show
         changes.undo(board)
     elif not card:
         pass
-    elif keypress == ord("x"):
+    elif name == "mark":
         board.marked ^= {card["key"]}
         board.msg = f"{len(board.marked)} marked · M A P T S ! H L act on all of them · Esc clears" if board.marked else "No cards marked"
-    elif keypress in (10, 13, ord("v"), ord(" ")):
+    elif name == "open_details":
         details.show_details(screen, board, card["key"])
-    elif keypress in (ord("J"), ord("K"), SHIFT_DOWN, SHIFT_UP):
-        step = 1 if keypress in (ord("J"), SHIFT_DOWN) else -1
+    elif name == "rank":
+        step = 1 if keypress in (ord("J"), keymap.SHIFT_DOWN) else -1
         at = items.index(card) + step
         if 0 <= at < len(items):
             changes.rank(board, card, items[at], step < 0)

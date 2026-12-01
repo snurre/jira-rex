@@ -7,7 +7,7 @@ import time
 from collections.abc import Callable, Iterable
 from typing import TYPE_CHECKING, Any, Literal, TypeVar, overload
 
-from . import images, mainloop, measure, paint, rexio
+from . import images, keymap, mainloop, measure, paint, rexio
 
 if TYPE_CHECKING:
     from . import workboard
@@ -337,7 +337,7 @@ def ask(screen: curses.window, title: str, initial: str = "") -> str | None:
 def help_columns(width: int, keys: list[tuple[str, str]] | None = None) -> list[list[tuple[str, str]]]:
     """A key list (KEYS by default) as columns of rows for the `?` popup: one column, or navigation and actions side by
     side when two columns of `width` cells fit."""
-    keys = mainloop.KEYS if keys is None else keys
+    keys = keymap.KEYS if keys is None else keys
     split = keys.index(("", ""))
     return [keys[:split], keys[split + 1 :]] if width else [keys]
 
@@ -346,7 +346,7 @@ def show_help(screen: curses.window, keys: list[tuple[str, str]] | None = None) 
     """The `?` popup for the view it opens from: the board's KEYS, or another list such as DETAIL_KEYS. It shows
     navigation and actions side by side when they fit, and scrolls with j/k when they are taller than the window. Any
     other key or click closes it. Mouse moves and the wheel do not, because the details view reports every move."""
-    keys = mainloop.KEYS if keys is None else keys
+    keys = keymap.KEYS if keys is None else keys
     top = 0
     screen.timeout(-1)
     while True:

@@ -129,5 +129,26 @@ def test_an_idle_board_redraws_once_a_second_and_at_once_after_a_change():
     assert not jb.should_draw(False, b, 10.1, 10.0) and jb.should_draw(False, b, 11.0, 10.0)  # an agent's spinner: once a second
 
 
+def test_every_command_has_keys_and_no_key_runs_two_commands():
+    names = [command.name for command in jb.COMMANDS]
+    assert len(names) == len(set(names)) and set(jb.BINDINGS) == set(names)
+    keys = [code for codes, _ in jb.BINDINGS.values() for code in codes]
+    assert len(keys) == len(set(keys))
+
+
+def test_every_ticket_command_has_a_handler_and_every_command_with_help_a_key_label():
+    ticket = {command.name for command in jb.COMMANDS if command.ticket}
+    assert set(jb.TICKET_HANDLERS) == ticket
+    assert all(jb.BINDINGS[command.name][1] for command in jb.COMMANDS if command.help)
+    assert jb.CHANGING_KEYS <= jb.TICKET_KEYS and jb.MANY_KEYS <= jb.CHANGING_KEYS
+
+
+def test_the_help_lists_the_actions_of_the_commands_and_the_details_view_leaves_out_ranking():
+    board_rows, details_rows = dict(jb.action_rows(False)), dict(jb.action_rows(True))
+    assert board_rows["J K  S-↓ ↑"] == "move down / up in the column (or drag)" and "J K  S-↓ ↑" not in details_rows
+    assert details_rows["N"] == "new subtask" and board_rows["N"] == "new ticket, with its fields"
+    assert details_rows["H L  S-← →"] == "move to the previous / next status"
+
+
 if __name__ == "__main__":
     run(globals())

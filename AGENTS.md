@@ -72,12 +72,14 @@ Keep the key rule: a lowercase key never changes Jira, and an uppercase key (or 
 
 To add or change a key, change all of these:
 
-1. The handler. A key that acts on a ticket goes in `ticket_action()`, which the board and the details view share, and in `TICKET_KEYS` (and `CHANGING_KEYS` when it changes Jira). Any other board key goes in `handle_key()`, and a details view key in `show_details()`. An action that can change several tickets takes `targets(board, card)`, the marked cards or the selected one. Add a test that sends the key through `handle_key()` or `show_details()`.
-2. `HELP` (the bottom line), `KEYS` (the board's `?` popup) and `DETAIL_KEYS` (the details view's `?` popup).
-3. The key list in the package docstring, `jira_rex/__init__.py`.
-4. The keys tables in `README.md`.
+1. The command, in `commands.COMMANDS`: its name, the text of its row in the help (`help`, and `details_help` when the details view says it differently), and its flags. `ticket` is for a command that acts on a ticket, on the board and in the details view. `changes_jira` and `many` make the board wait while Jira works on the tickets, and let the command change every marked card. `needs_card=False` lets it work on an empty board.
+2. Its keys, in `keymap.BINDINGS`: the key codes and the label in the help. The sets `TICKET_KEYS`, `CHANGING_KEYS`, `MANY_KEYS` and `EMPTY_BOARD_KEYS`, and the action rows of `KEYS` and `DETAIL_KEYS`, follow from the command and its binding.
+3. The handler. A `ticket` command goes in `TICKET_HANDLERS` in `mainloop`, which the board and the details view share. Any other board command goes in `handle_key()`, and a details view key in `show_details()`. A handler for several tickets uses `targets(board, card)`, the marked cards or the selected one. Add a test that sends the key through `handle_key()` or `show_details()`.
+4. The navigation rows of `KEYS` and `DETAIL_KEYS` in `keymap` (only for a key that has no `help`), and `HELP` (the bottom line) in `paint`.
+5. The key list in the package docstring, `jira_rex/__init__.py`.
+6. The keys tables in `README.md`.
 
-If the key works on an empty board, add it to `EMPTY_BOARD_KEYS`.
+A test checks that every command has keys, that no key runs two commands, and that every `ticket` command has a handler.
 
 ### Rex integration
 
@@ -140,6 +142,7 @@ The core modules:
 | `adf` | Ticket text: ADF to lines of (text, style) spans, links and ticket keys. A style is a list of names, such as "lozenge green", that the view turns into colours. |
 | `rexio` | Status reports to Rex, the `rex` command, sessions, and the agent states on cards. |
 | `workboard` | The `Board` class: cards, columns (`Column`: title, statuses, cards), the cursor (`ci`, `row`), `notify()` for the status line (a frontend may set `on_notify`), `TerminalView` (`board.view`: scroll, drawn hit areas and the mouse, which only the curses frontend uses), filters (`filter_menu()`, `set_facet()`), the overlay of changes in flight, and what the copy menu offers (`copy_choices()`, `branch_name()`). |
+| `commands` | The commands a user can run, with their flags (`COMMANDS`, `BY_NAME`). A frontend binds its own keys or menu entries to the names. It imports nothing else of the package. |
 | `changes` | The changes to tickets, with no screen: `change_in_background()`, `transition()`, `assign()`, `rank()`, `undo()`, the labels, priority, comment and link changes, the rows of the assignee, label and link pickers, the rules of a status move (`neighbour_steps()`, `permitted_moves()`, `common_statuses()`), and the steps of a new ticket (`new_draft()`, `finish_created()`, `note_created()`). A frontend asks the user, then calls one of these. |
 
 The view modules:
@@ -156,9 +159,10 @@ The view modules:
 | `actions` | The keys that change a ticket: what they ask (pickers, text boxes, the editor). The change itself is a call to `changes`. `wait_for()`. |
 | `onboarding` | Installs and logins (`needed_logins()`, `setup_step()`). |
 | `navigate` | Projects, boards, saved filters and views: what the board shows. |
-| `mainloop` | Keys, the mouse, the main loop (`run()`) and `main()`. |
+| `keymap` | The curses frontend's keys: `BINDINGS` (command to key codes and help label), the key sets derived from them, and the `?` popups' lists (`KEYS`, `DETAIL_KEYS`). |
+| `mainloop` | Key dispatch (`handle_key()`, `ticket_action()`, `TICKET_HANDLERS`), the mouse, the main loop (`run()`) and `main()`. |
 
-A module uses another module's names as `module.name`, never with `from .module import name`. Then a test that replaces a name, and any code that changes a setting, reach every module. A module must not use another module's names while it is imported, except `conf` and `system`, which import nothing else of the package.
+A module uses another module's names as `module.name`, never with `from .module import name`. Then a test that replaces a name, and any code that changes a setting, reach every module. A module must not use another module's names while it is imported, except `conf`, `system` and `commands`, which import nothing else of the package.
 
 ## Tests
 

@@ -1,0 +1,122 @@
+"""The keys of the curses frontend: which key runs which command, and the key lists of the `?` popups."""
+
+import curses
+
+from . import commands, conf
+
+SHIFT_LEFT, SHIFT_RIGHT = curses.KEY_SLEFT, curses.KEY_SRIGHT
+SHIFT_UP, SHIFT_DOWN = curses.KEY_SR, curses.KEY_SF
+
+
+def codes(letters: str, *extra: int) -> tuple[int, ...]:
+    """The key codes of each character of `letters`, then `extra`."""
+    return (*(ord(ch) for ch in letters), *extra)
+
+
+# command name: (key codes, the key label in the actions list of the help). Only a command with a help text needs a label.
+BINDINGS: dict[str, tuple[tuple[int, ...], str]] = {
+    "quit": (codes("Q"), ""),
+    "hide": (codes("q"), ""),
+    "escape": (codes("", 27), ""),
+    "search": (codes("/"), ""),
+    "left": (codes("h", curses.KEY_LEFT), ""),
+    "right": (codes("l", curses.KEY_RIGHT), ""),
+    "up": (codes("k", curses.KEY_UP), ""),
+    "down": (codes("j", curses.KEY_DOWN), ""),
+    "filter": (codes("f"), ""),
+    "lanes": (codes("s"), ""),
+    "backlog": (codes("b"), ""),
+    "projects": (codes("p"), ""),
+    "next_project": (codes("", 9), ""),
+    "previous_project": (codes("", curses.KEY_BTAB), ""),
+    "help": (codes("?"), ""),
+    "refresh": (codes("r"), ""),
+    "go_to_ticket": (codes("g"), ""),
+    "mark": (codes("x"), ""),
+    "open_details": (codes("v ", 10, 13), ""),
+    "copy_menu": (codes("y"), ""),
+    "copy_url": (codes("u"), ""),
+    "open_in_browser": (codes("o"), ""),
+    "start_agent": (codes("i"), ""),
+    "step_status": (codes("HL", SHIFT_LEFT, SHIFT_RIGHT), "H L  S-← →"),
+    "rank": (codes("JK", SHIFT_DOWN, SHIFT_UP), "J K  S-↓ ↑"),
+    "move_status": (codes("M"), "M"),
+    "assign": (codes("A"), "A"),
+    "priority": (codes("P"), "P"),
+    "flag": (codes("!"), "!"),
+    "comment": (codes("C"), "C"),
+    "summary": (codes("E"), "E"),
+    "description": (codes("D"), "D"),
+    "labels": (codes("T"), "T"),
+    "sprint": (codes("S"), "S"),
+    "watch": (codes("W"), "W"),
+    "link": (codes("X"), "X"),
+    "new_ticket": (codes("N"), "N"),
+    "undo": (codes("U"), "U"),
+}
+
+COMMAND_OF_KEY = {code: commands.BY_NAME[name] for name, (key_codes, _) in BINDINGS.items() for code in key_codes}
+
+# The keys of `mainloop.ticket_action`, which work on the board and in the details view, and the ones of them that change Jira,
+# that change every marked card, and that work while the board has no columns.
+TICKET_KEYS = {code for code, command in COMMAND_OF_KEY.items() if command.ticket}
+CHANGING_KEYS = {code for code in TICKET_KEYS if COMMAND_OF_KEY[code].changes_jira}
+MANY_KEYS = {code for code in TICKET_KEYS if COMMAND_OF_KEY[code].many}
+EMPTY_BOARD_KEYS = {code for code, command in COMMAND_OF_KEY.items() if not command.needs_card}
+
+
+def action_rows(in_details: bool) -> list[tuple[str, str]]:
+    """The rows of the actions list of the help, as (key label, what it does), for the board or the details view."""
+    rows = []
+    for command in commands.COMMANDS:
+        text = (command.details_help if in_details else "") or command.help
+        if text and (not in_details or command.ticket or command.in_details):
+            rows.append((BINDINGS[command.name][1], text))
+    return rows
+
+
+KEYS = [
+    ("", "Navigation"),
+    ("arrows h j k l", "select a column / card"),
+    ("enter v space", "ticket details (also a double-click)"),
+    ("g", "go to a ticket by its key, such as ABC-123"),
+    ("/", "search the key, summary and assignee; Esc clears"),
+    ("f", "filter: assignee, type, priority, label, epic"),
+    ("s", "swimlanes: none / by epic / by assignee"),
+    ("b", "switch between the board and its backlog"),
+    ("p", "projects: a board, my work or a saved filter"),
+    ("Tab / S-Tab", "next / previous project"),
+    ("x", "mark a card; M A P T S ! H L then change all"),
+    ("Esc", "clear the marks, then the search, then hide the board"),
+    ("y", "copy: key, URL, branch name, Markdown link"),
+    ("u", "copy the URL"),
+    ("o", "open in the browser"),
+    ("i", "start a coding agent on the ticket"),
+    ("r", f"refresh (also every {conf.REFRESH} s by itself)" if conf.REFRESH else "refresh"),
+    ("rest on a card", "preview the ticket"),
+    ("q", "hide the board, which keeps running (without Rex: quit)"),
+    ("Q", "quit the board"),
+    ("", ""),
+    ("", "Actions"),
+    *action_rows(False),
+]
+
+DETAIL_KEYS = [
+    ("", "Navigation"),
+    ("j k  ↑ ↓", "scroll a line"),
+    ("space  PgDn PgUp", "scroll a page; space at the end closes"),
+    ("Tab / S-Tab", "select the next / previous link"),
+    ("enter", "open the selected link, else the browser"),
+    ("click", "open a link: a ticket here, others in the browser"),
+    ("click a file", "view an image or Markdown attachment here"),
+    ("drag", "copy the text you drag over"),
+    ("rest on a link", "preview a ticket, Confluence page or pull request"),
+    ("[ / ]", "back / forward through the tickets opened"),
+    ("y / u", "copy menu / copy the URL"),
+    ("o", "open in the browser"),
+    ("i", "start a coding agent on the ticket"),
+    ("q v Esc", "close"),
+    ("", ""),
+    ("", "Actions on this ticket"),
+    *action_rows(True),
+]

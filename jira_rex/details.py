@@ -5,44 +5,12 @@ import curses
 import time
 from typing import TYPE_CHECKING, Any
 
-from . import actions, adf, attachments, cache, changes, conf, jira, mainloop, measure, paint, popups, previews
+from . import actions, adf, attachments, cache, changes, conf, jira, keymap, mainloop, measure, paint, popups, previews
 
 if TYPE_CHECKING:
     from . import workboard
 
 Selection = tuple[tuple[int, int], tuple[int, int]]  # two (line, column) points
-
-DETAIL_KEYS = [
-    ("", "Navigation"),
-    ("j k  ↑ ↓", "scroll a line"),
-    ("space  PgDn PgUp", "scroll a page; space at the end closes"),
-    ("Tab / S-Tab", "select the next / previous link"),
-    ("enter", "open the selected link, else the browser"),
-    ("click", "open a link: a ticket here, others in the browser"),
-    ("click a file", "view an image or Markdown attachment here"),
-    ("drag", "copy the text you drag over"),
-    ("rest on a link", "preview a ticket, Confluence page or pull request"),
-    ("[ / ]", "back / forward through the tickets opened"),
-    ("y / u", "copy menu / copy the URL"),
-    ("o", "open in the browser"),
-    ("i", "start a coding agent on the ticket"),
-    ("q v Esc", "close"),
-    ("", ""),
-    ("", "Actions on this ticket"),
-    ("H L  S-← →", "move to the previous / next status"),
-    ("M", "move to any status"),
-    ("A", "assign, or unassign"),
-    ("P", "set the priority"),
-    ("!", "flag as an impediment / remove the flag"),
-    ("C", "comment"),
-    ("E / D", "edit the summary / the description"),
-    ("T", "add or remove a label"),
-    ("S", "move to a sprint or the backlog"),
-    ("W", "watch / stop watching"),
-    ("X", "link to another ticket"),
-    ("N", "new subtask"),
-    ("U", "undo the last move or assignment"),
-]
 
 
 def section(title: str, width: int) -> list["adf.Line"]:
@@ -530,18 +498,18 @@ def show_details(screen: curses.window, board: "workboard.Board", ticket_key: st
         elif keypress in (10, 13):
             actions.open_url(board, jira.ticket_url(key))
         elif keypress == ord("?"):
-            popups.show_help(screen, DETAIL_KEYS)
+            popups.show_help(screen, keymap.DETAIL_KEYS)
         elif keypress == ord("U"):
             changes.undo(board)
             note = board.msg
             waiting |= set(board.busy)
-        elif keypress in mainloop.TICKET_KEYS and not issue:
+        elif keypress in keymap.TICKET_KEYS and not issue:
             note = f"{key} is still loading"
-        elif keypress in mainloop.TICKET_KEYS:
+        elif keypress in keymap.TICKET_KEYS:
             before = board.msg
             mainloop.ticket_action(screen, board, card_for(board, key, issue), [card_for(board, key, issue)], keypress)
             note = board.msg if board.msg != before else ""  # a cancelled action says nothing, not the board's old message
-            if keypress in mainloop.CHANGING_KEYS:
+            if keypress in keymap.CHANGING_KEYS:
                 if key in board.busy:
                     waiting.add(key)
                 else:
