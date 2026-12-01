@@ -50,7 +50,20 @@ def env(name: str, default: str = "") -> str:
 # top level; the inherited ones do, as in the plugin.
 PROJECT_OPTIONS = ("name", "project", "jql", "backlog_jql", "board", "columns")
 INHERITED_OPTIONS = ("done", "done_days", "repo", "default_type")
-GLOBAL_OPTIONS = ("site", "email", "auth", "picker", "visible", "refresh", "agent", "agent_layout", "prompt", "icons", "labels")
+GLOBAL_OPTIONS = (
+    "site",
+    "email",
+    "auth",
+    "picker",
+    "visible",
+    "refresh",
+    "agent",
+    "agent_layout",
+    "prompt",
+    "icons",
+    "labels",
+    "hide_unassigned",
+)
 PLUGIN_OPTIONS = ("key", "bounds", "label", "script", "uv")  # for the Rex plugin only; the board ignores them
 
 
@@ -216,6 +229,12 @@ PROJECTS = parse_projects(os.environ.get("JIRA_BOARD_PROJECTS", ""))
 PROMPT = env("PROMPT")  # empty: launch.agent_prompt() uses its default, which depends on whether the board runs acli
 ICONS = env("ICONS", "nerd")
 SHOW_LABELS = env("LABELS").lower() in ("1", "true", "yes", "on")  # labels on the cards and in the backlog list
+HIDE_UNASSIGNED = env("HIDE_UNASSIGNED").lower() in (
+    "1",
+    "true",
+    "yes",
+    "on",
+)  # no "unassigned" line on cards, in the backlog or in previews
 PICKER = env("PICKER", "auto")
 
 

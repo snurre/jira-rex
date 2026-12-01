@@ -86,10 +86,13 @@ def test_show_details_loads_the_ticket_and_closes_on_q():
 def test_a_preview_shows_the_facts_a_short_summary_and_the_assignee():
     c = {**card("A-1", "In Dev", ME), "summary": "word " * 60, "priority": "High"}
     lines = jb.preview_lines(c, 30)
-    assert lines[0] == [("Task  ", "dim"), (f"{NB}IN{NB}DEV{NB}", "lozenge blue"), ("  ", ""), ("▲ High", "red")]  # as in the details view
+    with isolated(ICONS="ascii"):
+        assert (
+            jb.plain(jb.preview_lines(c, 30)[0]) == f"T {NB}IN{NB}DEV{NB}  ▲"
+        )  # the key is in the title of the window, the priority an icon
     assert lines[-1] == ("Me", "dim")
     assert len(lines) == 5 and lines[3][0].endswith("…") and all(jb.text_width(t) <= 30 for t, _ in lines[1:])
-    assert jb.preview_lines(None, 30, "loading…") == [("loading…", "dim")]
+    assert jb.preview_lines(None, 30, "loading…") == [[], [(" " * 11, ""), ("loading…", "dim")], []]  # in the middle of the window
 
 
 def cached_avatars(*people):
@@ -97,6 +100,37 @@ def cached_avatars(*people):
         path = jb.avatar_path(person["accountId"])
         os.makedirs(os.path.dirname(path), exist_ok=True)
         Path(path).write_bytes(b"png")
+
+
+def test_hiding_unassigned_leaves_the_line_out_of_the_preview_of_an_unassigned_ticket():
+    nobody = {**card("A-1", "In Dev"), "summary": "Fix"}
+    with isolated(HIDE_UNASSIGNED=False):
+        assert jb.preview_lines(nobody, 30)[-1] == ("unassigned", "dim")
+    with isolated(HIDE_UNASSIGNED=True):
+        assert jb.preview_lines(nobody, 30)[-1] == ("Fix", "bold")
+        assert jb.preview_lines({**nobody, "assignee": ME}, 30)[-1] == ("Me", "dim")
+
+
+def test_the_spinner_of_a_ticket_that_loads_is_in_the_middle_of_the_window():
+    tickets = jb.Tickets("me@example.com")
+    lines = jb.waiting_lines(tickets, "A-1", 0.0, 21, 9)
+    assert len(lines) == 5 and lines[:4] == [[]] * 4  # four blank rows above it, as many below in a window of nine
+    assert lines[4][0] == (" " * 10, "") and lines[4][1][1] == "bold"
+    tickets.errors["A-1"] = "boom"
+    assert jb.waiting_lines(tickets, "A-1", 0.0, 21, 9)[0] == [("Could not load A-1", "bold red")]
+
+
+def test_a_preview_starts_with_the_same_line_as_the_details_view():
+    for icons in ("nerd", "ascii"):
+        with isolated(ICONS=icons):
+            c = jb.card_for(board([]), "A-1", {**ISSUE, "flagged": True})
+            shown = jb.detail_lines({**ISSUE, "flagged": True}, 60)[0]
+            tip = jb.preview_lines(c, 40)[0]
+            assert tip[:3] == [shown[0], shown[1], shown[4]]  # the icon and the status lozenge, without the key and the name of the type
+            assert shown[-1] == (f"{jb.FLAG} Flagged", "bold red") and tip[-1] == (jb.FLAG, "bold red")
+            assert tip[-3] == ("▲", "bold red") and shown[-3] == ("▲ High", "red")
+            medium = {**c, "priority": "Medium", "flagged": False}
+            assert [text for text, _ in jb.preview_lines(medium, 40)[0]][-1] == f"{NB}IN{NB}DEV{NB}"  # no icon for a medium priority
 
 
 def test_a_preview_has_the_avatar_of_the_assignee_when_images_show():
@@ -204,7 +238,7 @@ def test_confluence_page_links_and_their_previews():
     page = {"title": "Release notes", "space": "Engineering", "updated": "2026-11-04", "body": "Use these APIs.\nThey are fast."}
     rows = jb.page_preview_lines(page, 40)
     assert rows[:2] == [("Engineering · updated 2026-11-04", "dim"), ("Release notes", "bold")] and ("Use these APIs.", "") in rows
-    assert jb.page_preview_lines(None, 40, "loading…") == [("loading…", "dim")]
+    assert jb.page_preview_lines(None, 40, "loading…") == jb.loading_rows("loading…", 40)
 
 
 def test_resting_on_a_confluence_link_previews_the_page():
@@ -550,7 +584,7 @@ def test_the_details_popup_opens_at_once_and_shows_a_spinner_until_the_ticket_lo
         mock.patch.object(jb, "curses", mock.MagicMock()),
         mock.patch.object(jb, "background", queued.append),  # the load is still running
         mock.patch.object(jb, "detail_lines", lambda issue, width: frames.append("ticket") or []),
-        mock.patch.object(jb, "waiting_lines", lambda t, key, now: frames.append("spinner") or []),
+        mock.patch.object(jb, "waiting_lines", lambda t, key, now, width, page: frames.append("spinner") or []),
     ):
 
         def next_key():
@@ -784,7 +818,10 @@ def test_a_card_preview_adds_labels_the_parent_and_the_saved_description():
     c = {**card("A-1", "In Dev", ME), "labels": ["web", "auth"], "parent": {"key": "A-9", "summary": "Login epic"}}
     issue = {"fields": {"description": "\n".join(f"step {n}" for n in range(6))}}
     rows = [jb.plain(row) if isinstance(row, list) else row[0] for row in jb.board_preview_lines(c, issue, 40)]
-    assert "Labels  web auth" in rows and "Parent  A-9  Login epic" in rows
+    assert "web auth" in rows and "Parent  A-9  Login epic" in rows and not any("Labels" in row for row in rows)
+    assert "web auth" not in [
+        jb.plain(row) if isinstance(row, list) else row[0] for row in jb.board_preview_lines({**c, "labels": []}, issue, 40)
+    ]
     assert rows[-5:] == ["step 0", "step 1", "step 2", "step 3", "…"]
     assert ("", "") not in jb.board_preview_lines(c, None, 40)  # no description, no gap
 

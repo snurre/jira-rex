@@ -157,6 +157,11 @@ class Board:
         if text and self.on_notify:
             self.on_notify(text)
 
+    def toggle_unassigned(self) -> None:
+        """Hides the "unassigned" line of cards, the backlog list and previews, or shows it again, until the board ends."""
+        conf.HIDE_UNASSIGNED = not conf.HIDE_UNASSIGNED
+        self.notify('"unassigned" hidden' if conf.HIDE_UNASSIGNED else '"unassigned" shown')
+
     def current(self) -> conf.Card | None:
         cols = self.columns()
         if not cols:

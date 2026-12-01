@@ -105,7 +105,7 @@ def test_g_opens_the_ticket_named_by_the_key_even_on_an_empty_board():
             ):
                 assert jb.handle_key(screen(), b, {}, ord("g")) is b
             assert opened == expected
-        assert b.msg == "" and jb.handle_key(screen(), b, {}, ord("z")) is b
+        assert b.msg == "" and jb.handle_key(screen(), b, {}, ord("e")) is b
 
 
 def test_a_crash_is_written_to_a_log_that_stays_small():
@@ -148,6 +148,15 @@ def test_the_help_lists_the_actions_of_the_commands_and_the_details_view_leaves_
     assert board_rows["J K  S-↓ ↑"] == "move down / up in the column (or drag)" and "J K  S-↓ ↑" not in details_rows
     assert details_rows["N"] == "new subtask" and board_rows["N"] == "new ticket, with its fields"
     assert details_rows["H L  S-← →"] == "move to the previous / next status"
+
+
+def test_z_hides_and_shows_the_unassigned_line_and_the_palette_asks_for_the_same():
+    b = keys_board()
+    with mock.patch.object(jb, "curses", mock.MagicMock()):
+        assert jb.handle_key(screen(), b, {}, ord("z")) is b and jb.HIDE_UNASSIGNED and b.msg == '"unassigned" hidden'
+        assert jb.handle_key(screen(), b, {}, ord("z")) is b and not jb.HIDE_UNASSIGNED and b.msg == '"unassigned" shown'
+        assert jb.apply_request(b, {"toggle_unassigned": True}, 100.0) == ("", False) and jb.HIDE_UNASSIGNED
+    assert jb.BINDINGS["toggle_unassigned"][0] == (ord("z"),)
 
 
 if __name__ == "__main__":

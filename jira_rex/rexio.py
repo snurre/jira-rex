@@ -265,11 +265,14 @@ def take_request() -> dict[str, Any] | None:
 
 def apply_request(board: "workboard.Board", request: dict[str, Any], now: float) -> tuple[str, bool]:
     """Acts on a request of the Rex plugin, as far as the board itself goes: "shown" says the board was hidden and is shown
-    again, so it refreshes when its data is older than OPEN_REFRESH seconds, and "select" or "open" selects a card (after
+    again, so it refreshes when its data is older than OPEN_REFRESH seconds, "toggle_unassigned" hides or shows the "unassigned"
+    line, and "select" or "open" selects a card (after
     the first refresh, when it is not loaded yet). Returns what the frontend does next: (the ticket key to open, also one
     that is not on the board, or "", and whether to start a new ticket)."""
     if request.get("shown") and boardsync.due_for_refresh(board, now, conf.OPEN_REFRESH):
         board.start_fetch(board.msg, keep=True)
+    if request.get("toggle_unassigned"):
+        board.toggle_unassigned()
     key = str(request.get("open") or request.get("select") or "").upper()
     if key and not adf.TICKET_KEY.fullmatch(key):
         board.notify(f"Not a ticket key: {key[:30]}")

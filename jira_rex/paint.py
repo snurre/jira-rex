@@ -29,10 +29,15 @@ def wrapped_summary(summary: str, width: int) -> list[str]:
     return measure.wrap_text(summary, width) or [""]
 
 
+def shows_assignee(card: conf.Card) -> bool:
+    """Whether a card has a row for its assignee: not an unassigned card when the board hides "unassigned"."""
+    return bool(card["assignee"]) or not conf.HIDE_UNASSIGNED
+
+
 def card_height(card: conf.Card, width: int) -> int:
     """Rows a card takes: the key line, the whole title, the labels (with the labels option), the assignee and a blank
     row."""
-    return len(summary_lines(card, width)) + 3 + (1 if conf.SHOW_LABELS and card.get("labels") else 0)
+    return len(summary_lines(card, width)) + 2 + shows_assignee(card) + (1 if conf.SHOW_LABELS and card.get("labels") else 0)
 
 
 def scroll_offset(heights: list[int], sel: int, off: int, avail: int) -> int:
@@ -118,7 +123,7 @@ def draw_list(screen: curses.window, board: "workboard.Board", column: "boardcol
                 lx += measure.text_width(text)
         if symbol:
             term.put(screen, y, text_x + room + 1, symbol, attr | curses.color_pair(prio_color) | curses.A_BOLD)
-        who = (card["assignee"] or {}).get("displayName", "unassigned")
+        who = (card["assignee"] or {}).get("displayName", "" if conf.HIDE_UNASSIGNED else "unassigned")
         status = card["status"]
         busy = board.busy.get(card["key"], "")
         if busy:  # a spinner in the field that Jira is changing
@@ -194,7 +199,8 @@ def draw_card(
             images.want_avatar(card["assignee"]["accountId"], y + len(lines) + 1, x + 1)
     for n, (text, a) in enumerate(lines, 1):
         term.put(screen, y + n, x + 1, measure.fit(text, width), a)
-    term.put(screen, y + len(lines) + 1, x + 1, " " * indent + measure.fit(who[0], width - indent), who[1])
+    if shows_assignee(card):
+        term.put(screen, y + len(lines) + 1, x + 1, " " * indent + measure.fit(who[0], width - indent), who[1])
     if conf.SHOW_LABELS and card.get("labels"):
         lx = x + 1
         for text, style in term.label_spans(card["labels"], width):

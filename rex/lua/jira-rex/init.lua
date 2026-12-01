@@ -48,6 +48,7 @@
 ---@field prompt? string Prompt for that session, with {key}, {summary}, {branch} (such as abc-12-fix-the-login) and {url} (the ticket on the Jira site).
 ---@field icons? "nerd"|"ascii" Ticket type icons: Nerd Font glyphs (default) or type initials.
 ---@field labels? boolean Show each ticket's labels on its card and in the backlog list. Default false.
+---@field hide_unassigned? boolean Leave out the "unassigned" line on cards, in the backlog list and in previews. Default false.
 ---@field script? string Path to jira_rex/__main__.py when it cannot be found next to this module.
 ---@field uv? string The uv executable, a name or a path. Default "uv", found on a PATH that includes Homebrew and ~/.local/bin.
 
@@ -108,6 +109,7 @@ local function environment(opts)
         PROMPT = opts.prompt,
         ICONS = opts.icons,
         LABELS = opts.labels ~= nil and tostring(opts.labels) or nil,
+        HIDE_UNASSIGNED = opts.hide_unassigned ~= nil and tostring(opts.hide_unassigned) or nil,
     }
     if opts.projects then
         local entries = {}
@@ -661,6 +663,16 @@ function M.setup(opts)
         description = "Opens the board and starts a new ticket in the project on show.",
         run = function()
             send_request({ new = true })
+            show(label, board_command(), bounds, "open")
+        end,
+    }
+    rex.action {
+        name = "jira_toggle_unassigned",
+        title = "Jira: Toggle Unassigned",
+        category = "Jira",
+        description = "Opens the board and hides or shows the \"unassigned\" line of cards, the backlog list and previews, until the board ends.",
+        run = function()
+            send_request({ toggle_unassigned = true })
             show(label, board_command(), bounds, "open")
         end,
     }

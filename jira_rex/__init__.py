@@ -7,7 +7,7 @@ system.py).
 Keys: lowercase keys leave Jira unchanged, uppercase keys change it.
   arrows or h/j/k/l select, enter/v/space details, g go to a ticket by key, / search, f filter, s swimlanes, b backlog,
   p go to a project, board or view, Tab/Shift-Tab project, x mark a card, y copy menu, u copy URL, o open in the browser, i agent session,
-  r refresh,
+  r refresh, z hide or show the "unassigned" line,
   ? list keys, q hide the board in Rex (quit without it), Q quit, Esc clears marks, then the search, then hides the board in Rex.
   H/L or Shift-Left/Right move to the previous/next status, J/K or Shift-Down/Up re-rank, M move to any status,
   A assign, P priority, ! flag or unflag as an impediment (a red ⚑ shows on flagged cards), C comment, E edit summary,
@@ -60,6 +60,8 @@ Tab switch between them; the settings of the project on show win over the plain 
                       refreshes when its data is more than 5 minutes old (also not with 0)
   JIRA_BOARD_ICONS    nerd (Nerd Font glyphs, default) or ascii (type initials)
   JIRA_BOARD_LABELS   true shows the labels on the cards and in the backlog list; default false
+  JIRA_BOARD_HIDE_UNASSIGNED
+                      true leaves out the "unassigned" line on cards, in the backlog list and in previews; default false
 
 Rex: the plugin's key hides the board instead of closing it, so it keeps running. Palette actions (open a ticket, the
 ticket of the current git branch, my tickets, new ticket) reach it through request.json in the cache. The board reports

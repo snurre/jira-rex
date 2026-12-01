@@ -9,12 +9,14 @@ from . import adf, conf, ticket, webpreviews, workboard
 
 @dataclass
 class CardPreview:
+    key: str
     type: str
     status: dict[str, Any] | None  # Jira's status record: the name and the category
     priority: str
     summary: str
     assignee: str  # the display name, or "unassigned"
-    assignee_id: str = ""  # the account ID, for the avatar
+    assignee_id: str = ""  # the account ID, for the avatar; empty when nobody holds the ticket
+    flagged: bool = False
     labels: list[str] = field(default_factory=list)
     parent: dict[str, str] | None = None  # {"key", "summary"}
     description: list[adf.Block] = field(default_factory=list)  # only when the ticket is saved
@@ -45,9 +47,11 @@ def card_preview(card: conf.Card | None, issue: dict[str, Any] | None = None) ->
         return None
     description = ((issue or {}).get("fields") or {}).get("description")
     return CardPreview(
+        key=card.get("key") or "",
         type=card.get("type") or "",
         status={"name": card["status"], "statusCategory": {"key": card.get("category", "")}} if card.get("status") else None,
         priority=card.get("priority") or "",
+        flagged=bool(card.get("flagged")),
         summary=card["summary"],
         assignee=(card.get("assignee") or {}).get("displayName", "unassigned"),
         assignee_id=(card.get("assignee") or {}).get("accountId", ""),

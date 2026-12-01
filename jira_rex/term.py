@@ -9,7 +9,7 @@ import zlib
 from collections.abc import Generator
 from typing import Any
 
-from . import adf, images, measure
+from . import adf, conf, images, measure
 
 # Colour pairs: 1 yellow, 2 red, 3 magenta, 4 green, 5 cyan, 6 blue. Glyphs are Nerd Font (Font Awesome) icons.
 TYPES = {
@@ -153,12 +153,26 @@ def style_attr(style: str) -> int:
     return value
 
 
-def fact_spans(type_name: str, status: dict[str, Any] | None, priority: str) -> list[tuple[str, str]]:
-    """The type, the status lozenge and the priority of a ticket as spans, the same in the details view and in a preview."""
-    spans = [(f"{type_name}  ", "dim"), status_lozenge(status)]
-    if priority:
-        symbol, color = PRIORITIES.get(priority, ("", 0))
-        spans += [("  ", ""), (f"{symbol} {priority}".strip(), COLOR_NAMES[color])]
+def key_line(
+    key: str, type_name: str, status: dict[str, Any] | None, priority: str, flagged: bool, brief: bool = False
+) -> list[tuple[str, str]]:
+    """The first line of a ticket as spans: the icon of its type, its key, its type, the status lozenge, the priority and
+    the flag. A `brief` line is the way a card shows them: it leaves out the key and the name of the type, for a window that
+    has the key in its title, and shows the priority and the flag as icons, with no icon for a priority that has none."""
+    glyph, type_color = TYPES.get(type_name, ("•", 0))
+    if conf.ICONS == "ascii":
+        glyph = type_name[:1].upper() or "•"
+    spans = [(glyph, f"bold {COLOR_NAMES[type_color]}".strip()), (" ", "")]
+    spans += [] if brief else [(key, "bold"), (f"  {type_name}  ", "dim")]
+    spans.append(status_lozenge(status))
+    symbol, color = PRIORITIES.get(priority, ("", 0))
+    if priority and (symbol or not brief):
+        spans += [
+            ("  ", ""),
+            (symbol if brief else f"{symbol} {priority}".strip(), f"bold {COLOR_NAMES[color]}".strip() if brief else COLOR_NAMES[color]),
+        ]
+    if flagged:
+        spans += [("  ", ""), (FLAG if brief else f"{FLAG} Flagged", "bold red")]
     return spans
 
 

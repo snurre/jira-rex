@@ -8,6 +8,11 @@ from . import adf, conf, images, measure, previewdata, term, textlayout
 Rows = list["adf.Span | adf.Line"]
 
 
+def loading_rows(note: str, width: int) -> Rows:
+    """The rows of a preview that has nothing to show yet: `note`, such as the throbber, in the middle of three rows."""
+    return [[], [(" " * max((width - measure.text_width(note)) // 2, 0), ""), (note, "dim")], []]
+
+
 def text_rows(blocks: list["adf.Block"], width: int) -> list[str]:
     """The non-blank lines of `blocks` wrapped to `width`."""
     return [adf.plain(line) for line in textlayout.layout(blocks, width) if adf.plain(line).strip()]
@@ -27,7 +32,7 @@ def page_preview_lines(page: dict[str, Any] | None, width: int, note: str = "") 
     page. With no page, `note` alone, such as the throbber."""
     preview = previewdata.page_preview(page)
     if not preview:
-        return [(note, "dim")]
+        return loading_rows(note, width)
     rows: Rows = [(preview.facts, "dim"), *[(line, "bold") for line in measure.wrap_text(preview.title, width)[:2]]]
     return with_excerpt(rows, text_rows(preview.body, width), 5)
 
@@ -43,7 +48,7 @@ def pull_preview_lines(pull: dict[str, Any] | None, width: int, note: str = "") 
     alone, such as the throbber."""
     preview = previewdata.pull_preview(pull)
     if not preview:
-        return [(note, "dim")]
+        return loading_rows(note, width)
     state, color = preview.state
     facts = [(preview.name, "dim")] + ([(" ", ""), adf.lozenge(state, color)] if state else [])
     health: adf.Line = []  # red when something is wrong, green when all is well
@@ -61,10 +66,12 @@ def preview_lines(card: conf.Card | None, width: int, note: str = "") -> Rows:
     the summary and the assignee. With no card, the key's line is `note` alone, such as the throbber."""
     preview = previewdata.card_preview(card)
     if not preview:
-        return [(note, "dim")]
+        return loading_rows(note, width)
     gap = images.avatar_gap(preview.assignee_id) if preview.assignee_id else []
     who: Rows = [[*gap, (preview.assignee, "dim")]] if gap else [(preview.assignee, "dim")]
-    facts = term.fact_spans(preview.type, preview.status, preview.priority)
+    if conf.HIDE_UNASSIGNED and not (card or {}).get("assignee"):
+        who = []
+    facts = term.key_line(preview.key, preview.type, preview.status, preview.priority, preview.flagged, brief=True)
     return [facts, *[(line, "bold") for line in summary_rows(preview.summary, width)], *who]
 
 
@@ -82,7 +89,7 @@ def board_preview_lines(card: conf.Card, issue: dict[str, Any] | None, width: in
     if not preview:
         return rows
     if preview.labels:
-        rows.append([("Labels  ", "dim"), *term.label_spans(preview.labels, width - 8)])
+        rows.append(term.label_spans(preview.labels, width))
     if preview.parent:
         rows.append((measure.clip(f"Parent  {preview.parent['key']}  {preview.parent.get('summary', '')}", width), "dim"))
     return with_excerpt(rows, text_rows(preview.description, width), 4)

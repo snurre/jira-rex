@@ -193,6 +193,8 @@ def handle_key(screen: curses.window, board: "workboard.Board", boards: "project
         popups.show_help(screen)
     elif name == "refresh":
         board.start_fetch()
+    elif name == "toggle_unassigned":
+        board.toggle_unassigned()
     elif name == "go_to_ticket":
         go_to_ticket(screen, board)
     elif name == "new_ticket":

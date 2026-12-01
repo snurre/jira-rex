@@ -119,6 +119,7 @@ There is one rule for the keys: **lowercase keys never change Jira, and uppercas
 | `g` | Go to a ticket by its key, such as `ABC-123`. A bare number uses the project on show. |
 | `/` and `f` | Search and filter |
 | `p` | Go to another project, board or saved filter |
+| `z` | Hide or show the "unassigned" line of tickets that nobody holds. It lasts until the board ends; the `hide_unassigned` option sets the start. |
 | `H` `L` | Move the ticket to the previous or next status |
 | `A` `C` `N` | Assign, comment, create a ticket |
 | `!` | Flag a ticket as an impediment, or remove the flag. A red `⚑` shows on flagged tickets. Needs the API token. |
@@ -144,6 +145,7 @@ The plugin adds these actions to the Rex command palette. Bind any of them to a 
 | **Jira: Current Ticket** | Opens the ticket named in the git branch of the focused terminal. |
 | **Jira: My Tickets** | Lists your open tickets in every project. |
 | **Jira: New Ticket** | Starts a new ticket. |
+| **Jira: Toggle Unassigned** | Hides or shows the "unassigned" line, as `z` does. It lasts until the board ends. |
 | **Jira: Open**, **Hide**, **Close** | Show, hide or end the board. |
 | **Jira: Clear Cache** | Removes everything the board saved. |
 
@@ -197,6 +199,7 @@ opts = {
 | `visible` | `5` | Number of columns shown at once. `0` shows as many as fit. |
 | `icons` | `"nerd"` | `"nerd"` for Nerd Font icons, `"ascii"` for the first letter of the ticket type. |
 | `labels` | `false` | `true` shows each ticket's labels on its card. |
+| `hide_unassigned` | `false` | `true` leaves out the "unassigned" line on cards, in the backlog list and in the hover previews, so only assigned tickets show a name. |
 | `picker` | `"auto"` | The list that `A` uses: `"tui"` (the board's own, with avatars), `"rex"` (the command palette) or `"auto"` (the palette in Rex when the terminal shows no images, else the board's own). |
 | `bounds` | `{ 0.03, 0.05, 0.94, 0.9 }` | Window position and size as `{ x, y, width, height }`, each a fraction of the screen. |
 | `label` | `"Jira"` | Window title. |

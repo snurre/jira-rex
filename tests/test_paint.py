@@ -176,6 +176,19 @@ def test_a_card_leaves_room_for_the_avatar_of_its_assignee():
             assert jb._wanted == ([(path, row, 1, 2, 1)] if shown else [])
 
 
+def test_hiding_unassigned_leaves_out_the_row_of_a_card_without_an_assignee():
+    nobody, mine = card("A-1", "In Dev"), card("A-2", "In Dev", ME)
+    for hidden in (False, True):
+        with isolated(HIDE_UNASSIGNED=hidden):
+            drawn = []
+            fake = mock.MagicMock()
+            fake.addstr.side_effect = lambda y, x, text, attr=0, into=drawn: into.append(text.strip())
+            with mock.patch.object(jb, "curses", mock.MagicMock()):
+                jb.draw_card(fake, nobody, 0, 5, 20, 0)
+            assert ("unassigned" in drawn) != hidden
+            assert jb.card_height(nobody, 20) == jb.card_height(mine, 20) - hidden  # the card is a row shorter, a person's is not
+
+
 def test_a_saved_first_column_past_the_last_page_is_moved_back():
     layout = [(name, [name]) for name in "ABCDEF"]
     b = board([card(f"X-{n}", name) for n, name in enumerate("ABCDEF")], layout)

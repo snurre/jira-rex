@@ -243,6 +243,7 @@ def fresh_state():
     """What a test starts from: nothing found about the login, and the one empty project that the board has at start."""
     jb.reset_login()
     jb.PROJECTS, jb.CURRENT = [{}], 0
+    jb.HIDE_UNASSIGNED = False
     jb.use_project({})
 
 

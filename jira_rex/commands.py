@@ -32,6 +32,7 @@ COMMANDS = [
     Command("previous_project", needs_card=False),
     Command("help", needs_card=False),
     Command("refresh", needs_card=False),
+    Command("toggle_unassigned", needs_card=False),
     Command("go_to_ticket", needs_card=False),
     Command("mark"),
     Command("open_details"),

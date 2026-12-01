@@ -69,13 +69,7 @@ def fetch_avatars(board: "workboard.Board", people: list[dict[str, Any]]) -> Non
 
 def ticket_lines(item: "ticket.Ticket", width: int) -> list["adf.Line"]:
     """The lines of the details view for a ticket, wrapped to `width`."""
-    glyph, type_color = term.TYPES.get(item.type, ("•", 0))
-    if conf.ICONS == "ascii":
-        glyph = item.type[:1].upper() or "•"
-    head = [(glyph, f"bold {term.COLOR_NAMES[type_color]}".strip()), (" ", ""), (item.key, "bold"), ("  ", "")]
-    head += term.fact_spans(item.type, item.status, item.priority)
-    if item.flagged:
-        head += [("  ", ""), (f"{term.FLAG} Flagged", "bold red")]
+    head = term.key_line(item.key, item.type, item.status, item.priority, item.flagged)
     lines = [head, [], *textlayout.wrap_spans(adf.linked_spans(item.summary, "bold"), width), []]
 
     parent = item.parent
@@ -205,8 +199,9 @@ def selected_text(lines: list["adf.Line"], selection: Selection) -> str:
     return "\n".join(out).strip("\n")
 
 
-def waiting_lines(tickets: "ticket.Tickets", key: str, now: float) -> list["adf.Line"]:
-    """The lines the details view shows before a ticket has loaded: a spinner, or the reason it failed."""
+def waiting_lines(tickets: "ticket.Tickets", key: str, now: float, width: int, page: int) -> list["adf.Line"]:
+    """The lines the details view shows before a ticket has loaded, for a window of `width` by `page` cells: a spinner in the
+    middle, or the reason it failed."""
     if key in tickets.errors:
         return [
             [(f"Could not load {key}", "bold red")],
@@ -215,7 +210,7 @@ def waiting_lines(tickets: "ticket.Tickets", key: str, now: float) -> list["adf.
             [],
             [("[ goes back · q closes", "dim")],
         ]
-    return [[(term.spinner(now), "bold")]]
+    return [*[[]] * ((page - 1) // 2), [(" " * ((width - 1) // 2), ""), (term.spinner(now), "bold")]]
 
 
 def details_tip(board: "workboard.Board", tickets: "ticket.Tickets", hover: tuple[str, int, int, float], h: int, w: int) -> curses.window:
@@ -288,7 +283,7 @@ def show_details(screen: curses.window, board: "workboard.Board", ticket_key: st
         if issue and (rendered[0] is not issue or rendered[1] != pw - 4):
             rendered = (issue, pw - 4, detail_lines(issue, pw - 4))
             fetch_avatars(board, ticket.of_issue(issue).people)
-        lines = rendered[2] if issue else waiting_lines(tickets, key, time.monotonic())
+        lines = rendered[2] if issue else waiting_lines(tickets, key, time.monotonic(), pw - 4, ph - 3)
         links = line_links(lines)
         page = ph - 3
         pin = pinned_rows(lines, page) if issue else 0
