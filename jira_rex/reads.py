@@ -190,11 +190,12 @@ def load_cards(email: str, query: str) -> list[conf.Card]:
 
 def board_extras(email: str, board: str, own_columns: bool) -> dict[str, Any]:
     """What a refresh reads from the Jira board `board`: its columns (unless `own_columns`) or a note why they are
-    unavailable, its WIP limits and its active sprints, as the keys of fetch_all's result. The columns and the sprints load
+    unavailable, its WIP limits, its active sprints and its kind, as the keys of fetch_all's result. The columns and the sprints load
     side by side."""
     extras: dict[str, Any] = {"limits": {}}
-    with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
         sprints = pool.submit(active_sprints, email, board)
+        kind = pool.submit(recent_board_kind, email, board)
         try:
             layout, extras["limits"] = recent_board_columns(email, board)
             if not own_columns:
@@ -203,6 +204,7 @@ def board_extras(email: str, board: str, own_columns: bool) -> dict[str, Any]:
             if not own_columns:
                 extras["note"] = f"Board columns unavailable ({e}); showing the statuses found"
         extras["sprints"] = sprints.result()
+        extras["kind"] = kind.result()
     return extras
 
 
@@ -211,7 +213,7 @@ def fetch_all(me: str, query: str, own_columns: bool, board: str, backlog: str =
     columns are not (`own_columns`), the board's WIP limits and active sprints, and the user's email. With a `backlog` board
     id, the cards are what Jira's backlog page of that board shows. The independent calls run side by side. Takes its
     settings as arguments because it runs in a thread while the board on show may change."""
-    result = {"me": me or jira.my_email(), "cards": [], "layout": None, "note": "", "limits": {}, "sprints": []}
+    result = {"me": me or jira.my_email(), "cards": [], "layout": None, "note": "", "limits": {}, "sprints": [], "kind": ""}
     with concurrent.futures.ThreadPoolExecutor() as pool:
         account = pool.submit(jira.my_account, result["me"])
         extras = pool.submit(board_extras, result["me"], board, own_columns) if board else None
@@ -464,9 +466,26 @@ def recent_board_columns(email: str, board: str, now: float | None = None) -> tu
     return found
 
 
+_kinds: dict[tuple[str, str], str] = {}
+
+
+def recent_board_kind(email: str, board: str) -> str:
+    """The kind of the Jira board `board`: "scrum" (has sprints), "kanban" or "simple" (a team-managed board, which has none).
+    A board does not change its kind, so it is asked once per account and board, until a login (forget_board_columns). Empty
+    when Jira does not say, and then a refresh asks again. Needs the API token."""
+    key = (email, board)
+    if key not in _kinds:
+        try:
+            _kinds[key] = json.loads(jira.rest(email, "GET", f"/rest/agile/1.0/board/{board}"))["type"]
+        except (RuntimeError, ValueError, KeyError):
+            return ""
+    return _kinds[key]
+
+
 def forget_board_columns() -> None:
-    """Forgets the columns that recent_board_columns kept, for a login to another site."""
+    """Forgets the columns and kinds that this module kept, for a login to another site."""
     _columns.clear()
+    _kinds.clear()
 
 
 def active_sprints(email: str, board: str) -> list[dict[str, str]]:

@@ -138,14 +138,14 @@ def drop_avatars_under(areas: Iterable[tuple[int, int, int, int]]) -> None:
     _wanted[:] = [placement for placement in _wanted if not covers(areas, placement)]
 
 
-def under_popup(area: tuple[int, int, int, int]) -> None:
-    """Leaves the avatars of the screen that a popup in `area` does not cover. A popup that draws no frame of the screen under
-    it starts from the avatars that the last frame of that screen kept (`keep_avatars`), so what an earlier frame of the popup
-    asked for goes."""
+def under_popup(*areas: tuple[int, int, int, int]) -> None:
+    """Leaves the avatars of the screen that the popups in `areas` do not cover. Popups that show together, such as a menu and the
+    menus beside it, give all their areas in one call. A popup that draws no frame of the screen under it starts from the
+    avatars that the last frame of that screen kept (`keep_avatars`), so what an earlier frame of the popup asked for goes."""
     if _fresh:
-        drop_avatars_under([area])
+        drop_avatars_under(areas)
     else:
-        _wanted[:] = [placement for placement in _base if not covers([area], placement)]
+        _wanted[:] = [placement for placement in _base if not covers(areas, placement)]
 
 
 def keep_avatars() -> None:

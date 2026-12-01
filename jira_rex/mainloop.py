@@ -17,6 +17,7 @@ from . import (
     cache,
     changes,
     conf,
+    contextmenu,
     details,
     images,
     jira,
@@ -49,6 +50,9 @@ def mouse(screen: curses.window, board: "workboard.Board", kind: str, x: int, y:
             board.view.hover_drawn = False
         return
     if kind in ("other", "drag"):
+        return
+    if kind == "context":
+        contextmenu.open_menu(screen, board, x, y)
         return
     target = board.view.at(x, y)
     if kind == "release":

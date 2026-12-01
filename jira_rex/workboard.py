@@ -113,6 +113,7 @@ class Board:
         self.fetched = 0.0
         self.limits = {}
         self.sprints = []
+        self.kind = ""  # the kind of the Jira board: scrum, kanban or simple, or "" when it is not known
         self.failed = False
         self.tried = 0.0  # when the last refresh started, so a failing one is not tried again at once
         self.refresh_due = 0.0  # when the refresh that a change asked for (refresh_soon) starts, or 0 when none is waiting

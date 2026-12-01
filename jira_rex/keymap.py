@@ -68,6 +68,17 @@ MANY_KEYS = {code for code in TICKET_KEYS if COMMAND_OF_KEY[code].many}
 EMPTY_BOARD_KEYS = {code for code, command in COMMAND_OF_KEY.items() if not command.needs_card}
 
 
+def menu_rows() -> list[tuple[str, str, str]]:
+    """The rows of the context menu of a card, as (label, key, command name). The key is "" for a key that is not a letter or
+    a sign."""
+    rows = []
+    for command in commands.COMMANDS:
+        if command.menu:
+            key = chr(BINDINGS[command.name][0][0])
+            rows.append((command.menu, key if key.isprintable() and key != " " else "", command.name))
+    return rows
+
+
 def action_rows(in_details: bool) -> list[tuple[str, str]]:
     """The rows of the actions list of the help, as (key label, what it does), for the board or the details view."""
     rows = []

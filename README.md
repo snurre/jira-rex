@@ -132,7 +132,7 @@ There is one rule for the keys: **lowercase keys never change Jira, and uppercas
 
 With the API token, `M`, `H`, `L` and a drag offer only the statuses that the ticket's workflow allows from its status now. The board asks Jira once per ticket and status. Without the token, they offer every status, and Jira refuses a move that its workflow does not allow.
 
-The mouse works too. Click to select, double-click to open, drag a card to move it, and rest on a card or a link to see a preview. In the ticket details, drag over text to copy it.
+The mouse works too. Click to select, double-click to open, right-click for a menu of the commands that act on the ticket (a command with choices, such as the status or the priority, opens a menu of them beside it), drag a card to move it, and rest on a card or a link to see a preview. In the ticket details, drag over text to copy it.
 
 In terminals that can show images, such as Rex, a round avatar shows before the name of the assignee on each card and in the backlog. The ticket details show one before the assignee, the reporter and each comment author, and the hover previews show one before the assignee. The assignee list and the assignee filter show an avatar for each person. The board keeps its avatars around the ticket details and around any list or input box that opens over it. Only the avatars under the window go.
 

@@ -28,11 +28,12 @@ def test_read_mouse_parses_sgr_reports():
     assert jb.read_mouse(Screen("[<65;5;6M")) == ("down", 4, 5)
     assert jb.read_mouse(Screen("[<32;7;6M")) == ("drag", 6, 5)
     assert jb.read_mouse(Screen("[<35;7;6M")) == ("move", 6, 5)
+    assert jb.read_mouse(Screen("[<2;5;6M")) == ("context", 4, 5)
     assert jb.read_mouse(Screen("")) is None
 
 
 def test_read_mouse_tells_a_plain_esc_from_other_input():
-    assert jb.read_mouse(Screen("[<2;5;6M")) == ("other", 4, 5)
+    assert jb.read_mouse(Screen("[<1;5;6M")) == ("other", 4, 5)
     assert jb.read_mouse(Screen("x")) == ("other", 0, 0)
     assert jb.read_mouse(Screen("[<12")) == ("other", 0, 0)
     assert jb.read_mouse(Screen("[<a;b;cM")) == ("other", 0, 0)

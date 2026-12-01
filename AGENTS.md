@@ -173,9 +173,10 @@ The view modules:
 | `measure` | Text in screen cells: `text_width()`, `clip()`, `fit()`, `wrap_text()`. |
 | `textlayout` | Text wrapped to a width: `wrap_spans()`, `layout()` (blocks to lines), `adf_lines()`, tables. |
 | `paint` | Drawing the board and cards, and the card preview. |
-| `popups` | `list_popup()`, `pick_person()`, `ask()`, help, `read_key()` and `idle_work()` (which calls `Board.tick()`). |
+| `popups` | `list_popup()`, `pick_person()`, `menu_popup()` (a context menu with menus beside its rows), `ask()`, help, `read_key()` and `idle_work()` (which calls `Board.tick()`). |
 | `previews` | The lines of the hover previews of tickets, Confluence pages and pull requests, wrapped to a width. The data is in `previewdata`. |
 | `details` | The ticket details view (`show_details()`), `ticket_lines()`, which draws a `ticket.Ticket` as wrapped lines, and `offer_fix()`, which offers the setup step that a failed preview needs. |
+| `contextmenu` | The right-click menu of a card (`open_menu()`, `card_rows()`). A command with choices opens a menu of them beside its row. The choices that Jira holds start loading when the menu is built (`preloaded()`), and a menu that is not ready shows a spinner. |
 | `attachments` | Viewing an attachment: images through `images`, Markdown and text as wrapped lines (`markdown_lines()`). What the file is and its download are in `ticketfiles`. |
 | `actions` | The keys that change a ticket: what they ask (pickers, text boxes, the editor). The change itself is a call to `changes`. `wait_for()`. |
 | `onboarding` | The setup steps in a terminal: `login()` (asks for the email, site and token, then calls `logins.sign_in()`), `logout()`, `setup_step()` (runs what `logins` says) and `run_login()`. |
@@ -184,14 +185,14 @@ The view modules:
 | `ticketkeys` | The keys that act on a ticket, the same on the board and in the details view (`ticket_action()`, `TICKET_HANDLERS`). |
 | `mainloop` | Key dispatch for the board (`handle_key()`), the mouse, the main loop (`run()`) and `main()`. |
 
-No module imports another in a circle, and a test checks it. The view modules stack as `images`, `keymap`, `measure` and `rexio`; `term` and `textlayout`; `onboarding`, `popups` and `previews`; `agents`; `paint`; `actions`; `attachments`, `navigate` and `ticketkeys`; `details`; and `mainloop` on top. A new import must point down that list. `rexio` is an integration, not a view: it uses the core, and the core does not use it.
+No module imports another in a circle, and a test checks it. The view modules stack as `images`, `keymap`, `measure` and `rexio`; `term` and `textlayout`; `onboarding`, `popups` and `previews`; `agents`; `paint`; `actions`; `attachments`, `navigate` and `ticketkeys`; `details`; `contextmenu`; and `mainloop` on top. A new import must point down that list. `rexio` is an integration, not a view: it uses the core, and the core does not use it.
 
 A module uses another module's names as `module.name`, never with `from .module import name`. Then a test that replaces a name, and any code that changes a setting, reach every module. A module must not use another module's names while it is imported, except `conf`, `system` and `commands`, which import nothing else of the package.
 
 ## Tests
 
 - Tests are plain functions named `test_*` that use `assert`. The `__main__` block of each file calls `support.run(globals())`, and `tests/run.py` runs every file. Do not add pytest or fixtures.
-- Put a test in the file of its area: `test_auth`, `test_jira` (reads and writes without a screen), `test_actions` (the keys that change a ticket), `test_changes` (the changes without a screen), `test_details`, `test_ticket`, `test_workboard`, `test_navigate`, `test_popups`, `test_paint`, `test_cache`, `test_adf`, `test_rex`, `test_mainloop`, `test_images`, `test_agents`, `test_conf` and `test_structure`. A helper that only one file uses lives in that file. A helper that more than one file uses goes in `support.py`.
+- Put a test in the file of its area: `test_auth`, `test_jira` (reads and writes without a screen), `test_actions` (the keys that change a ticket), `test_contextmenu`, `test_changes` (the changes without a screen), `test_details`, `test_ticket`, `test_workboard`, `test_navigate`, `test_popups`, `test_paint`, `test_cache`, `test_adf`, `test_rex`, `test_mainloop`, `test_images`, `test_agents`, `test_conf` and `test_structure`. A helper that only one file uses lives in that file. A helper that more than one file uses goes in `support.py`.
 - Every test must pass alone, in any order. `run()` gives each test a fresh state (`fresh_state()`: no login found yet, one empty project). A test that needs a login, an account ID or a flag field sets it itself, for example `isolated(_email=["me@example.com"])`.
 - `jb` in the tests is a `Package`: `jb.X` reads X from the module that defines it, and replacing `jb.X` (for example with `mock.patch.object(jb, "acli", ...)`) replaces it in every module that has it. It refuses a function that two modules define differently, so give such functions different names (the `N` key is `actions.new_ticket`, the Jira call is `jira.create_ticket`).
 - `support.py` replaces `jb.rest`, `jb.acli` and `jb.api_token` with `no_jira`, which raises, and makes `jb.installed` say that every tool is there. A test of a missing tool patches `installed`. A test that needs Jira data patches them with a fake, for example `fake_rest(answers)`. Never let a test reach the real Jira.

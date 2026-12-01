@@ -132,6 +132,7 @@ def poll(board: "workboard.Board") -> bool:
     board.cards, board.me = inflight.with_overlay(value["cards"], board.overlay, board.busy, time.time()), value["me"]
     board.account_id = value.get("account") or board.account_id
     board.limits, board.sprints = value.get("limits") or {}, value.get("sprints") or []
+    board.kind = value.get("kind") or board.kind
     if value["layout"]:
         board.layout = value["layout"]
     elif not board.layout or not (board.own_columns or board.board_id):

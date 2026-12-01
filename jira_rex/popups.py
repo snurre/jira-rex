@@ -4,7 +4,7 @@ import contextlib
 import curses
 import time
 from collections.abc import Callable, Iterable, Mapping
-from typing import TYPE_CHECKING, Any, Literal, TypeVar, overload
+from typing import TYPE_CHECKING, Any, Generic, Literal, NamedTuple, TypeVar, overload
 
 from . import conf, images, keymap, measure, term
 
@@ -15,6 +15,7 @@ T = TypeVar("T")
 
 CURSES_ERROR = curses.error  # the real class, kept for read_key, because tests replace the curses module with a mock
 IDLE_MS = 500  # how long a popup waits for a key before the board does its idle work
+REDRAW_MS = 100  # the same for a popup that asks to redraw, such as one with a spinner
 LIVE_BOARD: list = []  # the board on show, for the idle work while a popup is open
 
 
@@ -24,10 +25,11 @@ def idle_work(board: "workboard.Board") -> bool:
     return board.tick(time.time(), popup_open=True)
 
 
-def read_key(screen: curses.window, wide: bool = True) -> str | int:
+def read_key(screen: curses.window, wide: bool = True, redraw: bool = False) -> str | int:
     """Waits for a key in a popup and returns it: a str or a key code from get_wch, or a key code from getch when not
-    `wide`. Every IDLE_MS without a key, the board does its idle work, so it never stops refreshing behind a popup."""
-    screen.timeout(IDLE_MS)
+    `wide`. Every IDLE_MS without a key, the board does its idle work, so it never stops refreshing behind a popup. With
+    `redraw`, it also returns -1 after each idle wait, which is shorter, so that a popup can show something that moves."""
+    screen.timeout(REDRAW_MS if redraw else IDLE_MS)
     while True:
         try:
             keypress = screen.get_wch() if wide else screen.getch()
@@ -38,6 +40,8 @@ def read_key(screen: curses.window, wide: bool = True) -> str | int:
             return keypress
         if LIVE_BOARD:
             idle_work(LIVE_BOARD[0])
+        if redraw:
+            return -1
 
 
 def fitted_window(h: int, w: int, height: int, width: int, y: int, x: int) -> curses.window:
@@ -47,11 +51,19 @@ def fitted_window(h: int, w: int, height: int, width: int, y: int, x: int) -> cu
     return curses.newwin(height, width, max(0, min(y, h - height)), max(0, min(x, w - width)))
 
 
+class ContextClickError(Exception):
+    """Raised by a menu popup when the user right-clicks again. It holds the cell (x, y) that was clicked, so that the caller
+    can close the menu and open a new one there."""
+
+    def __init__(self, x: int, y: int) -> None:
+        super().__init__(x, y)
+        self.x, self.y = x, y
+
+
 def popup(h: int, w: int, height: int, width: int, y: int, x: int) -> curses.window:
     """A popup window, made like `fitted_window`. The avatars of the screen under it go off the screen, those around it stay."""
     win = fitted_window(h, w, height, width, y, x)
-    for area in term.areas(win):
-        images.under_popup(area)
+    images.under_popup(*term.areas(win))
     return win
 
 
@@ -191,6 +203,176 @@ def list_popup(
                 query, idx = query + keypress, 0
     finally:
         curses.curs_set(0)
+
+
+class MenuRow(NamedTuple, Generic[T]):
+    """A row of a menu popup. `hint` is dim at the right edge, such as the key of a command. A row with `children` opens a menu
+    beside it instead: `children()` returns its rows, or None while they still load. A row with neither `value` nor
+    `children` cannot be chosen. When any row of a menu has an `avatar`, every label of that menu leaves room for one."""
+
+    label: str
+    hint: str = ""
+    value: T | None = None
+    children: "Callable[[], list[MenuRow[T]] | None] | None" = None
+    avatar: str = ""  # the account ID of the person it stands for, whose avatar shows before the label when the terminal can
+
+
+class _MenuLevel:
+    """One menu of a menu popup, with where its last frame was drawn."""
+
+    def __init__(self, parent: MenuRow | None = None, parent_row: int = 0) -> None:
+        self.parent, self.parent_row = parent, parent_row  # the row that opened it, and that row's number
+        self.rows: list[MenuRow] = []
+        self.idx = self.top = self.x0 = self.y0 = self.pw = self.ph = 0
+
+    def page(self) -> int:
+        """How many rows the frame shows."""
+        return max(self.ph - 2, 1)
+
+    def row_at(self, x: int, y: int) -> int | None:
+        """The number of the row at the screen cell (x, y), or None."""
+        row = self.top + y - self.y0 - 1
+        inside = self.x0 < x < self.x0 + self.pw - 1 and 1 <= y - self.y0 <= self.page()
+        return row if inside and 0 <= row < len(self.rows) else None
+
+    def contains(self, x: int, y: int) -> bool:
+        """Whether the cell (x, y) is on the menu, also on its frame."""
+        return self.y0 <= y < self.y0 + self.ph and self.x0 <= x < self.x0 + self.pw
+
+
+MENU_MAX_WIDTH = 50
+
+
+def menu_rows(level: _MenuLevel, root: list[MenuRow]) -> tuple[list[MenuRow], bool]:
+    """The rows of `level`, and whether they still load. A menu that loads has one row that says so."""
+    if level.parent is None:
+        return root, False
+    loaded = level.parent.children() if level.parent.children else []
+    if loaded is None:
+        return [MenuRow(f"{term.spinner(time.monotonic())} Loading…")], True
+    return loaded, False
+
+
+def menu_indent(level: _MenuLevel) -> int:
+    """The cells before each label of `level` that leave room for avatars: none unless a row has one and the terminal shows them."""
+    return images.avatar_indent() if any(row.avatar for row in level.rows) else 0
+
+
+def place_menu(level: _MenuLevel, beside: _MenuLevel | None, at: tuple[int, int], title: str, h: int, w: int) -> None:
+    """Sizes `level` for its rows and puts it at `at` (x, y), or at the right of the row of `beside` that opened it, or at the
+    left when there is no room. It always stays on the screen."""
+    marks = [measure.text_width("▸" if row.children else row.hint) for row in level.rows]
+    indent = menu_indent(level)
+    widest = max(
+        [indent + measure.text_width(row.label) + (mark + 3 if mark else 0) for row, mark in zip(level.rows, marks, strict=True)], default=0
+    )
+    level.pw = min(max(widest, measure.text_width(title) + 2 if title else 0, 12) + 4, MENU_MAX_WIDTH, w - 2)
+    level.ph = min(len(level.rows) + 2, h - 2)
+    if beside is None:
+        x, y = at
+    else:
+        x = beside.x0 + beside.pw - 1
+        if x + level.pw > w:
+            x = beside.x0 - level.pw + 1
+        y = beside.y0 + beside.idx - beside.top
+    level.x0, level.y0 = max(0, min(x, w - level.pw)), max(0, min(y, h - level.ph))
+    level.idx = max(0, min(level.idx, len(level.rows) - 1))
+    level.top = max(0, min(max(level.top, level.idx - level.page() + 1), level.idx, len(level.rows) - level.page()))
+
+
+def draw_menu(level: _MenuLevel, title: str, win: curses.window) -> None:
+    """Draws `level` in `win`, and asks for the avatars of its rows. The caller has left the avatars under the windows of the menus
+    off the screen already, so that the ones asked for here stay."""
+    win.box()
+    indent = menu_indent(level)
+    if title:
+        term.put(win, 0, 2, frame_title(title, level.pw))
+    for n, row in enumerate(level.rows[level.top : level.top + level.page()]):
+        attr = curses.A_REVERSE if level.top + n == level.idx else 0
+        dim = attr if row.value is not None or row.children else attr | curses.A_DIM
+        mark = "▸" if row.children else row.hint
+        room = level.pw - 4 - indent - (measure.text_width(mark) + 2 if mark else 0)
+        term.put(win, 1 + n, 1, " " * (level.pw - 2), attr)
+        term.put(win, 1 + n, 2 + indent, measure.clip(row.label, room), dim)
+        images.want_avatar(row.avatar, level.y0 + 1 + n, level.x0 + 2)
+        if mark:
+            term.put(win, 1 + n, level.pw - 2 - measure.text_width(mark), mark, attr | curses.A_DIM)
+
+
+def menu_popup(screen: curses.window, title: str, rows: list[MenuRow[T]], at: tuple[int, int]) -> T | None:
+    """A context menu with its top left corner at the cell `at` (x, y), moved as far as it needs to stay on the screen. It has no
+    search row. A row with `children` opens a menu beside it, and the menus it came from stay on the screen. A menu whose rows
+    still load shows a spinner and fills in when they are ready.
+
+    The arrow keys, j and k, and the mouse wheel move, and so does the pointer, which also opens the menu of the row under it.
+    A menu beside a row closes when the pointer moves to another row or off the menus. Enter or a click chooses a row and
+    returns its value, or opens its menu. The right arrow and `l` open it, and the left arrow, `h` and Esc close it, or close the
+    menu when it is the only one. A click outside the menus returns None. A right click raises `ContextClickError`."""
+    levels = [_MenuLevel()]
+    screen.timeout(-1)
+    while True:
+        h, w = screen.getmaxyx()
+        loading, windows = False, []
+        screen.touchwin()  # puts the board back under the menus, which takes a menu that closed off the screen
+        screen.noutrefresh()
+        for depth, level in enumerate(levels):
+            level.rows, waiting = menu_rows(level, rows)
+            loading |= waiting
+            place_menu(level, levels[depth - 1] if depth else None, at, title if not depth else "", h, w)
+            windows.append(fitted_window(h, w, level.ph, level.pw, level.y0, level.x0))
+        images.under_popup(*term.areas(*windows))  # all the menus at once: one at a time, each would bring back the avatars under the last
+        for depth, (level, win) in enumerate(zip(levels, windows, strict=True)):
+            draw_menu(level, title if not depth else "", win)
+        term.show(*windows)
+        keypress = read_key(screen, redraw=loading)
+        deepest = levels[-1]
+        row = deepest.rows[deepest.idx] if deepest.rows else MenuRow("")
+        if keypress == -1:
+            continue
+        if keypress in ("\n", "\r") or keypress in (curses.KEY_RIGHT, "l"):
+            if row.children:
+                levels.append(_MenuLevel(row, deepest.idx))
+            elif keypress in ("\n", "\r") and row.value is not None:
+                return row.value
+        elif keypress in (curses.KEY_LEFT, "h"):
+            if len(levels) > 1:
+                levels.pop()
+        elif keypress == "\x1b":
+            event = read_mouse(screen)
+            if event is None:
+                if len(levels) == 1:
+                    return None
+                levels.pop()
+                continue
+            kind, mx, my = event
+            if kind == "context":
+                raise ContextClickError(mx, my)
+            hit = next(
+                ((depth, number) for depth, level in reversed(list(enumerate(levels))) if (number := level.row_at(mx, my)) is not None),
+                None,
+            )
+            if kind in ("up", "down"):
+                deepest.idx += 1 if kind == "down" else -1
+            elif kind in ("move", "press") and hit:
+                depth, number = hit
+                target = levels[depth].rows[number]
+                opened = len(levels) > depth + 1 and levels[depth + 1].parent_row == number
+                if levels[depth].idx != number or not opened:
+                    levels[depth].idx = number
+                    del levels[depth + 1 :]
+                    if target.children:
+                        levels.append(_MenuLevel(target, number))
+                if kind == "press" and not target.children and target.value is not None:
+                    return target.value
+            elif not any(level.contains(mx, my) for level in levels):
+                if kind == "press":
+                    return None
+                if kind == "move":
+                    del levels[1:]
+        elif keypress in (curses.KEY_DOWN, "j", "\x0e"):
+            deepest.idx += 1
+        elif keypress in (curses.KEY_UP, "k", "\x10"):
+            deepest.idx -= 1
 
 
 def pick(screen: curses.window, title: str, options: list[tuple[str, T]], avatars: Mapping[T, str] | None = None) -> T | None:
@@ -432,8 +614,8 @@ def read_mouse(screen: curses.window) -> tuple[str, int, int] | None:
     """After an ESC, reads an SGR mouse report (ESC [ < button ; x ; y M|m).
 
     Returns None for a plain Esc, which nothing followed. Otherwise (kind, x, y) with 0-based cells, where kind is press,
-    release, drag (a move with the left button held), move (a move without a button), up, down, left or right, or
-    "other" for a report or key sequence that nothing here uses (a right click, Alt plus a key).
+    release, context (a right click), drag (a move with the left button held), move (a move without a button), up, down, left or
+    right, or "other" for a report or key sequence that nothing here uses (Alt plus a key).
     """
     screen.timeout(30)
     try:
@@ -454,6 +636,7 @@ def read_mouse(screen: curses.window) -> tuple[str, int, int] | None:
     kind = {32: "drag", 35: "move", 64: "up", 65: "down", 66: "left", 67: "right"}.get(button) or {
         (0, ord("M")): "press",
         (0, ord("m")): "release",
+        (2, ord("M")): "context",
     }.get((button, ch))
     return (kind or "other", x - 1, y - 1)
 

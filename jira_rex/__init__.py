@@ -23,9 +23,9 @@ by itself every JIRA_BOARD_REFRESH seconds and marks the cards a refresh changed
 i starts a coding agent for the ticket (Claude Code, Codex, ... see JIRA_BOARD_AGENT) in a Rex session or tab named after
 it, in JIRA_BOARD_REPO, after asking for optional extra instructions. When that session exists, i switches to it.
 Outside Rex, i runs the agent in the board's own terminal and shows the board again when it ends.
-Mouse: click selects, double-click opens the details, resting on a card previews it, wheel scrolls a column, drag a
-       card onto another column to move it, or onto another card in the same column to re-rank it. In the details
-       view, drag over text to copy it, click an attachment to view it, and rest on a ticket key to preview it.
+Mouse: click selects, double-click opens the details, right-click opens a menu of the ticket's commands, resting on a card previews it,
+       wheel scrolls a column, drag a card onto another column to move it, or onto another card in the same column to
+       re-rank it. In the details view, drag over text to copy it, click an attachment to view it, and rest on a ticket key to preview it.
 Cache: the last refresh is shown at once on start (~/.cache/jira-rex, or $XDG_CACHE_HOME) while a new one runs in the background.
 The board opens the way it was left: the same project, backlog or not, selected card, columns in view, filters, search and
 swimlanes (views.json and last-project in the cache). The details view saves each ticket it loads (tickets/KEY.json), shows

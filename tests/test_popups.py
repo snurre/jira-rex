@@ -1,5 +1,6 @@
 """Popups, lists, the help and waiting for work."""
 
+import curses
 import os
 from pathlib import Path
 from unittest import mock
@@ -187,6 +188,178 @@ def test_the_bottom_line_cuts_the_key_help_after_a_whole_entry_and_keeps_the_age
     keys = line.split("  updated")[0].rstrip()
     assert jb.key_help().startswith(keys[:-2]) and keys[:-2].endswith(("details", "search", "filter", "lanes", "backlog", "agent"))
     assert jb.help_line(500) == jb.key_help().ljust(499)  # it fits: all of it
+
+
+def menu_row(label, hint="", value=None, children=None):
+    return jb.MenuRow(label, hint, value, children)
+
+
+def test_a_context_menu_opens_at_the_cell_it_is_given_and_stays_on_the_screen():
+    fake = mock.MagicMock()
+    rows = [menu_row("One", "o", 1), menu_row("Two", "", 2)]
+    with mock.patch.object(jb, "curses", fake):
+        jb.menu_popup(screen(["\n"]), "A-1", rows, (10, 5))
+        jb.menu_popup(screen(["\n"]), "A-1", rows, (99, 39))
+    placed = [c[0][2:] for c in fake.newwin.call_args_list]
+    assert placed[0] == (5, 10) and placed[1][0] <= 40 - 4 and placed[1][1] <= 100 - 16
+
+
+def test_a_context_menu_has_no_search_row_and_puts_its_hints_dim_at_the_right_edge():
+    puts = []
+    with (
+        mock.patch.object(jb, "fitted_window", lambda *args: mock.MagicMock()),
+        mock.patch.object(jb, "show", lambda *windows: None),
+        mock.patch.object(jb, "put", lambda win, y, x, text, attr=0: puts.append((y, x, text, attr))),
+    ):
+        assert jb.menu_popup(screen(["j", "\n"]), "A-1", [menu_row("One", "o", 1), menu_row("Two", "t", 2)], (0, 0)) == 2
+    assert not any(text.startswith(">") for _, _, text, _ in puts)
+    hint = next(put for put in puts if put[2] == "t")
+    assert (hint[0], hint[1]) == (2, 13) and hint[3] & curses.A_DIM  # the menu is 16 cells wide: the hint ends 2 cells before the edge
+    label = [put for put in puts if put[2] == "Two"][-1]  # the last frame, after j moved down
+    assert label[1] == 2 and label[3] & curses.A_REVERSE and not label[3] & curses.A_DIM
+
+
+def test_clicks_pick_a_row_or_close_the_context_menu_and_a_right_click_asks_for_a_new_one():
+    rows = [menu_row("One", "", 1), menu_row("Two", "", 2)]
+    fake = mock.MagicMock()
+    with mock.patch.object(jb, "curses", fake):
+        for event, expected in [(("press", 3, 2), 2), (("press", 90, 30), None)]:
+            with mock.patch.object(jb, "read_mouse", lambda screen, event=event: event):
+                assert jb.menu_popup(screen(["\x1b"]), "A-1", rows, (0, 0)) == expected
+        with mock.patch.object(jb, "read_mouse", lambda screen: ("context", 7, 8)):
+            try:
+                jb.menu_popup(screen(["\x1b"]), "A-1", rows, (0, 0))
+            except jb.ContextClickError as click:
+                assert (click.x, click.y) == (7, 8)
+            else:
+                raise AssertionError("no ContextClickError")
+
+
+def test_a_row_with_children_opens_a_menu_beside_it_and_the_first_menu_stays_on_the_screen():
+    windows = []
+    root = [menu_row("Move", "", None, lambda: [menu_row("Done", "", "done")])]
+    with (
+        mock.patch.object(jb, "fitted_window", lambda *args: windows.append(args[2:]) or mock.MagicMock()),
+        mock.patch.object(jb, "show", lambda *shown: None),
+        mock.patch.object(jb, "put", lambda *args: None),
+    ):
+        assert jb.menu_popup(screen(["\n", "\n"]), "A-1", root, (2, 3)) == "done"
+    first, second = windows[0], windows[1:]
+    assert len(second) == 2 and second[0] == first  # the second frame draws the parent again, then its menu
+    assert second[1][3] == first[3] + first[1] - 1  # the child starts on the right frame of the parent
+    assert second[1][2] == first[2] + 0  # and on the row of the parent that opened it
+
+
+def test_a_menu_beside_a_row_closes_when_the_pointer_leaves_the_menus():
+    sizes, current = [], 0
+    root = [menu_row("Move", "", None, lambda: [menu_row("Done", "", "done")])]
+    events = iter([("move", 3, 1), ("move", 80, 30), ("press", 80, 30)])
+
+    def shown(*windows):
+        nonlocal current
+        sizes.append(current)
+        current = 0
+
+    def popup(*args):
+        nonlocal current
+        current += 1
+        return mock.MagicMock()
+
+    with (
+        mock.patch.object(jb, "fitted_window", popup),
+        mock.patch.object(jb, "show", shown),
+        mock.patch.object(jb, "put", lambda *args: None),
+        mock.patch.object(jb, "read_mouse", lambda screen: next(events)),
+    ):
+        terminal = screen(["\x1b"] * 3)
+        assert jb.menu_popup(terminal, "A-1", root, (0, 0)) is None
+    assert sizes == [1, 2, 1]  # the menu of "Move" opens under the pointer and closes when the pointer is off the menus
+    assert terminal.touchwin.call_count == 3 and terminal.noutrefresh.call_count == 3  # every frame starts from the board
+
+
+def test_the_avatars_under_a_menu_and_the_menu_beside_it_both_stay_off_the_screen():
+    class Window:
+        def __init__(self, y, x, height, width):
+            self.begin, self.size = (y, x), (height, width)
+
+        def getbegyx(self):
+            return self.begin
+
+        def getmaxyx(self):
+            return self.size
+
+        def box(self):
+            pass
+
+    root = [menu_row("Move", "", None, lambda: [menu_row("Done", "", "done")])]
+    under_root, under_child, elsewhere = ("a", 1, 2, 2, 1), ("b", 1, 20, 2, 1), ("c", 10, 2, 2, 1)
+    with (
+        isolated(KITTY=True),
+        mock.patch.object(jb, "fitted_window", lambda h, w, height, width, y, x: Window(y, x, height, width)),
+        mock.patch.object(jb, "show", lambda *shown: None),
+        mock.patch.object(jb, "put", lambda *args: None),
+    ):
+        jb._base[:] = [under_root, under_child, elsewhere]
+        jb._fresh = False
+        assert jb.menu_popup(screen(["\n", "\n"]), "A-1", root, (0, 0)) == "done"
+        assert jb._wanted == [elsewhere]
+
+
+def test_a_menu_with_avatars_leaves_room_before_each_label_and_asks_for_them_after_the_windows_are_placed():
+    asked = []
+    rows = [menu_row("Me", "", 1)._replace(avatar="a1"), menu_row("Nobody", "", 2)]
+    with (
+        isolated(KITTY=True),
+        mock.patch.object(jb, "fitted_window", lambda *args: mock.MagicMock()),
+        mock.patch.object(jb, "show", lambda *shown: None),
+        mock.patch.object(jb, "put", lambda win, y, x, text, attr=0: asked.append((text, x))),
+        mock.patch.object(jb, "want_avatar", lambda account, row, col: asked.append((account, row, col))),
+    ):
+        assert jb.menu_popup(screen(["\n"]), "A-1", rows, (4, 3)) == 1
+    indent = jb.AVATAR_INDENT
+    assert indent > 0 and ("Me", 2 + indent) in asked and ("Nobody", 2 + indent) in asked
+    assert ("a1", 4, 6) in asked  # on the first row of the menu at (4, 3), after its frame and a gap
+    assert ("", 5, 6) in asked  # a row without a person asks for none
+
+
+def test_a_menu_that_loads_shows_a_spinner_and_fills_in_when_its_rows_are_ready():
+    asked = []
+
+    def children():
+        asked.append(1)
+        return None if len(asked) < 2 else [menu_row("Done", "", "done")]
+
+    root = [menu_row("Move", "", None, children)]
+    labels = []
+    with (
+        mock.patch.object(jb, "fitted_window", lambda *args: mock.MagicMock()),
+        mock.patch.object(jb, "show", lambda *shown: None),
+        mock.patch.object(jb, "put", lambda win, y, x, text, attr=0: labels.append(text)),
+    ):
+        keys = ["\n", curses.error(), "\n"]  # open it, let a moment pass, choose its first row
+        assert jb.menu_popup(screen(keys), "A-1", root, (0, 0)) == "done"
+    assert any("Loading…" in text for text in labels)
+
+
+def test_the_pointer_opens_the_menu_of_the_row_under_it_and_a_row_without_one_closes_it_again():
+    windows = []
+    root = [menu_row("One", "", 1), menu_row("Move", "", None, lambda: [menu_row("Done", "", "done")])]
+    events = iter([("move", 3, 2), ("move", 3, 1), ("press", 90, 30)])
+    with (
+        mock.patch.object(jb, "fitted_window", lambda *args: windows.append(args[2:]) or mock.MagicMock()),
+        mock.patch.object(jb, "show", lambda *shown: windows.append("frame")),
+        mock.patch.object(jb, "put", lambda *args: None),
+        mock.patch.object(jb, "read_mouse", lambda screen: next(events)),
+    ):
+        assert jb.menu_popup(screen(["\x1b", "\x1b", "\x1b"]), "A-1", root, (0, 0)) is None
+    sizes, current = [], 0
+    for item in windows:
+        if item == "frame":
+            sizes.append(current)
+            current = 0
+        else:
+            current += 1
+    assert sizes == [1, 2, 1]  # the menu of "Move" is there while the pointer is on it, and gone when it moves to "One"
 
 
 def test_a_popup_in_a_tiny_pane_is_cut_to_fit_and_never_starts_off_the_screen():

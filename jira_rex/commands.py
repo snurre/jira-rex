@@ -13,6 +13,7 @@ class Command(NamedTuple):
     many: bool = False  # changes every marked ticket
     needs_card: bool = True  # needs a selected ticket; False: works on an empty board too
     details_help: str = ""  # its help text in the details view when that differs
+    menu: str = ""  # its row in the context menu of a card, or "" when it has none
 
 
 COMMANDS = [
@@ -35,13 +36,13 @@ COMMANDS = [
     Command("toggle_unassigned", needs_card=False),
     Command("go_to_ticket", needs_card=False),
     Command("mark"),
-    Command("open_details"),
-    Command("copy_menu", ticket=True),
-    Command("copy_url", ticket=True),
-    Command("open_in_browser", ticket=True),
-    Command("open_in_pane", ticket=True),
-    Command("start_agent", ticket=True),
-    Command("review_pr", ticket=True),
+    Command("open_details", menu="Open details"),
+    Command("copy_menu", ticket=True, menu="Copy…"),
+    Command("copy_url", ticket=True, menu="Copy the URL"),
+    Command("open_in_browser", ticket=True, menu="Open in the browser"),
+    Command("open_in_pane", ticket=True, menu="Show in a pane"),
+    Command("start_agent", ticket=True, menu="Start a coding agent"),
+    Command("review_pr", ticket=True, menu="Review the pull request"),
     Command(
         "step_status",
         "move to the previous / next status (or drag)",
@@ -51,17 +52,17 @@ COMMANDS = [
         details_help="move to the previous / next status",
     ),
     Command("rank", "move down / up in the column (or drag)", changes_jira=True),
-    Command("move_status", "move to any status", ticket=True, changes_jira=True, many=True),
-    Command("assign", "assign, or unassign", ticket=True, changes_jira=True, many=True),
-    Command("priority", "set the priority", ticket=True, changes_jira=True, many=True),
-    Command("flag", "flag as an impediment / remove the flag", ticket=True, changes_jira=True, many=True),
-    Command("comment", "comment", ticket=True, changes_jira=True),
-    Command("summary", "edit the summary", ticket=True, changes_jira=True),
-    Command("description", "edit the description in $EDITOR", ticket=True, changes_jira=True),
-    Command("labels", "add or remove a label", ticket=True, changes_jira=True, many=True),
-    Command("sprint", "move to a sprint or the backlog", ticket=True, changes_jira=True, many=True),
-    Command("watch", "watch / stop watching", ticket=True, changes_jira=True),
-    Command("link", "link to another ticket", ticket=True, changes_jira=True),
+    Command("move_status", "move to any status", ticket=True, changes_jira=True, many=True, menu="Move to a status"),
+    Command("assign", "assign, or unassign", ticket=True, changes_jira=True, many=True, menu="Assign"),
+    Command("priority", "set the priority", ticket=True, changes_jira=True, many=True, menu="Set the priority"),
+    Command("flag", "flag as an impediment / remove the flag", ticket=True, changes_jira=True, many=True, menu="Flag / remove the flag"),
+    Command("comment", "comment", ticket=True, changes_jira=True, menu="Comment"),
+    Command("summary", "edit the summary", ticket=True, changes_jira=True, menu="Edit the summary"),
+    Command("description", "edit the description in $EDITOR", ticket=True, changes_jira=True, menu="Edit the description"),
+    Command("labels", "add or remove a label", ticket=True, changes_jira=True, many=True, menu="Add or remove a label"),
+    Command("sprint", "move to a sprint or the backlog", ticket=True, changes_jira=True, many=True, menu="Move to a sprint"),
+    Command("watch", "watch / stop watching", ticket=True, changes_jira=True, menu="Watch / stop watching"),
+    Command("link", "link to another ticket", ticket=True, changes_jira=True, menu="Link to another ticket"),
     Command("new_ticket", "new ticket, with its fields", in_details=True, needs_card=False, details_help="new subtask"),
     Command("undo", "undo the last move or assignment", in_details=True, needs_card=False),
 ]

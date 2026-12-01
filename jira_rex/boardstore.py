@@ -20,6 +20,7 @@ def save_board(board: "workboard.Board") -> None:
         "layout": board.layout,
         "limits": board.limits,
         "sprints": board.sprints,
+        "kind": board.kind,
         "cards": board.cards,
         "assignable": board.assignable,
     }
@@ -47,6 +48,7 @@ def load_board(board: "workboard.Board") -> bool:
         return False
     board.assignable = state.get("assignable")
     board.limits, board.sprints = state.get("limits") or {}, state.get("sprints") or []
+    board.kind = state.get("kind") or ""
     board.saved = json.dumps(board.cards)
     return True
 

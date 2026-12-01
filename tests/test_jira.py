@@ -409,6 +409,23 @@ def test_fetch_all_brings_the_limits_and_sprints_of_a_board():
         assert jb.fetch_all("me@example.com", "q", False, "7")["layout"] == [("To Do", ["To Do"])]
 
 
+def test_the_kind_of_a_board_is_asked_once_and_a_refresh_brings_it_along():
+    calls = []
+    answers = {("GET", "/rest/agile/1.0/board/67"): {"type": "simple"}}
+    with mock.patch.object(jb, "rest", fake_rest(answers, calls)):
+        assert jb.recent_board_kind("me@example.com", "67") == "simple" and jb.recent_board_kind("me@example.com", "67") == "simple"
+    assert len(calls) == 1
+    jb.forget_board_columns()  # a login to another site
+    with mock.patch.object(jb, "rest", fake_rest({("GET", "/rest/agile/1.0/board/67"): RuntimeError("HTTP 500")})):
+        assert jb.recent_board_kind("me@example.com", "67") == ""  # not known: the next refresh asks again
+    with (
+        mock.patch.object(jb, "rest", fake_rest(answers)),
+        mock.patch.object(jb, "board_columns", lambda e, b: ([("To Do", ["To Do"])], {})),
+        mock.patch.object(jb, "active_sprints", lambda e, b: []),
+    ):
+        assert jb.board_extras("me@example.com", "67", True)["kind"] == "simple"
+
+
 def test_rest_tries_again_when_jira_is_busy():
     assert jb.retry_wait(http_error(429), 0) == 1 and jb.retry_wait(http_error(503), 2) == 4
     assert jb.retry_wait(http_error(429, "3"), 0) == 3.0 and jb.retry_wait(http_error(429, "60"), 0) is None
