@@ -11,6 +11,7 @@ from . import (
     changes,
     conf,
     humanize,
+    images,
     jira,
     keymap,
     logins,
@@ -52,6 +53,20 @@ def detail_lines(issue: dict[str, Any], width: int) -> list["adf.Line"]:
     return ticket_lines(ticket.of_issue(issue), width)
 
 
+def fetch_avatars(board: "workboard.Board", people: list[dict[str, Any]]) -> None:
+    """Downloads the avatars of `people` that the cache does not hold yet, in the background. The view shows them on its
+    next frame. Does nothing when the terminal cannot show images."""
+    fetch = board.fetch_avatar
+    if not fetch or not people:
+        return
+
+    def work() -> None:
+        for person in people:
+            fetch(person)
+
+    conf.background(work)
+
+
 def ticket_lines(item: "ticket.Ticket", width: int) -> list["adf.Line"]:
     """The lines of the details view for a ticket, wrapped to `width`."""
     glyph, type_color = term.TYPES.get(item.type, ("•", 0))
@@ -67,16 +82,18 @@ def ticket_lines(item: "ticket.Ticket", width: int) -> list["adf.Line"]:
     lines = [head, [], *textlayout.wrap_spans(adf.linked_spans(item.summary, "bold"), width), []]
 
     parent = item.parent
+    # (label, value, the blank for an avatar before the value)
     facts = [
-        ("Assignee", [(item.assignee, "bold")] if item.assignee else [("Unassigned", "dim")]),
-        ("Reporter", [(item.reporter, "")] if item.reporter else []),
-        ("Labels", [span for label in item.labels for span in ((label, term.label_style(label)), ("  ", ""))][:-1]),
-        ("Parent", [adf.ticket_span(parent["key"], "bold"), ("  ", ""), (parent["summary"], "")] if parent else []),
-        ("Created", [(item.created, ""), ("   updated ", "dim"), (item.updated, "")] if item.created else []),
+        ("Assignee", [(item.assignee, "bold")] if item.assignee else [("Unassigned", "dim")], images.avatar_gap(item.assignee_id)),
+        ("Reporter", [(item.reporter, "")] if item.reporter else [], images.avatar_gap(item.reporter_id)),
+        ("Labels", [span for label in item.labels for span in ((label, term.label_style(label)), ("  ", ""))][:-1], []),
+        ("Parent", [adf.ticket_span(parent["key"], "bold"), ("  ", ""), (parent["summary"], "")] if parent else [], []),
+        ("Created", [(item.created, ""), ("   updated ", "dim"), (item.updated, "")] if item.created else [], []),
     ]
-    for label, value in facts:
+    for label, value, avatar in facts:
         if value:
-            lines += textlayout.wrap_spans(value, width, [(label.ljust(10), "dim")], [(" " * 10, "")])
+            indent = 10 + sum(len(text) for text, _ in avatar)
+            lines += textlayout.wrap_spans(value, width, [(label.ljust(10), "dim"), *avatar], [(" " * indent, "")])
 
     lines += section("Description", width)
     lines += trimmed(textlayout.layout(item.description, width)) or [[("No description.", "dim")]]
@@ -126,7 +143,7 @@ def ticket_lines(item: "ticket.Ticket", width: int) -> list["adf.Line"]:
         lines.append([("No comments.", "dim")])
     for n, comment in enumerate(item.comments):
         lines += [[]] if n else []
-        lines.append([(comment.author, "bold"), ("  ", ""), (comment.created, "dim")])
+        lines.append([*images.avatar_gap(comment.author_id), (comment.author, "bold"), ("  ", ""), (comment.created, "dim")])
         lines += textlayout.prefixed(trimmed(textlayout.layout(comment.body, width - 2)) or [[]], [("│ ", "dim")], [("│ ", "dim")])
     if item.comment_total > len(item.comments):
         lines += [[], [(f"{item.comment_total - len(item.comments)} older comments are only in the browser", "dim")]]
@@ -273,6 +290,7 @@ def show_details(screen: curses.window, board: "workboard.Board", ticket_key: st
         issue = tickets.issues.get(key)
         if issue and (rendered[0] is not issue or rendered[1] != pw - 4):
             rendered = (issue, pw - 4, detail_lines(issue, pw - 4))
+            fetch_avatars(board, ticket.of_issue(issue).people)
         lines = rendered[2] if issue else waiting_lines(tickets, key, time.monotonic())
         links = line_links(lines)
         page = ph - 3
@@ -300,6 +318,7 @@ def show_details(screen: curses.window, board: "workboard.Board", ticket_key: st
             for text, style in line:
                 focused = selected is not None and selected[0] == index and selected[1] == x - 2
                 term.put(win, 1 + n, x, text, term.style_attr(style) | (curses.A_REVERSE if focused else 0))
+                images.want_avatar(images.avatar_of(style), y0 + 1 + n, x0 + x)
                 if adf.link_of(style):
                     hits.append((y0 + 1 + n, x0 + x, x0 + x + measure.text_width(text), adf.link_of(style)))
                 x += measure.text_width(text)
@@ -316,6 +335,7 @@ def show_details(screen: curses.window, board: "workboard.Board", ticket_key: st
         if hover is not None and resting:
             windows.append(details_tip(board, tickets, hover, h, w))
         term.show(*windows)
+        images.keep_avatars()
         if hover is not None and not resting:  # wake up when the preview is due
             screen.timeout(max(1, min(conf.POLL_MS, int((conf.HOVER_DELAY - (time.monotonic() - hover[3])) * 1000) + 1)))
         else:

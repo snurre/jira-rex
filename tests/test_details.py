@@ -2,6 +2,8 @@
 
 import contextlib
 import json
+import os
+from pathlib import Path
 from unittest import mock
 
 from support import ISSUE, ME, NB, OTHER, board, card, fake_rest, isolated, jb, keys_board, run, screen, styles_of, texts
@@ -40,6 +42,18 @@ def test_detail_lines_show_fields_description_subtasks_links_and_comments():
     assert "No description." in empty and "No comments." in empty and "Assignee  Unassigned" in empty
 
 
+def test_detail_lines_leave_a_blank_for_the_avatar_of_each_person_when_images_show():
+    issue = json.loads(json.dumps(ISSUE))
+    issue["fields"]["reporter"] = OTHER
+    with isolated(KITTY=True):
+        lines = jb.detail_lines(issue, 60)
+    spans = [span for line in lines for span in line if jb.avatar_of(span[1])]
+    assert [jb.avatar_of(style) for _, style in spans] == [ME["accountId"], OTHER["accountId"], OTHER["accountId"]]
+    assert {text for text, _ in spans} == {"   "}  # the assignee, the reporter and the comment author
+    with isolated(KITTY=False):
+        assert not any(jb.avatar_of(style) for line in jb.detail_lines(issue, 60) for _, style in line)
+
+
 def test_detail_lines_wrap_to_the_width():
     issue = {"key": "A-1", "fields": {"summary": "word " * 40, "description": "text " * 50, "labels": ["label"] * 20}}
     assert all(len(jb.plain(line)) <= 30 for line in jb.detail_lines(issue, 30))
@@ -75,6 +89,53 @@ def test_a_preview_shows_the_facts_a_short_summary_and_the_assignee():
     assert lines[0] == ("Task · In Dev · High", "dim") and lines[-1] == ("Me", "dim")
     assert len(lines) == 5 and lines[3][0].endswith("…") and all(jb.text_width(t) <= 30 for t, _ in lines)
     assert jb.preview_lines(None, 30, "loading…") == [("loading…", "dim")]
+
+
+def cached_avatars(*people):
+    for person in people:
+        path = jb.avatar_path(person["accountId"])
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        Path(path).write_bytes(b"png")
+
+
+def test_a_preview_has_the_avatar_of_the_assignee_when_images_show():
+    c = {**card("A-1", "In Dev", ME), "summary": "Fix", "priority": "High"}
+    with isolated(KITTY=True):
+        cached_avatars(ME)
+        rows = jb.preview_lines(c, 30)
+        assert rows[-1] == [("   ", f"avatar:{ME['accountId']}"), ("Me", "dim")]
+        fake = mock.MagicMock()
+        fake.newwin.return_value.getbegyx.return_value = (6, 8)
+        fake.newwin.return_value.getmaxyx.return_value = (5, 40)
+        jb.begin_avatars()
+        jb._wanted.append(("under the preview", 7, 9, 2, 1))
+        with mock.patch.object(jb, "curses", fake):
+            jb.preview_window("A-1", rows, 10, 5, 40, 100)
+        assert jb._wanted == [
+            (jb.avatar_path(ME["accountId"]), 6 + 1 + len(rows) - 1, 8 + 2, 2, 1)
+        ]  # the avatar under the preview is dropped
+    assert jb.preview_lines(c, 30)[-1] == ("Me", "dim")
+
+
+def test_the_details_view_keeps_the_avatars_of_the_board_that_it_does_not_cover():
+    s = screen()
+    s.getmaxyx.return_value = (40, 200)  # the board shows on both sides of the 100 wide popup
+    s.getch.side_effect = [ord("q")]
+    sent = []
+    fake = mock.MagicMock()
+    fake.newwin.return_value.getbegyx.return_value = (1, 50)
+    fake.newwin.return_value.getmaxyx.return_value = (38, 50)  # the popup covers the first column of the board, not the second
+    with (
+        isolated(KITTY=True),
+        mock.patch.object(jb, "curses", fake),
+        mock.patch.object(jb, "acli", lambda *a: json.dumps(ISSUE) if a[2] == "view" else ""),
+        mock.patch.object(os, "write", side_effect=lambda fd, data: sent.append(data) or len(data)),
+    ):
+        cached_avatars(ME, OTHER)
+        jb.show_details(s, keys_board(), "A-1")
+    placed = [data for data in sent if data.startswith(b"\x1b7")]
+    assert any(data.endswith(b";102H") for data in placed)  # the card of the board that the popup leaves free
+    assert any(data.endswith(b";63H") for data in placed) and any(data.endswith(b";53H") for data in placed)  # and the details' people
 
 
 def test_resting_the_mouse_on_a_ticket_link_previews_that_ticket():

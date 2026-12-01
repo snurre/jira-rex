@@ -12,6 +12,7 @@ class CardPreview:
     facts: str  # the type, status and priority, such as "Bug · In Dev · High"
     summary: str
     assignee: str  # the display name, or "unassigned"
+    assignee_id: str = ""  # the account ID, for the avatar
     labels: list[str] = field(default_factory=list)
     parent: dict[str, str] | None = None  # {"key", "summary"}
     description: list[adf.Block] = field(default_factory=list)  # only when the ticket is saved
@@ -45,6 +46,7 @@ def card_preview(card: conf.Card | None, issue: dict[str, Any] | None = None) ->
         facts=" · ".join(x for x in (card.get("type"), card.get("status"), card.get("priority")) if x),
         summary=card["summary"],
         assignee=(card.get("assignee") or {}).get("displayName", "unassigned"),
+        assignee_id=(card.get("assignee") or {}).get("accountId", ""),
         labels=list(card.get("labels") or []),
         parent=card.get("parent"),
         description=adf.parse(description) if description else [],

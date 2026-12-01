@@ -104,6 +104,19 @@ def facet_label(board: "workboard.Board", kind: str, value: str) -> str:
     return value
 
 
+def facet_people(board: "workboard.Board", kind: str) -> dict[str, str]:
+    """The account ID behind each value of an assignee filter, for the avatars in its checklist: a person's own value, and
+    "me" for the user. Empty for the other filters."""
+    if kind != "assignee":
+        return {}
+    return {
+        value: card["assignee"]["accountId"]
+        for card in board.cards
+        if card["assignee"] and card["assignee"].get("accountId")
+        for value in facet_values(card, kind, board.identity())
+    }
+
+
 def facet_options(board: "workboard.Board", kind: str) -> list[tuple[str, str]]:
     """The rows of one filter's checklist as (label, value), each with its card count. For the assignee: Mine,
     Unassigned, then everyone on the board by name. For the others: each value, most cards first, then "none" when some

@@ -1,8 +1,10 @@
 """Popups, lists, the help and waiting for work."""
 
+import os
+from pathlib import Path
 from unittest import mock
 
-from support import PEOPLE, board, card, isolated, jb, run, screen
+from support import ME, OTHER, PEOPLE, board, card, isolated, jb, run, screen
 
 
 def test_fuzzy_score_accepts_subsequences_and_prefers_tight_matches():
@@ -33,7 +35,7 @@ def test_choose_filter_sets_several_values_clears_and_cancels():
     picks, ticks = [], []
     with (
         mock.patch.object(jb, "pick", lambda s, title, options: picks.pop(0)),
-        mock.patch.object(jb, "pick_many", lambda s, title, options, chosen: ticks.pop(0)),
+        mock.patch.object(jb, "pick_many", lambda s, title, options, chosen, avatars=None: ticks.pop(0)),
     ):
         picks[:], ticks[:] = ["assignee"], [["me", "unassigned"]]
         jb.choose_filter(None, b)
@@ -48,6 +50,56 @@ def test_choose_filter_sets_several_values_clears_and_cancels():
         picks[:] = ["clear"]
         jb.choose_filter(None, b)
         assert b.facets == {}
+
+
+def test_the_assignee_filter_lists_the_account_behind_each_row():
+    b = board([card("A-1", "In Dev", ME), card("A-2", "In Dev", OTHER), card("A-3", "In Dev")])
+    assert jb.facet_people(b, "assignee") == {
+        ME["accountId"]: ME["accountId"],
+        "me": ME["accountId"],
+        OTHER["accountId"]: OTHER["accountId"],
+    }
+    assert jb.facet_people(b, "type") == {}
+
+
+def test_a_list_shows_the_avatars_of_its_people_and_keeps_the_board_avatars_around_it():
+    options = [("Mine  (1)", "me"), ("Unassigned  (2)", "unassigned"), ("Other  (1)", "a2")]
+    fake = mock.MagicMock()
+    fake.newwin.return_value.getbegyx.return_value = (5, 10)
+    fake.newwin.return_value.getmaxyx.return_value = (20, 40)
+    sent = []
+    with (
+        isolated(KITTY=True),
+        mock.patch.object(jb, "curses", fake),
+        mock.patch.object(os, "write", side_effect=lambda fd, data: sent.append(data) or len(data)),
+    ):
+        for person in (ME, OTHER):
+            path = jb.avatar_path(person["accountId"])
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            Path(path).write_bytes(b"png")
+        jb.begin_avatars()
+        jb._wanted[:] = [("beside", 2, 0, 2, 1), ("under", 6, 12, 2, 1)]  # the board's, drawn before the list opened
+        jb.pick_many(screen(["\n"]), "Assignee", options, [], {"me": ME["accountId"], "a2": OTHER["accountId"]})
+        assert jb._wanted == [
+            ("beside", 2, 0, 2, 1),
+            (jb.avatar_path(ME["accountId"]), 5 + 3, 10 + 2 + 4, 2, 1),
+            (jb.avatar_path(OTHER["accountId"]), 5 + 3 + 2, 10 + 2 + 4, 2, 1),
+        ]
+        assert jb._placed == jb._wanted  # shown with the frame, not left for the board's next one
+
+
+def test_the_assign_list_puts_a_big_avatar_before_each_person():
+    entries = [{"value": ME["accountId"], "name": "Me", "person": ME}, {"value": "unassigned", "name": "Unassigned"}]
+    fake = mock.MagicMock()
+    fake.newwin.return_value.getbegyx.return_value = (5, 10)
+    fake.newwin.return_value.getmaxyx.return_value = (20, 40)
+    with isolated(KITTY=True), mock.patch.object(jb, "curses", fake), mock.patch.object(os, "write", lambda fd, data: len(data)):
+        path = jb.avatar_path(ME["accountId"])
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        Path(path).write_bytes(b"png")
+        jb.begin_avatars()
+        assert jb.pick_person(screen(["\n"]), "Assign", entries, allow_text=False) == ME["accountId"]
+        assert jb._wanted == [(path, 5 + 3, 10 + 2, jb.AVATAR_COLS, jb.PERSON_ROWS)]
 
 
 def test_the_checklist_ticks_rows_with_space_and_applies_with_enter():

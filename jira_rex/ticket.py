@@ -51,6 +51,7 @@ class Comment:
     author: str
     created: str  # a date, as 2026-03-04
     body: list[adf.Block]
+    author_id: str = ""  # the account ID, for the avatar
 
 
 @dataclass
@@ -76,6 +77,9 @@ class Ticket:
     attachments: list[dict[str, Any]] = field(default_factory=list)  # Jira's attachment records
     comments: list[Comment] = field(default_factory=list)
     comment_total: int = 0  # all the comments the ticket has, of which `comments` holds the newest
+    assignee_id: str = ""  # the account IDs of the people, for their avatars
+    reporter_id: str = ""
+    people: list[dict[str, Any]] = field(default_factory=list)  # Jira's records of the assignee, reporter and comment authors
 
 
 def of_issue(issue: dict[str, Any]) -> Ticket:
@@ -106,9 +110,16 @@ def of_issue(issue: dict[str, Any]) -> Ticket:
     ]
     comment = f.get("comment") or {}
     comments = [
-        Comment(person_name(c.get("author")), (c.get("created") or "")[:10], adf.parse(c.get("body")))
+        Comment(
+            person_name(c.get("author")),
+            (c.get("created") or "")[:10],
+            adf.parse(c.get("body")),
+            (c.get("author") or {}).get("accountId", ""),
+        )
         for c in comment.get("comments") or []
     ]
+    named = [f.get("assignee"), f.get("reporter"), *[c.get("author") for c in comment.get("comments") or []]]
+    people = list({p["accountId"]: p for p in named if p and p.get("accountId")}.values())
     return Ticket(
         key=issue.get("key", ""),
         type=person_name(f.get("issuetype")),
@@ -131,6 +142,9 @@ def of_issue(issue: dict[str, Any]) -> Ticket:
         attachments=list(f.get("attachment") or []),
         comments=comments,
         comment_total=comment.get("total", len(comments)),
+        assignee_id=(f.get("assignee") or {}).get("accountId", ""),
+        reporter_id=(f.get("reporter") or {}).get("accountId", ""),
+        people=people,
     )
 
 

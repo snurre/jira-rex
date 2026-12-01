@@ -1,9 +1,11 @@
 """Drawing the board: cards, columns, scrolling and labels."""
 
 import json
+import os
+from pathlib import Path
 from unittest import mock
 
-from support import board, card, isolated, jb, keys_board, run, screen
+from support import ME, board, card, isolated, jb, keys_board, run, screen
 
 
 class Waiting:
@@ -94,6 +96,25 @@ def test_draw_list_leaves_the_cards_unchanged():
     assert json.dumps(items) == before
 
 
+def test_the_backlog_shows_the_avatar_of_the_assignee_before_the_name():
+    drawn = []
+    items = [{**card("A-1", "Triage", ME), "group": ""}]
+    b = board(items, layout=None)
+    b.fetched = 1.0
+    with isolated(KITTY=True):
+        path = jb.avatar_path(ME["accountId"])
+        os.makedirs(os.path.dirname(path))
+        Path(path).write_bytes(b"png")
+        jb.begin_avatars()
+        with (
+            mock.patch.object(jb, "curses", mock.MagicMock()),
+            mock.patch.object(jb, "put", lambda s, y, x, text, attr=0: drawn.append(text)),
+        ):
+            jb.draw_list(screen(), b, ["Backlog", ["Triage"], items], 40, 120)
+        assert jb._wanted == [(path, 3, 120 - 36 + 16, 2, 1)]
+        assert any(text.endswith("   Me") for text in drawn)  # the name starts after the room for the avatar
+
+
 def test_drawing_with_lanes_limits_and_a_sprint_does_not_fail():
     b = board([{**card("A-1", "In Dev"), "parent": {"key": "E-1", "summary": "One"}}, card("A-2", "Triage")])
     b.limits = {"columns": {"In Dev": [None, 0]}, "subtasks": True}
@@ -135,6 +156,24 @@ def test_the_labels_option_adds_a_label_row_to_cards():
         with mock.patch.object(jb, "curses", mock.MagicMock()):
             jb.draw_card(screen, c, 0, 5, 20, 0)
         assert (5 + plain_height - 2, "web") in drawn  # under the summary, above the assignee
+
+
+def test_a_card_leaves_room_for_the_avatar_of_its_assignee():
+    c = card("A-1", "In Dev", ME)
+    for shown, indent in ((True, "   "), (False, "")):
+        with isolated(KITTY=shown):
+            path = jb.avatar_path(ME["accountId"])
+            os.makedirs(os.path.dirname(path))
+            Path(path).write_bytes(b"png")
+            drawn = []
+            fake = mock.MagicMock()
+            fake.addstr.side_effect = lambda y, x, text, attr=0, into=drawn: into.append((y, x, text))
+            jb.begin_avatars()
+            with mock.patch.object(jb, "curses", mock.MagicMock()):
+                jb.draw_card(fake, c, 0, 5, 20, 0)
+            row = 5 + jb.card_height(c, 20) - 2
+            assert any(y == row and text.startswith(indent + "Me") for y, _, text in drawn)
+            assert jb._wanted == ([(path, row, 1, 2, 1)] if shown else [])
 
 
 def test_a_saved_first_column_past_the_last_page_is_moved_back():

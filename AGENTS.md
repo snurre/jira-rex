@@ -168,7 +168,7 @@ The view modules:
 | Module | Holds |
 | --- | --- |
 | `agents` | The coding agents that `i` starts: the questions it asks (`choose_agent()`, `ask_agent()`), the marks on the cards, and `start_agent()`, which calls `launch`. |
-| `images` | The kitty graphics protocol and round avatars. |
+| `images` | The kitty graphics protocol and round avatars. A frame that draws names calls `begin_avatars()`, then `want_avatar()` for each name (`avatar_indent()` cells before it), and `keep_avatars()` after `term.show()` (which calls `show_avatars()`). A window made with `popup()` leaves the avatars around it (`under_popup()`), and one that draws no frame of the screen under it starts from the avatars that the last `keep_avatars()` saved. A hover preview calls `drop_avatars_under()` for its own area. A list takes an `avatars` mapping from option values to account IDs, and `pick_person()` shows its entries' avatars the same way. In text that a frontend lays out as spans, `avatar_gap()` leaves the blank and `avatar_of()` reads it back. `show_avatars()` changes the screen only when the set of avatars changes, so a frame in a loop does not flicker. |
 | `term` | The terminal: `put()`, `show()`, `style_attr()`, the throbber, `outside_curses()`, the mouse reports, and the labels, icons and glyphs that cards and details share. Every view module builds on it. |
 | `measure` | Text in screen cells: `text_width()`, `clip()`, `fit()`, `wrap_text()`. |
 | `textlayout` | Text wrapped to a width: `wrap_spans()`, `layout()` (blocks to lines), `adf_lines()`, tables. |

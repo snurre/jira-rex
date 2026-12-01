@@ -3,7 +3,7 @@
 
 from typing import Any
 
-from . import adf, conf, measure, previewdata, term, textlayout
+from . import adf, conf, images, measure, previewdata, term, textlayout
 
 Rows = list["adf.Span | adf.Line"]
 
@@ -62,7 +62,9 @@ def preview_lines(card: conf.Card | None, width: int, note: str = "") -> Rows:
     preview = previewdata.card_preview(card)
     if not preview:
         return [(note, "dim")]
-    return [(preview.facts, "dim"), *[(line, "bold") for line in summary_rows(preview.summary, width)], (preview.assignee, "dim")]
+    gap = images.avatar_gap(preview.assignee_id) if preview.assignee_id else []
+    who: Rows = [[*gap, (preview.assignee, "dim")]] if gap else [(preview.assignee, "dim")]
+    return [(preview.facts, "dim"), *[(line, "bold") for line in summary_rows(preview.summary, width)], *who]
 
 
 def summary_rows(summary: str, width: int) -> list[str]:

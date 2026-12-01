@@ -9,7 +9,7 @@ import zlib
 from collections.abc import Generator
 from typing import Any
 
-from . import adf, measure
+from . import adf, images, measure
 
 # Colour pairs: 1 yellow, 2 red, 3 magenta, 4 green, 5 cyan, 6 blue. Glyphs are Nerd Font (Font Awesome) icons.
 TYPES = {
@@ -38,6 +38,7 @@ MOUSE_OFF = b"\033[?1006l\033[?1003l\033[?1002l\033[?1000l"
 def outside_curses(screen: curses.window) -> Generator[None]:
     """Hands the terminal to another program, such as an editor: ends curses and the mouse reports, and brings both
     back after."""
+    images.kitty_clear()
     curses.endwin()
     os.write(1, MOUSE_OFF)
     try:
@@ -45,6 +46,12 @@ def outside_curses(screen: curses.window) -> Generator[None]:
     finally:
         os.write(1, MOUSE_ON)
         screen.refresh()
+
+
+def areas(*windows: curses.window | None) -> list[tuple[int, int, int, int]]:
+    """The screen areas of `windows` as (row, column, height, width), for images that must not show under them. A window
+    that is None, such as a preview that is not open, adds none."""
+    return [(*win.getbegyx(), *win.getmaxyx()) for win in windows if win is not None] if images.KITTY else []
 
 
 def put(screen: curses.window, y: int, x: int, text: str, attr: int = 0) -> None:
@@ -81,6 +88,7 @@ def show(*windows: curses.window) -> None:
     finally:
         if SYNC:
             os.write(1, SYNC_OFF)
+    images.show_avatars()
 
 
 # The details view draws lines of (text, style) spans. A style is a space-separated list of the names in `style_attr`.

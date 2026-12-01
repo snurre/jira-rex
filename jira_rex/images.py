@@ -10,6 +10,7 @@ import subprocess
 import sys
 import time
 import zlib
+from collections.abc import Iterable
 from typing import Any
 
 from . import cache, system
@@ -18,6 +19,13 @@ KITTY: bool = False
 KITTY_QUIET = 2
 PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 _uploaded: set[int] = set()
+AVATAR_WIDTH = 2  # cells wide, one cell high, which is square on most terminals
+AVATAR_INDENT = AVATAR_WIDTH + 1  # cells before a name that has an avatar: the avatar and a space
+Placement = tuple[str, int, int, int, int]  # (PNG file, screen row, screen column, columns, rows)
+_wanted: list[Placement] = []
+_placed: list[Placement] = []
+_base: list[Placement] = []
+_fresh = False  # whether a frame began after the last time avatars were shown
 
 
 def kitty_supported() -> bool:
@@ -78,14 +86,102 @@ def kitty_place(path: str, row: int, col: int, cells: tuple[int, int] = (2, 1)) 
 
 def kitty_clear() -> None:
     """Removes every image from the screen. The uploaded data stays, so showing one again is cheap."""
+    _placed.clear()
     if KITTY:
         kitty_send(f"a=d,d=a,q={KITTY_QUIET}")
 
 
-def avatar_file(person: dict[str, Any]) -> str:
+def avatar_path(account_id: str) -> str:
     """The cache file of a person's round avatar. The name includes "round", so square avatars from before are not used."""
-    name = hashlib.sha1(f"round:{person['accountId']}".encode(), usedforsecurity=False).hexdigest()[:16]
+    name = hashlib.sha1(f"round:{account_id}".encode(), usedforsecurity=False).hexdigest()[:16]
     return os.path.join(cache.cache_dir(), "avatars", name + ".png")
+
+
+def avatar_file(person: dict[str, Any]) -> str:
+    """The cache file of a Jira user's round avatar."""
+    return avatar_path(person["accountId"])
+
+
+def avatar_indent() -> int:
+    """The cells to leave before a name for its avatar. None when the terminal cannot show images."""
+    return AVATAR_INDENT if KITTY else 0
+
+
+def begin_avatars() -> None:
+    """Forgets the avatars that the last frame asked for. A frame that owns the screen, such as the board or the details
+    view, calls it before it draws the names that have avatars."""
+    global _fresh
+    _wanted.clear()
+    _fresh = True
+
+
+def want_avatar(account_id: str, row: int, col: int, cells: tuple[int, int] = (AVATAR_WIDTH, 1)) -> None:
+    """Asks for a person's avatar over `cells` (columns, rows) at a screen cell, to appear when `show_avatars` runs. Does
+    nothing while the avatar is not in the cache, or when the terminal cannot show images."""
+    if not (KITTY and account_id):
+        return
+    path = avatar_path(account_id)
+    if os.path.exists(path):
+        _wanted.append((path, row, col, *cells))
+
+
+def covers(areas: Iterable[tuple[int, int, int, int]], placement: Placement) -> bool:
+    """Whether a window in one of the `areas`, given as (row, column, height, width), is over any cell of `placement`."""
+    _, row, col, cols, rows = placement
+    return any(top < row + rows and row < top + height and left < col + cols and col < left + width for top, left, height, width in areas)
+
+
+def drop_avatars_under(areas: Iterable[tuple[int, int, int, int]]) -> None:
+    """Forgets the avatars wanted so far that a window in `areas` would cover. Call it when a window opens over names that are
+    drawn already, before the window asks for its own avatars."""
+    areas = list(areas)
+    _wanted[:] = [placement for placement in _wanted if not covers(areas, placement)]
+
+
+def under_popup(area: tuple[int, int, int, int]) -> None:
+    """Leaves the avatars of the screen that a popup in `area` does not cover. A popup that draws no frame of the screen under
+    it starts from the avatars that the last frame of that screen kept (`keep_avatars`), so what an earlier frame of the popup
+    asked for goes."""
+    if _fresh:
+        drop_avatars_under([area])
+    else:
+        _wanted[:] = [placement for placement in _base if not covers([area], placement)]
+
+
+def keep_avatars() -> None:
+    """Remembers the avatars that the frame on the screen shows, for the popups that open over it. Called by the frames that
+    own the screen, after they put it on the screen."""
+    _base[:] = _wanted
+
+
+def show_avatars() -> None:
+    """Shows the avatars that the frame asked for, once its text is on the screen. Does nothing when the screen has these
+    avatars already."""
+    global _fresh
+    _fresh = False
+    if not KITTY or _wanted == _placed:
+        return
+    kitty_clear()
+    for path, row, col, cols, rows in _wanted:
+        kitty_place(path, row, col, (cols, rows))
+    _placed[:] = _wanted
+
+
+def avatar_gap(account_id: str) -> list[tuple[str, str]]:
+    """The blank span before a name where its avatar goes, styled "avatar:<account ID>", for text that a frontend lays out
+    in (text, style) spans. None when the terminal cannot show images, or there is no account ID."""
+    return [(" " * AVATAR_INDENT, f"avatar:{account_id}")] if KITTY and account_id else []
+
+
+def avatar_of(style: str) -> str:
+    """The account ID in an "avatar:<account ID>" style, or "" when the style has none."""
+    return next((name[7:] for name in style.split() if name.startswith("avatar:")), "")
+
+
+def hide_avatars() -> None:
+    """Takes the avatars off the screen. The next `show_avatars` puts them back."""
+    if _placed:
+        kitty_clear()
 
 
 def read_bmp(data: bytes) -> tuple[int, int, bytes]:

@@ -131,6 +131,8 @@ With the API token, `M`, `H`, `L` and a drag offer only the statuses that the ti
 
 The mouse works too. Click to select, double-click to open, drag a card to move it, and rest on a card or a link to see a preview. In the ticket details, drag over text to copy it.
 
+In terminals that can show images, such as Rex, a round avatar shows before the name of the assignee on each card and in the backlog. The ticket details show one before the assignee, the reporter and each comment author, and the hover previews show one before the assignee. The assignee list and the assignee filter show an avatar for each person. The board keeps its avatars around the ticket details and around any list or input box that opens over it. Only the avatars under the window go.
+
 Click an attachment in the ticket details, or select it with `Tab` and press `Enter`, to view it in the board. Images show in terminals that can show them, such as Rex. Markdown and text files show as formatted text that you can scroll. Other files, and very large ones, open in the browser, and so does `o` in the viewer. Viewing an attachment needs the API token. The board keeps the last 50 attachments you viewed in its cache, for 30 days.
 
 The plugin adds these actions to the Rex command palette. Bind any of them to a key with `rex.bind`.

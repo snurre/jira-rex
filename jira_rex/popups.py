@@ -2,9 +2,8 @@
 
 import contextlib
 import curses
-import os
 import time
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from typing import TYPE_CHECKING, Any, Literal, TypeVar, overload
 
 from . import images, keymap, measure, term
@@ -40,11 +39,19 @@ def read_key(screen: curses.window, wide: bool = True) -> str | int:
             idle_work(LIVE_BOARD[0])
 
 
-def popup(h: int, w: int, height: int, width: int, y: int, x: int) -> curses.window:
-    """A curses window of `height` by `width` at (y, x), made to fit on an `h` by `w` screen, so that a popup in a tiny
+def fitted_window(h: int, w: int, height: int, width: int, y: int, x: int) -> curses.window:
+    """A curses window of `height` by `width` at (y, x), made to fit on an `h` by `w` screen, so that a window in a tiny
     pane is cut instead of failing: curses cannot make a window that starts off the screen."""
     height, width = max(1, min(height, h)), max(1, min(width, w))
     return curses.newwin(height, width, max(0, min(y, h - height)), max(0, min(x, w - width)))
+
+
+def popup(h: int, w: int, height: int, width: int, y: int, x: int) -> curses.window:
+    """A popup window, made like `fitted_window`. The avatars of the screen under it go off the screen, those around it stay."""
+    win = fitted_window(h, w, height, width, y, x)
+    for area in term.areas(win):
+        images.under_popup(area)
+    return win
 
 
 def rule(win: curses.window, y: int, width: int) -> None:
@@ -67,26 +74,46 @@ def search_options(options: list[tuple[str, T]], query: str) -> list[tuple[str, 
 
 @overload
 def list_popup(
-    screen: curses.window, title: str, options: list[tuple[str, T]], multi: Literal[False] = False, chosen: Iterable[T] = ()
+    screen: curses.window,
+    title: str,
+    options: list[tuple[str, T]],
+    multi: Literal[False] = False,
+    chosen: Iterable[T] = (),
+    avatars: Mapping[T, str] | None = None,
 ) -> T | None: ...
 
 
 @overload
 def list_popup(
-    screen: curses.window, title: str, options: list[tuple[str, T]], multi: Literal[True], chosen: Iterable[T] = ()
+    screen: curses.window,
+    title: str,
+    options: list[tuple[str, T]],
+    multi: Literal[True],
+    chosen: Iterable[T] = (),
+    avatars: Mapping[T, str] | None = None,
 ) -> list[T] | None: ...
 
 
 def list_popup(
-    screen: curses.window, title: str, options: list[tuple[str, T]], multi: bool = False, chosen: Iterable[T] = ()
+    screen: curses.window,
+    title: str,
+    options: list[tuple[str, T]],
+    multi: bool = False,
+    chosen: Iterable[T] = (),
+    avatars: Mapping[T, str] | None = None,
 ) -> T | list[T] | None:
     """The list popup that every list on the board uses. Type to search (fuzzy, best match first), move with the arrow
     keys, Ctrl-N/Ctrl-P, Page Up/Down or the mouse wheel. Esc clears the search, and a second Esc cancels.
 
     A single choice (`multi` false) returns the value chosen with Enter or a click, or None. A checklist (`multi`) ticks
     rows with Space or a click and returns the ticked values in the order of `options` on Enter, or None when cancelled.
+
+    `avatars` maps option values to account IDs. When it has any and the terminal shows images, every row leaves room before
+    its label, and the rows of those people show their avatar there.
     """
     query, idx, ticked = "", 0, set(chosen)
+    indent = images.avatar_indent() if avatars else 0
+    marks = 4 if multi else 0
     screen.timeout(-1)
     curses.curs_set(1)
     try:
@@ -94,12 +121,12 @@ def list_popup(
             shown = search_options(options, query)
             idx = max(0, min(idx, len(shown) - 1))
             h, w = screen.getmaxyx()
-            rows = [(f"[{'x' if value in ticked else ' '}] " if multi else "") + label for label, value in shown]
+            rows = [(f"[{'x' if value in ticked else ' '}] " if multi else "") + " " * indent + label for label, value in shown]
             action = "space ticks · enter applies" if multi else "enter chooses"
             hint = f"type to search · ↑↓ move · {action} · esc"
             # The size comes from every option, not the matches, so the popup keeps its size while you type and no old frame shows.
             ph = min(max(len(options), 1) + 5, h - 2)
-            widest = [measure.text_width(label) + (4 if multi else 0) for label, _ in options]
+            widest = [measure.text_width(label) + marks + indent for label, _ in options]
             pw = min(max([*widest, measure.text_width(title) + 10, len(hint), 24]) + 4, w - 2)
             y0, x0 = (h - ph) // 2, (w - pw) // 2
             page = max(ph - 5, 1)
@@ -112,6 +139,9 @@ def list_popup(
             rule(win, 2, pw)
             for n, row in enumerate(rows[top : top + page]):
                 term.put(win, 3 + n, 2, measure.fit(row, pw - 4), curses.A_REVERSE if top + n == idx else 0)
+                if avatars and (account_id := avatars.get(shown[top + n][1])) and images.KITTY:
+                    win_top, win_left = win.getbegyx()
+                    images.want_avatar(account_id, win_top + 3 + n, win_left + 2 + marks)
             if not rows:
                 term.put(win, 3, 2, "no match", curses.A_DIM)
             term.put(win, ph - 2, 2, hint[: pw - 4], curses.A_DIM)
@@ -162,9 +192,9 @@ def list_popup(
         curses.curs_set(0)
 
 
-def pick(screen: curses.window, title: str, options: list[tuple[str, T]]) -> T | None:
+def pick(screen: curses.window, title: str, options: list[tuple[str, T]], avatars: Mapping[T, str] | None = None) -> T | None:
     """A list popup with one choice: returns the chosen option's value, or None. See `list_popup`."""
-    return list_popup(screen, title, options)
+    return list_popup(screen, title, options, avatars=avatars)
 
 
 def fuzzy_score(query: str, text: str) -> int | None:
@@ -226,8 +256,6 @@ def pick_person(
             top = min(max(top, idx - per + 1), idx, max(0, len(shown) - per))
             ph, pw = min(4 + per * PERSON_STRIDE, max(h - 2, 3)), min(72, w - 2)  # a pane too short for one entry still fits the popup
             y0, x0 = (h - ph) // 2, (w - pw) // 2
-            if images.KITTY:
-                images.kitty_clear()
             screen.touchwin()
             win = popup(h, w, ph, pw, y0, x0)
             win.box()
@@ -245,14 +273,11 @@ def pick_person(
                 term.put(win, y, text_x, measure.clip(e["name"], room), attr | curses.A_BOLD)
                 for row, line in enumerate(filter(None, (e.get("email"), e.get("detail"))), 1):
                     term.put(win, y + row, text_x, measure.clip(line, room), attr | curses.A_DIM)
+                if e.get("person") and images.KITTY:
+                    win_top, win_left = win.getbegyx()
+                    images.want_avatar(e["person"]["accountId"], win_top + y, win_left + 2, (AVATAR_COLS, PERSON_ROWS))
             win.move(1, min(4 + measure.text_width(query), pw - 2))
             term.show(screen, win)
-            if images.KITTY:
-                images.kitty_clear()
-                for n, e in enumerate(visible):
-                    path = images.avatar_file(e["person"]) if e.get("person") else ""
-                    if path and os.path.exists(path):
-                        images.kitty_place(path, y0 + 3 + n * PERSON_STRIDE, x0 + 2, (AVATAR_COLS, PERSON_ROWS))
             keypress = read_key(screen)
             if keypress in ("\n", "\r"):
                 return shown[idx]["value"] if shown else None
@@ -290,8 +315,7 @@ def pick_person(
                 query, idx, top = query + keypress, 0, 0
     finally:
         curses.curs_set(0)
-        if images.KITTY:
-            images.kitty_clear()
+        images.hide_avatars()  # the avatars of the list go; the next frame of the screen under it shows its own again
 
 
 def ask(screen: curses.window, title: str, initial: str = "") -> str | None:
@@ -388,14 +412,17 @@ def preview_window(title: str, rows: list[tuple[str, str] | list[tuple[str, str]
     width = preview_width(w)
     tall, wide = min(len(rows) + 2, h), width + 4
     ty = y + 1 if y + 1 + tall <= h else max(y - tall, 0)
-    tip = popup(h, w, tall, wide, ty, max(min(x - 2, w - wide), 0))
+    tip = fitted_window(h, w, tall, wide, ty, max(min(x - 2, w - wide), 0))
     tip.box()
     term.put(tip, 0, 2, frame_title(title, wide), curses.A_BOLD)
+    images.drop_avatars_under(term.areas(tip))
+    top, left = tip.getbegyx() if images.KITTY else (0, 0)
     for n, row in enumerate(rows[: tall - 2]):
         x = 2
         for text, style in row if isinstance(row, list) else [row]:  # a row is one (text, style) or a list of spans
             shown = measure.clip(text, width + 2 - x)
             term.put(tip, 1 + n, x, shown, term.style_attr(style))
+            images.want_avatar(images.avatar_of(style), top + 1 + n, left + x)
             x += measure.text_width(shown)
     return tip
 
@@ -430,7 +457,9 @@ def read_mouse(screen: curses.window) -> tuple[str, int, int] | None:
     return (kind or "other", x - 1, y - 1)
 
 
-def pick_many(screen: curses.window, title: str, options: list[tuple[str, T]], chosen: Iterable[T]) -> list[T] | None:
+def pick_many(
+    screen: curses.window, title: str, options: list[tuple[str, T]], chosen: Iterable[T], avatars: Mapping[T, str] | None = None
+) -> list[T] | None:
     """A checklist popup: Space or a click ticks a row, Enter applies, Esc cancels. Returns the ticked values in the
     order of `options`, or None when cancelled. No ticked value means no filter. See `list_popup`."""
-    return list_popup(screen, title, options, multi=True, chosen=chosen)
+    return list_popup(screen, title, options, multi=True, chosen=chosen, avatars=avatars)

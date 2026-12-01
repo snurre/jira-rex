@@ -130,5 +130,60 @@ def test_download_says_why_a_file_cannot_be_shown_and_names_its_kind():
         assert jb.download("me@example.com", note) == ("text", b"# hi")
 
 
+def cached_avatar(account_id):
+    path = jb.avatar_path(account_id)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    Path(path).write_bytes(b"png")
+    return path
+
+
+def test_avatars_show_once_per_frame_and_not_under_a_covered_window():
+    with isolated(KITTY=True), terminal_output() as sent:
+        cached_avatar("a1")
+        jb.begin_avatars()
+        jb.want_avatar("a1", 3, 5)
+        jb.want_avatar("nobody", 4, 5)  # not in the cache, so nothing shows
+        jb.show_avatars()
+        assert b"\x1b[4;6H" in b"".join(sent) and len([d for d in sent if b"a=p" in d]) == 1
+        sent.clear()
+        jb.begin_avatars()
+        jb.want_avatar("a1", 3, 5)
+        jb.show_avatars()
+        assert sent == []  # the same frame again changes nothing
+        jb.begin_avatars()
+        jb.want_avatar("a1", 3, 5)
+        jb.drop_avatars_under([(2, 7, 3, 10)])  # the avatar fills columns 5 and 6, so a window from column 7 leaves it
+        jb.drop_avatars_under([(2, 6, 3, 10)])  # and one from column 6 covers it
+        jb.show_avatars()
+        assert [d for d in sent if b"a=p" in d] == [] and any(b"a=d" in d for d in sent)
+        jb.hide_avatars()
+        assert jb._placed == []
+
+
+def test_a_popup_without_a_frame_of_its_own_starts_from_the_avatars_kept_for_the_screen():
+    with isolated(KITTY=True), terminal_output():
+        board_avatars = [("beside", 2, 0, 2, 1), ("under", 6, 12, 2, 1)]
+        jb.begin_avatars()
+        jb._wanted[:] = board_avatars
+        jb.keep_avatars()
+        jb.show_avatars()  # the frame is on the screen
+        jb.under_popup((5, 10, 20, 40))
+        jb._wanted.append(("own", 8, 14, 2, 1))
+        jb.show_avatars()
+        jb.under_popup((5, 10, 20, 40))  # the next frame of the popup forgets what the last one asked for
+        assert jb._wanted == [board_avatars[0]]
+
+
+def test_avatars_need_a_terminal_that_shows_images():
+    with isolated(KITTY=False), terminal_output() as sent:
+        cached_avatar("a1")
+        jb.begin_avatars()
+        jb.want_avatar("a1", 3, 5)
+        jb.show_avatars()
+        assert sent == [] and jb.avatar_indent() == 0
+    with isolated(KITTY=True):
+        assert jb.avatar_indent() == jb.AVATAR_INDENT
+
+
 if __name__ == "__main__":
     run(globals())

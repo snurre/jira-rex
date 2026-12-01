@@ -354,6 +354,7 @@ def choose_filter(screen: curses.window, board: "workboard.Board") -> None:
     if kind == "clear":
         board.facets.clear()
     elif kind:
-        values = popups.pick_many(screen, boardcolumns.FACETS[kind], boardcolumns.facet_options(board, kind), board.facets.get(kind) or [])
+        options, chosen = boardcolumns.facet_options(board, kind), board.facets.get(kind) or []
+        values = popups.pick_many(screen, boardcolumns.FACETS[kind], options, chosen, boardcolumns.facet_people(board, kind))
         if values is not None:
             boardcolumns.set_facet(board, kind, values)

@@ -359,5 +359,6 @@ def main() -> None:
             input("Press Enter to close.")
         sys.exit(3)  # tells the plugin's start step that the error was shown already
     finally:
+        images.kitty_clear()
         os.write(1, term.MOUSE_OFF)
         rexio.report_status("idle")

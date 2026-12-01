@@ -1,5 +1,7 @@
 """A ticket as plain data: what the details view holds, before any frontend lays it out."""
 
+import copy
+
 from support import ISSUE, ME, OTHER, jb, run
 
 
@@ -17,6 +19,15 @@ def test_the_comments_keep_their_text_unwrapped_and_say_how_many_are_missing():
     item = jb.of_issue(ISSUE)
     assert item.comment_total == 3 and [c.author for c in item.comments] == [OTHER["displayName"]]
     assert item.comments[0].created == "2026-11-21" and item.comments[0].body[0].spans == [("Looks good", "")]
+
+
+def test_a_ticket_names_the_accounts_of_its_people_once():
+    issue = copy.deepcopy(ISSUE)
+    issue["fields"]["reporter"] = ME
+    item = jb.of_issue(issue)
+    assert (item.assignee_id, item.reporter_id, item.comments[0].author_id) == (ME["accountId"], ME["accountId"], OTHER["accountId"])
+    assert [p["accountId"] for p in item.people] == [ME["accountId"], OTHER["accountId"]]
+    assert jb.of_issue({"key": "A-4", "fields": {"summary": "x"}}).people == []
 
 
 def test_development_and_a_bare_issue_need_no_fields():

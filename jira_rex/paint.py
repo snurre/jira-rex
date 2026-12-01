@@ -7,7 +7,7 @@ import os
 import time
 from typing import Any
 
-from . import agents, boardcolumns, conf, humanize, measure, popups, previews, term, workboard
+from . import agents, boardcolumns, conf, humanize, images, measure, popups, previews, term, workboard
 
 
 def visible_columns(total: int, width: int, wanted: int) -> int:
@@ -124,7 +124,11 @@ def draw_list(screen: curses.window, board: "workboard.Board", column: "boardcol
         if busy:  # a spinner in the field that Jira is changing
             turning = term.spinner(time.monotonic())
             status, who = (status, f"{turning} assigning…") if busy == "assign" else (f"{turning} {status}", who)
-        term.put(screen, y, w - right - 1, measure.fit(status, 16) + " " + (measure.clip(who, 17) if wide else ""), attr | curses.A_DIM)
+        indent = images.avatar_indent()
+        name = " " * indent + measure.clip(who, 17 - indent) if wide else ""
+        term.put(screen, y, w - right - 1, measure.fit(status, 16) + " " + name, attr | curses.A_DIM)
+        if wide and card["assignee"] and busy != "assign":
+            images.want_avatar(card["assignee"]["accountId"], y, w - right + 16)
         board.view.hits.append((0, w, y, y + 1, 0, row))
         y += 1
         end = row + 1
@@ -181,12 +185,16 @@ def draw_card(
     lines = [(t, attr) for t in summary_lines(card, width)]
     if conf.SHOW_LABELS and card.get("labels"):
         lines.append(("", attr))  # drawn below, in the colours of the labels
+    indent = images.avatar_indent()
     if busy == "assign":
-        lines.append((f"{turning} assigning…", attr | curses.color_pair(6) | curses.A_BOLD))
+        who = (f"{turning} assigning…", attr | curses.color_pair(6) | curses.A_BOLD)
     else:
-        lines.append(((card["assignee"] or {}).get("displayName", "unassigned"), attr | curses.A_DIM))
+        who = ((card["assignee"] or {}).get("displayName", "unassigned"), attr | curses.A_DIM)
+        if card["assignee"]:
+            images.want_avatar(card["assignee"]["accountId"], y + len(lines) + 1, x + 1)
     for n, (text, a) in enumerate(lines, 1):
         term.put(screen, y + n, x + 1, measure.fit(text, width), a)
+    term.put(screen, y + len(lines) + 1, x + 1, " " * indent + measure.fit(who[0], width - indent), who[1])
     if conf.SHOW_LABELS and card.get("labels"):
         lx = x + 1
         for text, style in term.label_spans(card["labels"], width):
@@ -303,8 +311,10 @@ def help_line(w: int, updated: str = "") -> str:
 
 def draw(screen: curses.window, board: "workboard.Board", flush: bool = True) -> None:
     """Draws the board. With `flush` false it only prepares the screen, for a popup that is drawn over it; the popup's
-    `show` call then puts both on the screen at once."""
+    `show` call then puts both on the screen at once. The avatars of the cards come on the screen only with `flush`: a
+    popup that is drawn over the board must not have them over it."""
     screen.erase()
+    images.begin_avatars()
     h, w = screen.getmaxyx()
     cols = board.columns()
     if not cols:
@@ -314,6 +324,7 @@ def draw(screen: curses.window, board: "workboard.Board", flush: bool = True) ->
         screen.noutrefresh()
         if flush:
             term.show()
+            images.keep_avatars()
         return
     board.ci = min(board.ci, len(cols) - 1)
     nvis = visible_columns(len(cols), w, conf.VISIBLE)
@@ -390,6 +401,7 @@ def draw(screen: curses.window, board: "workboard.Board", flush: bool = True) ->
     if flush:
         tip = board_tip(board, h, w)
         term.show(*([tip] if tip else []))
+        images.keep_avatars()
 
 
 def hover_resting(board: "workboard.Board", now: float) -> bool:
