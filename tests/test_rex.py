@@ -7,7 +7,7 @@ import subprocess
 import tempfile
 from unittest import mock
 
-from support import board, card, isolated, jb, run
+from support import agent, board, card, isolated, jb, run
 
 
 def start_script():
@@ -74,27 +74,71 @@ def test_the_state_that_matters_most_wins_for_an_agent_session():
     assert jb.agent_state([{"state": "idle"}, {"state": "mystery"}]) == "idle"
     assert jb.agent_mark("blocked", 0) == ("?", 1) and jb.agent_mark("", 0) == ("", 0)
     assert jb.agent_mark("working", 0)[0] in jb.SPINNER
+    assert jb.agent_mark("open", 0) == jb.agent_mark("idle", 0, "mystery") == ("◆", 5)  # no icon for an unknown program
+    assert jb.agent_mark("idle", 0, "claude-code") == ("✻", 5) and jb.agent_mark("open", 0, "OpenCode")[0] == "▣"
+    assert jb.agent_mark("working", 0, "mystery")[0] == jb.spinner(0)
+    claude = [jb.agent_mark("working", n / 7, "claude-code")[0] for n in range(10)]
+    assert claude == list("·✢✳∗✻✽✻∗✳✢") and jb.agent_mark("working", 0, "claude-code")[1] == 6  # forward, then back
+    assert jb.agent_mark("blocked", 0, "claude-code") == ("?", 1)  # the icon is for the calm states only
+
+
+def test_a_label_names_the_ticket_keys_inside_it():
+    assert jb.label_keys("flex-123") == ["flex-123"]
+    assert jb.label_keys("flex-123-fix-login") == ["flex-123"]
+    assert jb.label_keys("fix-login-FLEX-123") == ["flex-123"]
+    assert jb.label_keys("ab-1-and-cd-2") == ["ab-1", "cd-2"]
+    assert jb.label_keys("flex-123x") == [] and jb.label_keys(None) == []
+    assert jb.claude_name(12345) == "" and jb.claude_name("../x") == ""
 
 
 def test_cards_learn_the_state_of_their_agent_sessions_from_rex():
+    blocks = {
+        "s1": [{"block_id": "b1"}, {"block_id": "b2"}],  # a session whose label names AB-1
+        "s2": [{"block_id": "b3", "label": "shell"}],  # a terminal that runs a Claude Code agent named after AB-2
+        "s3": [{"block_id": "b4", "label": "ab-3-tab"}],  # a tab named after AB-3 that reports nothing
+        "s4": [{"block_id": "b5", "label": "shell"}],  # an agent that reports nothing but sets the terminal title
+    }
+    titles = {"b5": "OC | AB-4 add metrics"}
+    records = {
+        "b1": [{"state": "done"}],
+        "b2": [{"state": "working", "app": "claude-code", "msg": "Fixing it"}],
+        "b3": [{"state": "idle", "owner": {"pid": 4242}}],
+        "b4": [],
+    }
+
     def fake_rex(*args):
         if args[0] == "ls":
-            return json.dumps({"sessions": [{"session_id": "s1", "label": "ab-1"}, {"session_id": "s2", "label": "other"}]})
-        if args[:2] == ("block", "ls") and "-s" not in args:
-            raise RuntimeError("Error: rex block ls --json requires one session. Pass -s SESSION")  # as Rex answers
-        if args[:4] == ("block", "ls", "-s", "board-block"):
-            return json.dumps({"blocks": [{"block_id": "tab-2", "label": "ab-2"}]})  # a tab in the board's own session
+            sessions = [("s1", "ab-1-fix-login"), ("s2", "other"), ("s3", "third"), ("s4", "fourth")]
+            return json.dumps({"sessions": [{"session_id": sid, "label": label} for sid, label in sessions]})
         if args[:2] == ("block", "ls"):
-            return json.dumps({"blocks": [{"block_id": "b1"}, {"block_id": "b2"}]})
-        block = json.loads(args[-1])["block_id"]
-        return json.dumps({"records": {"b1": [{"state": "done"}], "b2": [{"state": "working"}], "tab-2": []}[block]})
+            return json.dumps({"blocks": blocks[args[3]]})
+        call = json.loads(args[-1])
+        if call["method"] == "title":
+            return json.dumps({"title": titles.get(call["block_id"], "zsh")})
+        return json.dumps({"records": records.get(call["block_id"], [])})
 
-    with mock.patch.object(jb, "rex", fake_rex), mock.patch.dict(os.environ, {"REX_BLOCK": "board-block"}):
-        assert jb.look_at_agents(["AB-1", "AB-2", "AB-3"]) == {"AB-1": "working", "AB-2": "open"}
+    with tempfile.TemporaryDirectory() as claude:
+        os.makedirs(os.path.join(claude, "sessions"))
+        with open(os.path.join(claude, "sessions", "4242.json"), "w") as f:
+            json.dump({"pid": 4242, "name": "AB-2 schedule metrics"}, f)
+        env = {"REX_BLOCK": "board-block", "CLAUDE_CONFIG_DIR": claude}
+        with mock.patch.object(jb, "rex", fake_rex), mock.patch.dict(os.environ, env):
+            found = jb.look_at_agents(["AB-1", "AB-2", "AB-3", "AB-4", "AB-5"])
+            assert {key: info["state"] for key, info in found.items()} == {
+                "AB-1": "working",
+                "AB-2": "idle",
+                "AB-3": "open",
+                "AB-4": "open",
+            }
+            assert found["AB-1"] == agent("working", session="ab-1-fix-login", title="zsh", msg="Fixing it", app="claude-code")
+            assert found["AB-4"]["title"] == "OC | AB-4 add metrics" and found["AB-4"]["session"] == "fourth"
     b = board([card("AB-1", "In Dev")])
-    with mock.patch.dict(os.environ, {"REX_BLOCK": "blk"}), mock.patch.object(jb, "look_at_agents", lambda keys: {"AB-1": "blocked"}):
+    with (
+        mock.patch.dict(os.environ, {"REX_BLOCK": "blk"}),
+        mock.patch.object(jb, "look_at_agents", lambda keys: {"AB-1": agent("blocked")}),
+    ):
         jb.start_agent_look(b, 100.0)
-        assert b.poll() and b.agents == {"AB-1": "blocked"}
+        assert b.poll() and b.agents == {"AB-1": agent("blocked")}
         b.agents_pending = None
         jb.start_agent_look(b, 100.0 + jb.AGENTS_EVERY - 1)  # too soon: no new look
         assert b.agents_pending is None

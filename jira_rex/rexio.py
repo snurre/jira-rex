@@ -124,6 +124,14 @@ AGENTS_EVERY = 8  # seconds between looks at the agent sessions of the tickets o
 STATE_RANK = {"blocked": 4, "error": 3, "working": 2, "done": 1, "idle": 0}  # the state that matters most wins
 
 
+LABEL_KEY = re.compile(r"(?<![A-Za-z0-9_])[A-Za-z][A-Za-z0-9_]*-\d+(?!\w)")
+
+
+def label_keys(label: object) -> list[str]:
+    """The lower-case ticket keys that a session or tab label names, so "flex-123-fix-login" stands for flex-123."""
+    return [key.lower() for key in LABEL_KEY.findall(str(label or ""))]
+
+
 def agent_state(records: list[dict[str, Any]]) -> str:
     """The state of an agent session, from the program_status records of its terminals: the one that matters most
     (blocked, error, working, done, idle), or "open" when no program reported one."""
@@ -131,40 +139,82 @@ def agent_state(records: list[dict[str, Any]]) -> str:
     return max(states, key=STATE_RANK.__getitem__) if states else "open"
 
 
-def own_blocks() -> list[dict[str, Any]]:
-    """The blocks (panes and tabs) of the Rex session the board runs in. `rex block ls --json` needs a session, and the
-    board's own block (REX_BLOCK) stands for the session that holds it."""
-    block = os.environ.get("REX_BLOCK")
-    if not block:
-        raise RuntimeError("the board does not run in a Rex terminal")
-    return json.loads(rex("block", "ls", "-s", block, "--json"))["blocks"]
+def claude_name(pid: object) -> str:
+    """The name of the Claude Code agent with process id `pid`, from its entry in the Claude folder, or "" when there is none."""
+    folder = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude")
+    try:
+        with open(os.path.join(folder, "sessions", f"{int(str(pid))}.json")) as f:
+            return str(json.load(f).get("name") or "")
+    except (OSError, ValueError, AttributeError):
+        return ""
 
 
-def look_at_agents(keys: Iterable[str]) -> dict[str, str]:
-    """The agent sessions of the tickets `keys`, as {key: state}: Rex sessions and tabs labelled with the ticket key in
-    lower case, and the state their programs report to Rex (Program Status Protocol)."""
+def agent_places() -> list[dict[str, Any]]:
+    """The terminals of every Rex session, as {"session", "block", "keys", "state", "label", "app", "msg", "title"}.
+
+    `label` is the label of the session. `app` and `msg` come from the program status record that matters most. `keys` holds
+    the lower-case ticket keys that the session label, the tab label, the terminal's title (which agents such as OpenCode and
+    Claude Code set to their session title) or the name of the Claude Code agent in the terminal names (see label_keys).
+    `state` is what the programs of the terminal report to Rex (Program Status Protocol, see agent_state). A session whose
+    terminals Rex does not list has one place with an empty "block"."""
+    sessions = json.loads(rex("ls", "--json"))["sessions"]
+
+    def blocks_of(session: dict[str, Any]) -> list[dict[str, Any]]:
+        with contextlib.suppress(RuntimeError, ValueError, KeyError):  # a session that closes while we look
+            return json.loads(rex("block", "ls", "-s", session["session_id"], "--json"))["blocks"]
+        return []
+
+    places = [
+        {
+            "session": session["session_id"],
+            "block": block.get("block_id", ""),
+            "keys": set(label_keys(session.get("label"))) | set(label_keys(block.get("label"))),
+            "state": "open",
+            "label": session.get("label") or "",
+            "app": "",
+            "msg": "",
+            "title": "",
+        }
+        for session, blocks in zip(sessions, conf.side_by_side(blocks_of, sessions), strict=True)
+        for block in blocks or [{}]
+    ]
+
+    def look(place: dict[str, Any]) -> None:
+        def call(method: str) -> dict[str, Any]:
+            args = json.dumps({"block_id": place["block"], "method": method, "args": {}})
+            with contextlib.suppress(RuntimeError, ValueError):  # a block that is not a terminal has no such method
+                return json.loads(rex("api", "call", "-s", place["session"], "block.method", args))
+            return {}
+
+        records = call("program_status").get("records") or []
+        place["state"] = agent_state(records)
+        top = max((r for r in records if r.get("state") in STATE_RANK), key=lambda r: STATE_RANK[r["state"]], default={})
+        place["app"] = str(top.get("app") or top.get("effective_app") or "")
+        place["msg"] = str(top.get("msg") or "")
+        place["title"] = str(call("title").get("title") or "")
+        place["keys"].update(label_keys(place["title"]))
+        place["keys"].update(key for record in records for key in label_keys(claude_name((record.get("owner") or {}).get("pid"))))
+
+    conf.side_by_side(look, [place for place in places if place["block"]])
+    return places
+
+
+def look_at_agents(keys: Iterable[str]) -> dict[str, conf.AgentInfo]:
+    """The agent sessions of the tickets `keys`, as {key: AgentInfo}: Rex sessions and tabs whose label names the ticket key,
+    and terminals whose title or Claude Code agent name does (see agent_places)."""
     wanted = {k.lower(): k for k in keys}
-    found = {}
-    sessions, blocks = conf.side_by_side(lambda load: load(), [lambda: json.loads(rex("ls", "--json"))["sessions"], own_blocks])
-    places = [(x["session_id"], x["label"], None) for x in sessions if x.get("label") in wanted]
-    places += [(None, x["label"], x["block_id"]) for x in blocks if x.get("label") in wanted]
-
-    def place_state(place: tuple[str | None, str, str | None]) -> str:
-        session, _, block = place
-        scope = session or os.environ.get("REX_BLOCK", "")
-        inside = [block] if block else [x["block_id"] for x in json.loads(rex("block", "ls", "-s", session or "", "--json"))["blocks"]]
-
-        def status(one: str) -> list[dict[str, Any]]:
-            args = json.dumps({"block_id": one, "method": "program_status", "args": {}})
-            with contextlib.suppress(RuntimeError, ValueError):  # a block that is not a terminal has no program status
-                return json.loads(rex("api", "call", "-s", scope, "block.method", args)).get("records") or []
-            return []
-
-        return agent_state([record for records in conf.side_by_side(status, inside) for record in records])
-
-    for (_, label, _), state in zip(places, conf.side_by_side(place_state, places), strict=True):
-        key = wanted[label]
-        found[key] = max(found.get(key, state), state, key=lambda state: STATE_RANK.get(state, -1))
+    found: dict[str, conf.AgentInfo] = {}
+    for place in agent_places():
+        for lower in place["keys"] & wanted.keys():
+            key = wanted[lower]
+            if key not in found or STATE_RANK.get(place["state"], -1) > STATE_RANK.get(found[key]["state"], -1):
+                found[key] = {
+                    "state": place["state"],
+                    "app": place["app"],
+                    "session": place["label"],
+                    "title": place["title"],
+                    "msg": place["msg"],
+                }
     return found
 
 
@@ -183,8 +233,9 @@ def start_agent_look(board: "workboard.Board", now: float) -> None:
 
 
 def launch_agent(board: "workboard.Board", card: conf.Card, ask: launch.Asker) -> None:
-    """Switches to the agent session of the ticket, a Rex session (or, with agent_layout "tab", a tab) named after it.
-    Starts it first when there is none, with what `ask` returns (see launch.Asker).
+    """Switches to the agent session of the ticket: a Rex session or tab named after it, or one that runs an agent named
+    after it (see agent_places). Starts a session (or, with agent_layout "tab", a tab) named after the ticket first when there
+    is none, with what `ask` returns (see launch.Asker).
 
     The board hides as soon as it is settled what to start, before the session or tab loads, so it does not stay on
     screen while the agent starts. When starting fails, the board shows again with the reason."""
@@ -192,10 +243,7 @@ def launch_agent(board: "workboard.Board", card: conf.Card, ask: launch.Asker) -
     in_tab = conf.env("AGENT_LAYOUT", "session") == "tab"
     hidden = False
     try:
-        if in_tab:
-            existing = next((x["block_id"] for x in own_blocks() if x.get("label") == label), None)
-        else:
-            existing = next((x["session_id"] for x in json.loads(rex("ls", "--json"))["sessions"] if x.get("label") == label), None)
+        existing = next((place for place in agent_places() if label in place["keys"]), None)
         if existing is None:
             chosen = ask()
             if chosen is None:
@@ -214,12 +262,11 @@ def launch_agent(board: "workboard.Board", card: conf.Card, ask: launch.Asker) -
         else:
             hide_board()
             hidden = True
-            target = existing
+            target = existing["session"]
             board.notify(f"{'Tab' if in_tab else 'Session'} {label} already exists")
-        if in_tab:
-            rex("focus", target)
-            return
         select_session(target)
+        if in_tab and existing and existing["block"]:
+            rex("focus", existing["block"])
     except (RuntimeError, KeyError, ValueError) as e:
         board.notify(f"Agent session for {card['key']} failed: {e}")
         if hidden:

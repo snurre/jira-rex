@@ -61,9 +61,20 @@ def pull_preview_lines(pull: dict[str, Any] | None, width: int, note: str = "") 
     return with_excerpt(rows, [line for line in wrap_text_lines(preview.body, width) if line.strip()], 4)
 
 
-def preview_lines(card: conf.Card | None, width: int, note: str = "") -> Rows:
+def agent_rows(agent: conf.AgentInfo, width: int) -> Rows:
+    """The lines about a ticket's agent session: the program and its state, the Rex session, the terminal's title and
+    what the program says it is doing (at most two lines)."""
+    rows: Rows = [(measure.clip(f"Agent    {' · '.join(x for x in (agent['app'], agent['state']) if x)}", width), "dim")]
+    for name, text in (("Session", agent["session"]), ("Title", agent["title"])):
+        if text:
+            rows.append((measure.clip(f"{name:<9}{text}", width), "dim"))
+    return [*rows, *[(line, "") for line in measure.wrap_text(agent["msg"], width)[:2]]]
+
+
+def preview_lines(card: conf.Card | None, width: int, note: str = "", agent: conf.AgentInfo | None = None) -> Rows:
     """The lines of a ticket's hover preview as (text, style): the key, type, status and priority, up to three lines of
-    the summary and the assignee. With no card, the key's line is `note` alone, such as the throbber."""
+    the summary and the assignee, then the agent session when the ticket has one (`agent`). With no card, the key's line
+    is `note` alone, such as the throbber."""
     preview = previewdata.card_preview(card)
     if not preview:
         return loading_rows(note, width)
@@ -72,7 +83,12 @@ def preview_lines(card: conf.Card | None, width: int, note: str = "") -> Rows:
     if conf.HIDE_UNASSIGNED and not (card or {}).get("assignee"):
         who = []
     facts = term.key_line(preview.key, preview.type, preview.status, preview.priority, preview.flagged, brief=True)
-    return [facts, *[(line, "bold") for line in summary_rows(preview.summary, width)], *who]
+    return [
+        facts,
+        *[(line, "bold") for line in summary_rows(preview.summary, width)],
+        *who,
+        *([("", ""), *agent_rows(agent, width)] if agent else []),
+    ]
 
 
 def summary_rows(summary: str, width: int) -> list[str]:
@@ -81,11 +97,11 @@ def summary_rows(summary: str, width: int) -> list[str]:
     return [*rows[:2], measure.clip(rows[2], width - 1) + "…"] if len(rows) > 3 else rows
 
 
-def board_preview_lines(card: conf.Card, issue: dict[str, Any] | None, width: int) -> Rows:
+def board_preview_lines(card: conf.Card, issue: dict[str, Any] | None, width: int, agent: conf.AgentInfo | None = None) -> Rows:
     """The lines of a card's hover preview on the board: the preview_lines, the labels and parent, and the start of the
     description when the ticket is saved (`issue`)."""
     preview = previewdata.card_preview(card, issue)
-    rows = preview_lines(card, width)
+    rows = preview_lines(card, width, agent=agent)
     if not preview:
         return rows
     if preview.labels:

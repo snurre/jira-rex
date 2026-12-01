@@ -5,7 +5,7 @@ import os
 from pathlib import Path
 from unittest import mock
 
-from support import ME, board, card, isolated, jb, keys_board, run, screen
+from support import ME, agent, board, card, isolated, jb, keys_board, run, screen
 
 
 class Waiting:
@@ -200,7 +200,7 @@ def test_a_saved_first_column_past_the_last_page_is_moved_back():
 
 def test_drawing_marked_and_changed_cards_does_not_fail():
     b = keys_board()
-    b.marked, b.changed, b.agents = {"A-1"}, {"A-2"}, {"A-2": "working", "A-3": "blocked"}
+    b.marked, b.changed, b.agents = {"A-1"}, {"A-2"}, {"A-2": agent("working"), "A-3": agent("blocked")}
     drawn = []
     with mock.patch.object(jb, "curses", mock.MagicMock()):
         jb.draw(screen(), b)

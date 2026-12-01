@@ -7,14 +7,37 @@ from . import conf, launch, popups, rexio, term, workboard
 AGENT_MARKS = {"working": ("", 6), "blocked": ("?", 1), "error": ("!", 2), "done": ("✓", 4), "idle": ("◆", 5), "open": ("◆", 5)}
 
 
-def agent_mark(state: str, now: float) -> tuple[str, int]:
-    """The mark of a card whose ticket has an agent session, as (glyph, colour pair): a spinner while the agent works,
-    ? when it waits for you, ! after an error, ✓ when it is done, ◆ when it is open and says nothing. ("", 0) without
-    a session."""
+AGENT_ICONS = {"claude": "✻", "opencode": "▣"}  # by a word in the program's name
+
+
+AGENT_FRAMES = {"claude": "·✢✳∗✻✽", "opencode": "⬝▫▪■"}  # the frames that the agent's own spinner turns through
+
+
+def agent_frame(app: str, now: float) -> str:
+    """The frame of the spinner of the agent program `app` at time `now`: its own frames, played forward and back, or the
+    board's throbber for a program with none."""
+    frames = next((f for word, f in AGENT_FRAMES.items() if word in app.lower()), "")
+    if not frames:
+        return term.spinner(now)
+    cycle = frames + frames[-2:0:-1]
+    return cycle[int(now * 7) % len(cycle)]
+
+
+def agent_icon(app: str) -> str:
+    """The icon of the agent program `app` (the name it reports to Rex, such as "claude-code"), or "" when it has none."""
+    return next((icon for word, icon in AGENT_ICONS.items() if word in app.lower()), "")
+
+
+def agent_mark(state: str, now: float, app: str = "") -> tuple[str, int]:
+    """The mark of a card whose ticket has an agent session, as (glyph, colour pair): the agent's own spinner while it
+    works (see agent_frame), ? when it waits for you, ! after an error, ✓ when it is done, and when it is open or idle the agent's icon (see
+    agent_icon), or ◆ for an agent with none. ("", 0) without a session."""
     if state not in AGENT_MARKS:
         return "", 0
     glyph, color = AGENT_MARKS[state]
-    return (glyph or term.spinner(now)), color
+    if glyph == "◆":
+        glyph = agent_icon(app) or glyph
+    return (glyph or agent_frame(app, now)), color
 
 
 def choose_agent(screen: curses.window, board: "workboard.Board") -> str | None:

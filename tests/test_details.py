@@ -6,7 +6,7 @@ import os
 from pathlib import Path
 from unittest import mock
 
-from support import ISSUE, ME, NB, OTHER, board, card, fake_rest, isolated, jb, keys_board, run, screen, styles_of, texts
+from support import ISSUE, ME, NB, OTHER, agent, board, card, fake_rest, isolated, jb, keys_board, run, screen, styles_of, texts
 
 
 def details_with(keys, b, issue, extra=()):
@@ -93,6 +93,17 @@ def test_a_preview_shows_the_facts_a_short_summary_and_the_assignee():
     assert lines[-1] == ("Me", "dim")
     assert len(lines) == 5 and lines[3][0].endswith("…") and all(jb.text_width(t) <= 30 for t, _ in lines[1:])
     assert jb.preview_lines(None, 30, "loading…") == [[], [(" " * 11, ""), ("loading…", "dim")], []]  # in the middle of the window
+
+
+def test_a_preview_shows_the_agent_session_of_the_ticket():
+    c = card("A-1", "In Dev")
+    assert jb.preview_lines(c, 30) == jb.preview_lines(c, 30, agent=None)
+    rows = jb.preview_lines(
+        c, 30, agent=agent("working", app="opencode", session="a-1", title="OC | A-1", msg="Reading the ticket and then " * 4)
+    )
+    assert [t for t, _ in rows[-6:]][:4] == ["", "Agent    opencode · working", "Session  a-1", "Title    OC | A-1"]
+    assert len(rows) == len(jb.preview_lines(c, 30)) + 1 + 3 + 2 and all(jb.text_width(t) <= 30 for t, _ in rows[1:])
+    assert jb.preview_lines(c, 30, agent=agent("open"))[-1] == ("Agent    open", "dim")
 
 
 def cached_avatars(*people):

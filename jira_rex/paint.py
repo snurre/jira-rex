@@ -154,12 +154,14 @@ def draw_card(
     changed: bool = False,
     busy: str = "",
     agent: str = "",
+    agent_app: str = "",
 ) -> None:
     """Draws one card at (x, y): type icon, key, priority, the whole summary and the assignee. A marked card shows a green
     ✓ instead of its type icon, and a card that a refresh changed shows a yellow ● after its key. While Jira moves the
     card (`busy` "move") or changes it ("update"), a spinner turns after its key; while Jira assigns it ("assign"), in
     place of the assignee. The
-    state of the ticket's agent session (`agent`) shows as a mark after the key, see agent_mark."""
+    state of the ticket's agent session (`agent`) shows as a mark after the key, see agent_mark.
+    `agent_app` is the program that reports it."""
     turning = term.spinner(time.monotonic())
     if busy in ("move", "update"):
         tag, changed = f"{tag} {turning}", False
@@ -169,7 +171,7 @@ def draw_card(
     if marked:
         glyph, type_color = "✓", 4
     symbol, prio_color = term.PRIORITIES.get(card["priority"], ("", 0))
-    mark, mark_color = agents.agent_mark(agent, time.monotonic())
+    mark, mark_color = agents.agent_mark(agent, time.monotonic(), agent_app)
     term.put(screen, y, x + 1, " " * width, attr)
     term.put(screen, y, x + 1, glyph, attr | curses.color_pair(type_color) | curses.A_BOLD)
     flagged = bool(card.get("flagged"))
@@ -296,7 +298,8 @@ def draw_lanes(
                     card["key"] in board.marked,
                     card["key"] in board.changed,
                     board.busy.get(card["key"], ""),
-                    board.agents.get(card["key"], ""),
+                    board.agents.get(card["key"], {}).get("state", ""),
+                    board.agents.get(card["key"], {}).get("app", ""),
                 )
     return " ".join(m for m in ("▲" if board.view.lane_top else "", "▼" if board.view.lane_top + (bottom - top) < total else "") if m)
 
@@ -393,7 +396,8 @@ def draw(screen: curses.window, board: "workboard.Board", flush: bool = True) ->
                     key in board.marked,
                     key in board.changed,
                     board.busy.get(key, ""),
-                    board.agents.get(key, ""),
+                    board.agents.get(key, {}).get("state", ""),
+                    board.agents.get(key, {}).get("app", ""),
                 )
                 y += heights[row]
                 end = row + 1
@@ -423,4 +427,6 @@ def board_tip(board: "workboard.Board", h: int, w: int) -> curses.window | None:
     card = next((c for col in board.columns() for c in col.cards if c["key"] == key), None)
     if card is None:
         return None
-    return popups.preview_window(key, previews.board_preview_lines(card, board.view.hover_issue, popups.preview_width(w)), x, y, h, w)
+    return popups.preview_window(
+        key, previews.board_preview_lines(card, board.view.hover_issue, popups.preview_width(w), board.agents.get(key)), x, y, h, w
+    )

@@ -91,7 +91,7 @@ class Board:
         # key: {field: value, "until": time}: what a move or assignment set. A refresh lays it over the cards while Jira
         # works ("until" 0) and for a while after, because Jira's search can still return the old value for a moment.
         self.overlay = {}
-        self.agents = {}  # key: the state of the ticket's agent session (see agent_state), from the last look
+        self.agents: dict[str, conf.AgentInfo] = {}  # key: the ticket's agent session (see rexio.look_at_agents), from the last look
         self.agents_pending = None  # a finished look at the agent sessions, for poll()
         self.agents_at = 0.0  # when the last look started
         self.account_id = ""  # the user's Jira account ID, for "Mine" when Jira hides email addresses

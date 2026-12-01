@@ -6,7 +6,7 @@ import threading
 import time
 from unittest import mock
 
-from support import ISSUE, ME, OTHER, board, card, isolated, jb, refresh_result, run, screen
+from support import ISSUE, ME, OTHER, agent, board, card, isolated, jb, refresh_result, run, screen
 
 
 def test_parse_columns():
@@ -420,14 +420,14 @@ def test_tick_applies_a_landed_refresh_but_leaves_it_alone_behind_a_popup():
 
 def test_tick_starts_the_refresh_that_is_due_and_adopts_the_agent_states():
     b = board([card("A-1", "To Do")])
-    b.query, b.fetched, b.agents_pending = "q", 100.0, {"A-1": "working"}
+    b.query, b.fetched, b.agents_pending = "q", 100.0, {"A-1": agent("working")}
     started = []
     with (
         mock.patch.object(jb, "REFRESH", 60),
         mock.patch.object(b, "start_fetch", lambda *a, **k: started.append(a)),
     ):
         b.tick(150.0, popup_open=True)
-        assert started == [] and b.agents == {"A-1": "working"}
+        assert started == [] and b.agents == {"A-1": agent("working")}
         b.tick(161.0, popup_open=True)
     assert len(started) == 1
 

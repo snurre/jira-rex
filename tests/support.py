@@ -86,6 +86,11 @@ def card(key, status, assignee=None, category="indeterminate"):
     return {"key": key, "summary": key, "status": status, "category": category, "assignee": assignee, "type": "Task", "priority": None}
 
 
+def agent(state, **more):
+    """What the board holds of a ticket's agent session (a conf.AgentInfo)."""
+    return {"state": state, "app": "", "session": "", "title": "", "msg": "", **more}
+
+
 ME = {"accountId": "a1", "displayName": "Me", "emailAddress": "me@example.com"}
 
 

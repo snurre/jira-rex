@@ -231,7 +231,12 @@ def details_tip(board: "workboard.Board", tickets: "ticket.Tickets", hover: tupl
     tickets.open(link)  # shows the saved copy at once and brings it up to date, so a click opens it at once
     note = f"could not load: {tickets.errors[link]}" if link in tickets.errors else term.spinner(time.monotonic())
     return popups.preview_window(
-        link, previews.preview_lines(previewdata.preview_card(board, tickets, link), popups.preview_width(w), note), x, y, h, w
+        link,
+        previews.preview_lines(previewdata.preview_card(board, tickets, link), popups.preview_width(w), note, board.agents.get(link)),
+        x,
+        y,
+        h,
+        w,
     )
 
 

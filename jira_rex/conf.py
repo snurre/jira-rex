@@ -15,6 +15,18 @@ os.environ["PATH"] = os.pathsep.join([*system.tool_folders(), os.environ.get("PA
 os.environ.setdefault("ESCDELAY", "25")
 
 
+class AgentInfo(TypedDict):
+    """What the board knows of the agent session of a ticket, from Rex: its state (see rexio.agent_state), the program that
+    reports it (`app`), the label of the Rex session, the terminal's title and the line the program says it is busy with.
+    Each text is empty when Rex does not say."""
+
+    state: str
+    app: str
+    session: str
+    title: str
+    msg: str
+
+
 class Card(TypedDict):
     """A ticket as the board holds it. `group` is the sprint or backlog it was loaded from."""
 

@@ -3,7 +3,7 @@
 import os
 from unittest import mock
 
-from support import board, isolated, jb, keys_board, run, screen
+from support import agent, board, isolated, jb, keys_board, run, screen
 
 
 class Screen:
@@ -125,8 +125,10 @@ def test_an_idle_board_redraws_once_a_second_and_at_once_after_a_change():
     assert jb.should_draw(True, b, 10.1, 10.0)
     b.busy = {"A-1": "move"}  # a spinner turns
     assert jb.should_draw(False, b, 10.1, 10.0)
-    b.busy, b.agents = {}, {"A-2": "working"}
-    assert not jb.should_draw(False, b, 10.1, 10.0) and jb.should_draw(False, b, 11.0, 10.0)  # an agent's spinner: once a second
+    b.busy, b.agents = {}, {"A-2": agent("working")}
+    assert jb.should_draw(False, b, 10.1, 10.0)  # an agent's spinner turns
+    b.agents = {"A-2": agent("idle")}
+    assert not jb.should_draw(False, b, 10.1, 10.0) and jb.should_draw(False, b, 11.0, 10.0)
 
 
 def test_every_command_has_keys_and_no_key_runs_two_commands():

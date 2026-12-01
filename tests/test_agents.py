@@ -3,6 +3,7 @@
 import json
 import os
 import subprocess
+import tempfile
 from unittest import mock
 
 from support import board, card, isolated, jb, run
@@ -102,10 +103,12 @@ def test_with_agent_layout_tab_the_agent_opens_in_a_tab_and_the_board_steps_asid
 
     def fake_rex(*args):
         calls.append(args)
+        if args[0] == "ls":
+            return json.dumps({"sessions": [{"session_id": "s1", "label": "main"}]})
         if args[:2] == ("block", "ls"):
-            if args[2:4] != ("-s", "board-block"):
-                raise RuntimeError("Error: rex block ls --json requires one session. Pass -s SESSION")  # as Rex answers
             return json.dumps({"blocks": [{"block_id": "blk-a1", "label": "a-1"}]})
+        if args[0] == "client":
+            return json.dumps({"clients": []})
         return ""
 
     env = {"JIRA_BOARD_AGENT": "claude", "JIRA_BOARD_AGENT_LAYOUT": "tab", "REX_BLOCK": "board-block"}
@@ -122,6 +125,31 @@ def test_with_agent_layout_tab_the_agent_opens_in_a_tab_and_the_board_steps_asid
         calls.clear()
         jb.start_agent(None, b, card("A-1", "In Dev"))  # its tab exists: focus it
         assert ("focus", "blk-a1") in calls and not any(c[0] == "run" for c in calls)
+
+
+def test_i_goes_to_the_terminal_whose_claude_agent_is_named_after_the_ticket():
+    calls = []
+
+    def fake_rex(*args):
+        calls.append(args)
+        if args[0] == "ls":
+            return json.dumps({"sessions": [{"session_id": "s1", "label": "humming-basin"}]})
+        if args[:2] == ("block", "ls"):
+            return json.dumps({"blocks": [{"block_id": "b1", "label": "shell"}]})
+        if args[:3] == ("api", "call", "-s"):
+            return json.dumps({"records": [{"state": "idle", "owner": {"pid": 77}}]})
+        if args[0] == "client":
+            return json.dumps({"clients": [{"client_id": "c1", "info": {"kind": "app"}}]})
+        return ""
+
+    with tempfile.TemporaryDirectory() as claude, isolated():
+        os.makedirs(os.path.join(claude, "sessions"))
+        with open(os.path.join(claude, "sessions", "77.json"), "w") as f:
+            json.dump({"pid": 77, "name": "A-5 schedule metrics"}, f)
+        env = {"JIRA_BOARD_AGENT": "claude", "REX_BLOCK": "board-block", "CLAUDE_CONFIG_DIR": claude}
+        with mock.patch.object(jb, "rex", fake_rex), mock.patch.dict(os.environ, env):
+            jb.start_agent(None, board([]), card("A-5", "In Dev"))
+        assert ("-C", "c1", "do", "session.select", "session_id=s1") in calls and not any(c[0] == "new" for c in calls)
 
 
 def test_the_board_hides_before_the_agent_session_or_tab_loads_and_shows_again_when_it_fails():
@@ -148,7 +176,7 @@ def test_the_board_hides_before_the_agent_session_or_tab_loads_and_shows_again_w
             jb.start_agent(None, b, card("A-1", "In Dev"))  # an existing one: hidden before the Rex app moves to it
             assert calls.index(("do", "jira_hide")) < next(i for i, c in enumerate(calls) if c[:2] == ("client", "ls"))
             calls.clear()
-        with mock.patch.dict(os.environ, {**env, "JIRA_BOARD_AGENT_LAYOUT": "tab"}), mock.patch.object(jb, "own_blocks", list):
+        with mock.patch.dict(os.environ, {**env, "JIRA_BOARD_AGENT_LAYOUT": "tab"}):
             jb.start_agent(None, b, card("A-3", "In Dev"))
             assert [c[0] for c in calls if c[0] in ("do", "run")] == ["do", "run"]
             calls.clear()

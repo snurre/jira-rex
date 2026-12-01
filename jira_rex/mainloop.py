@@ -96,10 +96,9 @@ def handle_request(
 
 
 def animating(board: "workboard.Board") -> bool:
-    """Whether something on the board moves on its own: a spinner for a refresh, a card Jira works on, or the first load.
-    A working agent's spinner turns with the redraw once a second: agents can work for hours, also while the board is
-    hidden, and drawing the board 7 times a second all that time costs too much."""
-    return bool(board.worker or board.busy)
+    """Whether something on the board moves on its own: a spinner for a refresh, a card Jira works on, the first load, or
+    the spinner of a working agent."""
+    return bool(board.worker or board.busy or any(info["state"] == "working" for info in board.agents.values()))
 
 
 def should_draw(dirty: bool, board: "workboard.Board", now: float, drawn_at: float) -> bool:
