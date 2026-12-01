@@ -503,5 +503,35 @@ def test_store_token_checks_the_token_stores_it_and_names_who_jira_says_it_is():
             assert str(e) == "The Keychain refused"
 
 
+def test_valid_email_and_the_setup_steps_say_what_they_run():
+    assert jb.valid_email("me@example.com") and not jb.valid_email("me@") and not jb.valid_email("a b@c.d") and not jb.valid_email("a@b@c")
+    with mock.patch.object(jb, "is_mac", lambda: True), mock.patch.object(jb, "installed", lambda tool: tool != "gh"):
+        assert jb.setup_page("acli") is None and jb.setup_page("install-acli") is None
+        assert [c[:2] for c in jb.setup_commands("install-acli")] == [["brew", "tap"], ["brew", "install"], ["acli", "jira"]]
+        assert jb.setup_commands("gh") == [["brew", "install", "gh"], ["gh", "auth", "login"]]
+        assert jb.setup_commands("token") == [] and jb.setup_commands("brew") == []
+        assert jb.setup_page("brew")[0] == "https://brew.sh"
+    with mock.patch.object(jb, "is_mac", lambda: False), mock.patch.object(jb, "installed", lambda tool: True):
+        page, text = jb.setup_page("install-acli")
+        assert page == jb.INSTALL_PAGES["acli"] and "Install acli" in text
+        assert jb.setup_page("gh") is None and jb.setup_commands("gh") == [["gh", "auth", "login"]]  # gh is there: only the login
+
+
+def test_sign_in_keeps_a_new_login_only_when_the_token_works():
+    said = []
+    with isolated(store_secret=lambda *a: "", api_token=lambda email: "tok", my_name=lambda email: "Ruben", _email=[], _site=[]):
+        with mock.patch.object(jb, "store_login", lambda email, site: said.append(("kept", email, site))):
+            assert jb.sign_in("me@example.com", "https://acme.atlassian.net", "tok", keep=True, say=said.append) == "Ruben"
+            assert ("kept", "me@example.com", "https://acme.atlassian.net") in said
+            said.clear()
+            assert jb.sign_in("me@example.com", "https://acme.atlassian.net", "tok", keep=False) == "Ruben" and said == []
+        with mock.patch.object(jb, "store_login", lambda email, site: said.append("kept")):
+            try:
+                jb.sign_in("me@example.com", "https://acme.atlassian.net", "not a token!", keep=True)
+                raise AssertionError("expected RuntimeError")
+            except RuntimeError:
+                assert "kept" not in said and jb._email == []  # a failed try leaves nothing behind
+
+
 if __name__ == "__main__":
     run(globals())

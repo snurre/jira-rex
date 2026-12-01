@@ -89,3 +89,80 @@ def login_entry(kind: str) -> dict[str, str]:
     elif kind == "gh" and system.installed("gh"):
         name, detail = "Log in to GitHub", "Runs `gh auth login`, for previews of pull requests"
     return {"value": f"login:{kind}", "name": f"→ {name}", "detail": detail}
+
+
+def valid_email(text: str) -> bool:
+    """Whether `text` can be the email of an Atlassian account: something, an @, and something, with no space or quote."""
+    return bool(re.fullmatch(r"[^\s\"\\@]+@[^\s\"\\@]+", text))
+
+
+def setup_page(kind: str) -> tuple[str, str] | None:
+    """For a setup step that the board cannot run itself, the web address to open and what to tell the user. None when
+    the step runs here (see setup_commands). The installs run only with Homebrew, so other systems get the install page."""
+    if kind in ("install-acli", "gh") and not system.is_mac() and not (kind == "gh" and system.installed("gh")):
+        tool = "acli" if kind == "install-acli" else "gh"
+        page = system.INSTALL_PAGES[tool]
+        return page, f"Install {tool} with the steps on {page}, which opened in your browser. Then open the board again."
+    if kind == "brew":
+        return (
+            "https://brew.sh",
+            "Install Homebrew with the command on https://brew.sh, which opened in your browser. Then open the board again.",
+        )
+    return None
+
+
+def setup_commands(kind: str) -> list[list[str]]:
+    """The commands that setup step `kind` runs, in order, each in the terminal. Empty for the step that stores the API
+    token, which has its own questions. An install goes on to the login that its tool needs."""
+    login_acli = ["acli", "jira", "auth", "login", "--web"]
+    if kind == "install-acli":
+        return [["brew", "tap", "atlassian/homebrew-acli"], ["brew", "install", "acli"], login_acli]
+    if kind == "acli":
+        return [login_acli]
+    if kind == "gh":
+        return [*([] if system.installed("gh") else [["brew", "install", "gh"]]), ["gh", "auth", "login"]]
+    return []
+
+
+def sign_in(email: str, site_url: str, token: str, keep: bool = False, say: Callable[[str], None] = lambda text: None) -> str:
+    """Stores the API token for `email` on `site_url` and checks that Jira accepts it. Returns the name Jira signs in as.
+    With `keep`, the email and site were not known before: they are used for the check, and kept once the token works, so
+    that the board runs without acli. Raises RuntimeError with the reason, and forgets the email and site again."""
+    if keep:
+        jira.use_login(email, site_url)
+    try:
+        name = store_token(email, token, say)
+    except RuntimeError:
+        if keep:
+            jira.reset_login()  # the email and site given for this try are not kept
+        raise
+    if keep:
+        jira.store_login(email, site_url)
+        say(f"Kept {email} and {site_url} in {jira.login_file()}.")
+    return name
+
+
+def forget_login(say: Callable[[str], None] = lambda text: None) -> int:
+    """Forgets the login that `login` stored: the API token in the secret store, the email and site, and the saved Jira
+    data. It does not log acli out. `say` hears what it did. Returns 0, or 1 when the secret store refused."""
+    try:
+        email = jira.configured_email() or jira.my_email()
+    except RuntimeError:
+        email = ""
+    stored = os.path.exists(jira.login_file())
+    if not email and not stored:
+        say("No login is stored.")
+        return 0
+    if email:
+        failed = system.delete_secret("rex-jira", email)
+        if failed:
+            say(failed)
+            return 1
+        say(f"Removed the API token of {email} from {system.SECRET_STORE}.")
+    if stored:
+        os.remove(jira.login_file())
+        say(f"Removed {jira.login_file()}.")
+    cache.clear_cache()
+    jira.reset_login()
+    say("Cleared the saved Jira data. Run `login` to store another token. acli stays logged in.")
+    return 0

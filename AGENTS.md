@@ -149,7 +149,7 @@ The core modules:
 | `previewdata` | What a hover preview shows, as plain data (`card_preview()`, `page_preview()`, `pull_preview()`), and `preview_card()`. |
 | `projects` | Which board is on show: `show_project()` (a board is made once, from its cache with a refresh behind it), the board list rows and saved filters, `last_project()`, `save_view()` and `open_choice()` / `add_board()` for a chosen row. `AVATAR_FETCHER` is set by a frontend that shows avatars. |
 | `launch` | Starting a coding agent on a ticket: `AGENT_TOOLS`, the command and prompt, and running it in the terminal (`run_here()`). The frontend passes in what asks the user and what hands over the terminal. The Rex session or tab is in `rexio`. |
-| `logins` | Which setup steps a login needs (`needed_logins()`, `login_entry()`, `LOGINS`), `switch_login()` and `store_token()`. |
+| `logins` | Which setup steps a login needs (`needed_logins()`, `login_entry()`, `LOGINS`), what a step runs (`setup_page()`, `setup_commands()`), and the login itself without questions: `sign_in()`, `store_token()`, `forget_login()`, `switch_login()` and `valid_email()`. |
 | `rexio` | The Rex integration, which is not core: the core does not use it. Status reports (OSC 7501), the `rex` command, sessions, `launch_agent()` (the agent in a Rex session or tab), the agent states on cards, `take_request()` (the palette requests of the plugin) and `on_tick()`, which a frontend adds to `workboard.TICK_HOOKS`. |
 | `workboard` | The `Board` class: the cards of one project, the project settings, the cursor (`ci`, `row`, `select()`), `tick()`, which a frontend calls every few hundred milliseconds, `notify()` for the status line (a frontend may set `on_notify`), and `TICK_HOOKS`. `TerminalView` (`board.view`) holds what only the curses frontend uses. Also `branch_name()`, `copy_choices()` and `card_for()`. The work on the state is in the four modules below; a `Board` method calls the matching function. |
 | `boardcolumns` | What a board shows, worked out from its cards: the columns (`columns_of()`), swimlanes, search and filters (`filter_menu()`, `set_facet()`), WIP limits and the marked cards (`targets()`). |
@@ -174,7 +174,7 @@ The view modules:
 | `details` | The ticket details view (`show_details()`), `ticket_lines()`, which draws a `ticket.Ticket` as wrapped lines, and `offer_fix()`, which offers the setup step that a failed preview needs. |
 | `attachments` | Viewing an attachment: images through `images`, Markdown and text as styled lines (`markdown_lines()`). |
 | `actions` | The keys that change a ticket: what they ask (pickers, text boxes, the editor). The change itself is a call to `changes`. `wait_for()`. |
-| `onboarding` | The setup steps in a terminal: `login()`, `logout()`, `setup_step()` and `run_login()`. What they need is in `logins`. |
+| `onboarding` | The setup steps in a terminal: `login()` (asks for the email, site and token, then calls `logins.sign_in()`), `logout()`, `setup_step()` (runs what `logins` says) and `run_login()`. |
 | `navigate` | The board list popup (`browse_boards()`) and `forget()`: the curses side of choosing what the board shows. The choice itself is in `projects`. |
 | `keymap` | The curses frontend's keys: `BINDINGS` (command to key codes and help label), the key sets derived from them, and the `?` popups' lists (`KEYS`, `DETAIL_KEYS`). |
 | `ticketkeys` | The keys that act on a ticket, the same on the board and in the details view (`ticket_action()`, `TICKET_HANDLERS`). |
