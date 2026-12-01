@@ -297,8 +297,10 @@ def copy(board: "workboard.Board", text: str) -> None:
     board.msg = f"Copied {text}"
 
 
-def search_board(screen: curses.window, board: "workboard.Board") -> None:
-    """Edits the search on the status line and filters the board while you type. Enter keeps the search, Esc restores the old one."""
+def search_board(screen: curses.window, board: "workboard.Board") -> tuple[str, int, int] | None:
+    """Edits the search on the status line and filters the board while you type. Enter keeps the search, Esc restores the old
+    one. A click keeps the search too, and is returned as (kind, x, y) for the caller to act on, so a ticket on the filtered
+    board can be clicked while the search is open."""
     before, text = board.search, board.search
     curses.curs_set(1)
     try:
@@ -312,11 +314,15 @@ def search_board(screen: curses.window, board: "workboard.Board") -> None:
             keypress = popups.read_key(screen)
             if keypress in ("\n", "\r"):
                 board.msg = ""
-                return
+                return None
             if keypress == "\x1b":
-                if popups.read_mouse(screen) is None:
+                event = popups.read_mouse(screen)
+                if event is None:
                     board.search, board.msg = before, ""
-                    return
+                    return None
+                if event[0] in ("press", "context"):
+                    board.msg = ""
+                    return event
             elif keypress in ("\x7f", "\b", curses.KEY_BACKSPACE):
                 text = text[:-1]
             elif keypress == "\x15":

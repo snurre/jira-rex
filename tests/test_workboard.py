@@ -247,6 +247,25 @@ def test_search_board_keeps_the_search_on_enter_and_restores_it_on_esc():
         assert b.search == "lo"
 
 
+def test_a_click_while_searching_keeps_the_search_and_is_handed_back_but_a_move_is_not():
+    b = board([card("A-1", "In Dev")])
+    events = [("move", 3, 4), ("press", 5, 6)]
+    with mock.patch.object(jb, "curses", mock.MagicMock()), mock.patch.object(jb, "read_mouse", lambda s: events.pop(0)):
+        assert jb.search_board(screen(["l", "\x1b", "o", "\x1b"]), b) == ("press", 5, 6)
+    assert b.search == "lo" and b.msg == "" and not events
+
+
+def test_clicking_a_ticket_while_searching_selects_it_without_clearing_the_search():
+    b = board([card("A-1", "In Dev"), card("A-2", "In Dev")])
+    clicked = []
+    with (
+        mock.patch.object(jb, "search_board", lambda s, board: clicked.append(1) or ("press", 7, 8)),
+        mock.patch.object(jb, "mouse", lambda s, board, kind, x, y: clicked.append((kind, x, y))),
+    ):
+        jb.handle_key(screen(), b, {}, ord("/"))
+    assert clicked == [1, ("press", 7, 8)]
+
+
 def test_facet_filters_combine_with_each_other_and_the_assignee_filter():
     cards = [
         {**card("A-1", "In Dev", ME), "type": "Bug", "labels": ["web"], "parent": {"key": "E-1", "summary": "Login"}},

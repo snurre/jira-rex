@@ -164,7 +164,9 @@ def handle_key(screen: curses.window, board: "workboard.Board", boards: "project
         elif os.environ.get("REX_BLOCK"):
             hide_window(board)
     elif name == "search":
-        actions.search_board(screen, board)
+        clicked = actions.search_board(screen, board)
+        if clicked:
+            mouse(screen, board, *clicked)
     elif name == "right":
         board.ci = min(board.ci + 1, len(cols) - 1)
     elif name == "left":
