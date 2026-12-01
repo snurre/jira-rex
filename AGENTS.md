@@ -57,7 +57,7 @@ A new user on macOS needs only Rex, Amber and Homebrew. Everything else is one E
 
 ### Configuration
 
-Settings flow in one direction: Lua `opts` → `JIRA_BOARD_*` environment variables → `env(NAME)` in Python. `env()` reads the settings of the project on show (`ACTIVE`) first, then the environment. When the environment sets no `JIRA_BOARD_*` variable, `read_config()` sets them from `config_file()`, a TOML file with the names of `opts`.
+Settings flow in one direction: Lua `opts` → `JIRA_BOARD_*` environment variables → `env(NAME)` in Python. `env()` reads the settings of the project on show (`ACTIVE`) first, then the environment. Code that works for one board reads `board.settings` (a `conf.ProjectSettings`: `project`, `done`, `repo`, `default_type`, `done_days`, `jql()`, `env()`), which the board keeps from the day it was made. Only the options of the whole run (`site`, `agent`, `picker` and the like) come from `env()`. When the environment sets no `JIRA_BOARD_*` variable, `read_config()` sets them from `config_file()`, a TOML file with the names of `opts`.
 
 To add an option, change all of these:
 
@@ -65,6 +65,8 @@ To add an option, change all of these:
 2. `conf`: `PROJECT_OPTIONS`, `INHERITED_OPTIONS` or `GLOBAL_OPTIONS`, so the config file accepts it. An option that only the plugin reads goes in `PLUGIN_OPTIONS`.
 3. The variable list in the package docstring, `jira_rex/__init__.py`.
 4. The options table in `README.md`.
+
+The login state is one per run: the email, site, account ID and token are cached in `jira`, so one process serves one Jira account.
 
 ### Keys
 
@@ -98,7 +100,7 @@ A test checks that every command has keys, that no key runs two commands, and th
 - A key that changes Jira checks `board.busy` in `ticket_action()` before it asks anything, so the user's typing is never thrown away.
 - Background work runs in daemon threads started with `background()`. A thread only hands over its result: a refresh in `Board.pending`, a move, assignment or other write in `Board.finished`, a ticket in `Tickets.arrived`, a web preview in `Tickets.previews_arrived`, the agent states in `Board.agents_pending`. The main loop applies them (`Board.poll()`, `Board.apply_finished()`, `Tickets.apply()`). Do not change UI state from a thread.
 - Moves and assignments change the card at once and set `Board.busy`, which draws a spinner. Every other write to Jira does the same through `changes.change_in_background()`. Do not make a key wait for Jira. `apply_finished()` sets the outcome on the cards on show, puts back what failed, and records the undo. `Board.overlay` keeps what a move or assignment set, and `with_overlay()` lays it over the cards of a refresh while Jira works and for `OVERLAY_SECONDS` after, so a refresh cannot undo it.
-- A thread takes its settings as arguments, for example `fetch_all()`. It must not read `ACTIVE`, `PROJECT` or other project globals, because the user can switch projects while the thread runs.
+- A thread takes its settings as arguments, for example `fetch_all()`. It must not read `ACTIVE` or another global of the project on show, because the user can switch projects while the thread runs. Pass `board.settings` values in.
 - Drawing functions (`draw`, `draw_list` and the popups) must not change cards or other board data. `poll()` compares the cards with a snapshot to find local changes, so a change made while drawing causes an extra refresh.
 - After a local change to a ticket, update the card in `board.cards` so that the board shows the change at once. Do not wait for a refresh.
 
@@ -134,7 +136,7 @@ The core modules:
 
 | Module | Holds |
 | --- | --- |
-| `conf` | Settings from `JIRA_BOARD_*` (`env()`), projects, and constants such as `POLL_MS`. `background()` starts threads, and `side_by_side()` runs independent calls a few at a time. `Card`, the typed dict of a ticket, and `set_fields()` for a change whose field names are known only at run time. |
+| `conf` | Settings from `JIRA_BOARD_*` (`env()`), projects, and constants such as `POLL_MS`. `background()` starts threads, and `side_by_side()` runs independent calls a few at a time. `ProjectSettings`, the settings of one project (a board keeps its own, so boards of several projects can be open at once), `Card`, the typed dict of a ticket, and `set_fields()` for a change whose field names are known only at run time. |
 | `system` | What differs between macOS, Linux and Windows: `open_page()`, `open_link()`, `copy_text()`, `read_secret()` and `store_secret()`, `lock()`, `installed()`, the editor and the cache folder. |
 | `measure` | Text in screen cells: `text_width()`, `clip()`, `fit()`, `wrap_text()`. |
 | `jira` | The way to Jira: `acli()`, `run_tool()`, `rest()`, the API token, the site and the login state (`auth_kind()`, `check_login()`), `either()` and `get_all()`. Every other Jira module builds on it. |

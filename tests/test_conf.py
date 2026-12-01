@@ -26,10 +26,12 @@ def test_use_project_swaps_the_settings_that_the_variables_do_not_set():
     os.environ.pop("JIRA_BOARD_JQL", None)
     try:
         jb.use_project({"PROJECT": "WEB", "DONE_DAYS": "7", "REPO": "/code/web", "DEFAULT_TYPE": "Bug"})
-        assert (jb.PROJECT, jb.DONE_DAYS, jb.REPO, jb.DEFAULT_TYPE) == ("WEB", "7", "/code/web", "Bug")
+        shown = jb.ProjectSettings(jb.ACTIVE)
+        assert (shown.project, shown.done_days, shown.repo, shown.default_type) == ("WEB", "7", "/code/web", "Bug")
         assert jb.jql() == "project = WEB AND (statusCategory != Done OR resolved >= -7d) ORDER BY Rank ASC"
         jb.use_project({"PROJECT": "SAL", "JQL": "project = SAL AND sprint in openSprints()"})
-        assert (jb.PROJECT, jb.DONE_DAYS, jb.DEFAULT_TYPE) == ("SAL", "", "Task")
+        shown = jb.ProjectSettings(jb.ACTIVE)
+        assert (shown.project, shown.done_days, shown.default_type) == ("SAL", "", "Task")
         assert jb.jql() == "project = SAL AND sprint in openSprints() ORDER BY Rank ASC"
         assert jb.env("COLUMNS") == ""
         os.environ["JIRA_BOARD_COLUMNS"] = "A|B"
@@ -71,6 +73,29 @@ def test_the_config_file_sets_the_options_as_the_rex_plugin_does():
             Path(path).write_text(text)
             assert error in jb.read_config(path), text
         assert "JIRA_BOARD_PROJECT" not in os.environ  # a file with an error sets nothing
+
+
+def test_project_settings_hold_one_projects_values_whatever_project_is_on_show():
+    with mock.patch.dict(os.environ, {}, clear=False):
+        for name in ("JIRA_BOARD_PROJECT", "JIRA_BOARD_JQL", "JIRA_BOARD_DONE", "JIRA_BOARD_REPO", "JIRA_BOARD_DONE_DAYS"):
+            os.environ.pop(name, None)
+        web = jb.ProjectSettings({"PROJECT": "WEB", "DONE": "Closed, Done", "REPO": "/code/web", "DONE_DAYS": "7", "DEFAULT_TYPE": "Bug"})
+        sales = jb.ProjectSettings({"NAME": "Sales", "JQL": "project = SAL"})
+        jb.use_project({"PROJECT": "OTHER"})  # another project on show changes neither
+        assert (web.project, web.done, web.repo, web.default_type, web.done_days) == ("WEB", ["Closed", "Done"], "/code/web", "Bug", "7")
+        assert web.jql() == "project = WEB AND (statusCategory != Done OR resolved >= -7d) ORDER BY Rank ASC"
+        assert sales.jql() == "project = SAL ORDER BY Rank ASC" and sales.name == "Sales" and sales.project == ""
+        assert web.backlog_jql().startswith("project = WEB AND statusCategory != Done AND NOT (")
+        assert jb.ProjectSettings({}).jql() == "" and jb.ProjectSettings().done == ["Done"]
+
+
+def test_boards_of_two_projects_keep_their_own_settings():
+    web = jb.Board(settings=jb.ProjectSettings({"PROJECT": "WEB", "DONE": "Closed"}))
+    sales = jb.Board(settings=jb.ProjectSettings({"PROJECT": "SAL"}))
+    jb.use_project({"PROJECT": "OTHER"})
+    assert (web.project, sales.project) == ("WEB", "SAL") and web.query != sales.query and "WEB" in web.query
+    assert web.order()[-1] == "Closed" and sales.order()[-1] == "Done"
+    assert jb.Board().project == "OTHER"  # a board made without settings takes the project on show
 
 
 if __name__ == "__main__":

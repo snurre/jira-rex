@@ -1,6 +1,5 @@
 """Projects, boards, saved filters and views: what the board shows."""
 
-import contextlib
 import json
 import os
 from unittest import mock
@@ -55,10 +54,16 @@ def test_show_project_makes_each_board_once_and_remembers_the_last_one():
         try:
             boards = {}
             first = jb.show_project(boards, 0)
-            assert jb.CURRENT == 0 and jb.PROJECT == "WEB" and jb.last_project() == 0
+            assert jb.CURRENT == 0 and first.project == "WEB" and jb.ACTIVE["PROJECT"] == "WEB" and jb.last_project() == 0
             second = jb.show_project(boards, 1)
-            assert jb.CURRENT == 1 and jb.PROJECT == "SAL" and second is not first and jb.last_project() == 1
-            assert jb.show_project(boards, 0) is first and jb.PROJECT == "WEB"
+            assert (
+                jb.CURRENT == 1
+                and second.project == "SAL"
+                and jb.ACTIVE["PROJECT"] == "SAL"
+                and second is not first
+                and jb.last_project() == 1
+            )
+            assert jb.show_project(boards, 0) is first and jb.ACTIVE["PROJECT"] == "WEB"
             assert jb.project_tabs() == "WEB  ▸ "
             jb.show_project(boards, 1)
             assert jb.project_tabs() == "Sales  ▸ "
@@ -87,7 +92,9 @@ def test_refreshing_the_board_list_keeps_the_saved_settings():
 
 def test_board_settings_are_fetched_once_a_day():
     calls = []
-    with isolated(board_settings=lambda email, board_id: calls.append(board_id) or {"NAME": f"board {board_id}", "BOARD": str(board_id)}):
+    with isolated(
+        board_settings=lambda email, board_id, done_days="": calls.append(board_id) or {"NAME": f"board {board_id}", "BOARD": str(board_id)}
+    ):
         assert jb.cached_board_settings("me@example.com", 104) == {"NAME": "board 104", "BOARD": "104"}
         assert jb.cached_board_settings("me@example.com", 104) == {"NAME": "board 104", "BOARD": "104"}
         assert calls == [104]
@@ -123,7 +130,7 @@ def test_forget_drops_added_boards_and_every_projects_state():
             old[2].assignable = [{"accountId": "a", "displayName": "Amy"}]
             assert jb.CURRENT == 2 and len(jb.PROJECTS) == 3
             fresh = jb.forget(boards, configured)
-            assert configured == jb.PROJECTS and jb.CURRENT == 0 and jb.PROJECT == "WEB"
+            assert configured == jb.PROJECTS and jb.CURRENT == 0 and jb.ACTIVE["PROJECT"] == "WEB"
             assert list(boards) == [0] and boards[0] is fresh and all(fresh is not board for board in old)
             assert fresh.assignable is None and fresh.cards == []
             jb.show_project(boards, 1)
@@ -165,7 +172,6 @@ def test_views_saved_with_one_value_per_filter_still_open():
 
 def test_the_board_asks_for_a_board_when_no_project_is_set_or_on_the_first_start():
     with isolated():
-        jb.PROJECT = ""
         os.environ.pop("JIRA_BOARD_PROJECT", None)
         os.environ.pop("JIRA_BOARD_JQL", None)
         assert jb.start_menu_title(False, {}) == "No project is set. Choose a board"
@@ -214,7 +220,7 @@ def test_browse_boards_offers_a_login_when_acli_is_logged_out_and_lists_again_af
 def test_a_board_chosen_without_a_token_opens_as_its_project_and_comes_back_next_time():
     listed = [{"id": 7, "name": "Seven", "type": "kanban", "location": "Abc (ABC)"}]
 
-    def no_token(email, board):
+    def no_token(email, board, done_days=""):
         raise RuntimeError("no API token")
 
     with isolated(PROJECTS=[{"PROJECT": "WEB"}], CURRENT=0, fetch_all=lambda *a: refresh_result([]), load_assignable=lambda *a: []):
@@ -306,7 +312,6 @@ def test_a_view_without_a_project_has_no_backlog():
     with isolated(
         PROJECTS=[{"NAME": "Watching", "JQL": "watcher = currentUser()", "ADDED": "1"}], CURRENT=0, fetch_all=lambda *a: refresh_result([])
     ):
-        jb.PROJECT = ""
         os.environ.pop("JIRA_BOARD_BACKLOG_JQL", None)
         b = jb.show_project({}, 0)
         assert jb.handle_key(None, b, {}, ord("b")) is b and "no backlog" in b.msg
@@ -321,12 +326,13 @@ def test_a_board_saved_in_the_cache_brings_back_only_what_says_which_board_it_is
         assert jb.last_project() == 1 and jb.PROJECTS[1] == {"NAME": "Seven", "BOARD": "7", "PROJECT": "SEV"}
 
 
-def test_has_query_keeps_the_project_on_show_when_it_fails():
+def test_has_query_looks_at_the_settings_given_and_leaves_the_project_on_show_alone():
     with isolated():
         jb.use_project({"PROJECT": "KEEP"})
-        with mock.patch.object(jb, "jql", lambda: 1 / 0), contextlib.suppress(ZeroDivisionError):
-            jb.has_query({"PROJECT": "OTHER"})
-        assert jb.PROJECT == "KEEP"
+        os.environ.pop("JIRA_BOARD_PROJECT", None)
+        os.environ.pop("JIRA_BOARD_JQL", None)
+        assert jb.has_query({"PROJECT": "OTHER"}) and jb.has_query({"JQL": "assignee = currentUser()"}) and not jb.has_query({})
+        assert jb.ACTIVE["PROJECT"] == "KEEP"
 
 
 def test_open_choice_opens_what_needs_no_loading_and_leaves_a_new_board_to_the_caller():

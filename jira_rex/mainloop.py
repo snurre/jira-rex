@@ -216,8 +216,8 @@ def go_to_ticket(screen: curses.window, board: "workboard.Board") -> None:
     if not answer:
         return
     key = answer.strip().upper()
-    if key.isdigit() and conf.PROJECT:
-        key = f"{conf.PROJECT}-{key}"
+    if key.isdigit() and board.settings.project:
+        key = f"{board.settings.project}-{key}"
     if adf.TICKET_KEY.fullmatch(key):
         details.show_details(screen, board, key)
     else:
@@ -282,7 +282,7 @@ def handle_key(screen: curses.window, board: "workboard.Board", boards: "project
             board.lanes = workboard.LANES[(workboard.LANES.index(board.lanes) + 1) % len(workboard.LANES)]
             board.view.lane_top, board.msg = 0, f"Swimlanes by {board.lanes}" if board.lanes else "No swimlanes"
     elif name == "backlog":
-        if not board.flat and not (conf.PROJECT or conf.env("BACKLOG_JQL")):
+        if not board.flat and not (board.settings.project or board.settings.env("BACKLOG_JQL")):
             # Without a project the backlog query would be every open issue of the whole site.
             board.msg = "This view has no backlog: it is not one project (set backlog_jql for it)"
             return board

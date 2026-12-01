@@ -87,13 +87,13 @@ def start_board_list() -> threading.Thread | None:
     return thread
 
 
-def cached_board_settings(email: str, board_id: str) -> conf.Settings:
+def cached_board_settings(email: str, board_id: str, done_days: str = "") -> conf.Settings:
     """`board_settings`, saved for a day, because it takes two API calls."""
     data = cache.read_boards_cache()
     entry = (data.get("settings") or {}).get(str(board_id))
     if entry and time.time() - entry["fetched"] < cache.SETTINGS_TTL:
         return entry["settings"]
-    settings = reads.board_settings(email, board_id)
+    settings = reads.board_settings(email, board_id, done_days)
     data, now = cache.read_boards_cache(), time.time()
     # Settings older than SETTINGS_TTL would be fetched again anyway, so they leave the file here.
     fresh = {key: entry for key, entry in (data.get("settings") or {}).items() if now - entry.get("fetched", 0) < cache.SETTINGS_TTL}
@@ -103,12 +103,7 @@ def cached_board_settings(email: str, board_id: str) -> conf.Settings:
 
 def has_query(cfg: conf.Settings) -> bool:
     """Whether a project's settings give the board a query to load, that is a project key or a JQL query."""
-    saved = dict(conf.ACTIVE)
-    try:
-        conf.use_project(cfg)
-        return bool(conf.jql())
-    finally:
-        conf.use_project(saved)
+    return bool(conf.ProjectSettings(cfg).jql())
 
 
 def project_entries() -> list[dict[str, str]]:
@@ -199,7 +194,10 @@ def show_project(boards: OpenBoards, index: int, backlog: bool = False) -> "work
     conf.use_project(conf.PROJECTS[index])
     key = (index, "backlog") if backlog else index
     if key not in boards:
-        board = workboard.Board(columns=None if backlog else conf.parse_columns(conf.env("COLUMNS")) or None, backlog=backlog)
+        settings = conf.ProjectSettings(conf.PROJECTS[index])
+        board = workboard.Board(
+            columns=None if backlog else conf.parse_columns(settings.env("COLUMNS")) or None, backlog=backlog, settings=settings
+        )
         if backlog:
             board.sibling = boards.get(index)
         board.fetch_avatar = AVATAR_FETCHER

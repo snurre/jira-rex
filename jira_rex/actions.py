@@ -137,7 +137,7 @@ def move_to_sprint(screen: curses.window, board: "workboard.Board", cards: list[
     """Asks for an active or future sprint of the project's board, or the backlog, and moves the tickets there. Needs the
     API token."""
     card = cards[0]
-    board_id = board.cfg.get("BOARD") or conf.env("BOARD")
+    board_id = board.settings.env("BOARD")
     if not board_id:
         board.msg = "Set the board option to move tickets between sprints"
         return
@@ -215,20 +215,20 @@ def edit_text(screen: curses.window, board: "workboard.Board", name: str, text: 
 def new_ticket(screen: curses.window, board: "workboard.Board", parent: str | None = None) -> None:
     """`N`: asks for the type and the summary, then shows a menu to add a description, assignee, priority, labels, parent,
     sprint and status before it creates the ticket. With `parent`, it creates a subtask of that ticket."""
-    if not conf.PROJECT:
+    if not board.settings.project:
         board.msg = "Set the project option to create tickets"
         return
     if not board.project_info:
-        project = conf.PROJECT
+        project = board.settings.project
         info = try_wait_for(screen, board, "Loading ticket types…", lambda: reads.load_project(project))
         if info is None:
             return
         board.project_info = info
-    types = reads.ticket_types(board.project_info, conf.DEFAULT_TYPE, subtasks=bool(parent))
+    types = reads.ticket_types(board.project_info, board.settings.default_type, subtasks=bool(parent))
     if not types:
-        board.msg = f"{conf.PROJECT} has no subtask type"
+        board.msg = f"{board.settings.project} has no subtask type"
         return
-    what = f"subtask of {parent}" if parent else f"{conf.PROJECT} ticket"
+    what = f"subtask of {parent}" if parent else f"{board.settings.project} ticket"
     kind = types[0] if len(types) == 1 else popups.pick(screen, f"New {what}: type", [(name, name) for name in types])
     if not kind:
         board.msg = ""
@@ -236,7 +236,7 @@ def new_ticket(screen: curses.window, board: "workboard.Board", parent: str | No
     summary = popups.ask(screen, f"New {kind}: summary")
     if not summary:
         return
-    board_id = board.cfg.get("BOARD") or conf.env("BOARD")
+    board_id = board.settings.env("BOARD")
     draft = changes.new_draft(parent)
     while True:
         field = popups.pick(screen, f"New {kind}: {summary[:40]}", changes.draft_rows(draft, board_id))
@@ -273,7 +273,7 @@ def new_ticket(screen: curses.window, board: "workboard.Board", parent: str | No
                 draft["sprint"] = next(((str(sp["id"]), sp["name"]) for sp in sprints if str(sp["id"]) == chosen), None)
         elif field == "status":
             draft["status"] = popups.pick(screen, "Status after creating", [(name, name) for name in board.order()]) or draft["status"]
-    project = conf.PROJECT
+    project = board.settings.project
     try:
         key = wait_for(screen, board, "Creating ticket…", lambda: writes.create_ticket(project, kind, summary, draft))
     except RuntimeError as e:

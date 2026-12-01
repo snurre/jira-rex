@@ -30,7 +30,7 @@ def test_cache_round_trip_and_bad_files():
 def test_the_cache_is_per_query():
     with isolated():
         first = jb.cache_path()
-        jb.PROJECT = "XYZ"
+        jb.use_project({"PROJECT": "XYZ"})
         assert jb.cache_path() != first
 
 
@@ -204,7 +204,7 @@ def test_views_and_board_settings_of_old_boards_leave_their_files():
         jb.save_view(b)
         assert set(jb.read_views()) == {"0123456789ab.json", os.path.basename(b.cache_file)}  # the board file of "gone" is gone
         jb.write_boards_cache({"settings": {"1": {"fetched": 0, "settings": {}}, "2": {"fetched": time.time(), "settings": {}}}})
-        with mock.patch.object(jb, "board_settings", lambda email, board_id: {"NAME": "new"}):
+        with mock.patch.object(jb, "board_settings", lambda email, board_id, done_days="": {"NAME": "new"}):
             jb.cached_board_settings("me@example.com", 3)
         assert set(jb.read_boards_cache()["settings"]) == {"2", "3"}
 

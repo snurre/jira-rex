@@ -19,7 +19,6 @@ def test_parse_columns():
 
 
 def test_columns_group_statuses_hide_done_and_append_unknown():
-    jb.DONE = ["Done"]
     b = board([card("A-1", "Triage"), card("A-2", "In Dev"), card("A-3", "Done"), card("A-4", "Review")])
     assert [(title, len(items)) for title, _, items in b.columns()] == [("Backlog", 1), ("In Dev", 1), ("Review", 1)]
     assert b.order() == ["Backlog", "Triage", "In Dev", "Done"]
@@ -58,9 +57,9 @@ def test_derived_columns_put_to_do_before_in_progress():
 
 def test_jql_defaults_and_rank_order():
     os.environ.pop("JIRA_BOARD_JQL", None)
-    jb.PROJECT = ""
+    jb.use_project({})
     assert jb.jql() == ""
-    jb.PROJECT = "ABC"
+    jb.use_project({"PROJECT": "ABC"})
     assert jb.jql() == "project = ABC AND statusCategory != Done ORDER BY Rank ASC"
     os.environ["JIRA_BOARD_JQL"] = "project = X ORDER BY created"
     assert jb.jql() == "project = X ORDER BY created"
@@ -178,18 +177,17 @@ def test_poll_reports_a_failed_refresh_and_keeps_the_cards():
 
 def test_jql_can_include_recently_finished_issues():
     os.environ.pop("JIRA_BOARD_JQL", None)
-    jb.PROJECT, jb.DONE_DAYS = "ABC", "7"
+    jb.use_project({"PROJECT": "ABC", "DONE_DAYS": "7"})
     try:
         assert jb.jql() == "project = ABC AND (statusCategory != Done OR resolved >= -7d) ORDER BY Rank ASC"
         os.environ["JIRA_BOARD_JQL"] = "project = X"
         assert jb.jql() == "project = X ORDER BY Rank ASC"
     finally:
-        jb.DONE_DAYS = ""
+        jb.use_project({})
         os.environ.pop("JIRA_BOARD_JQL", None)
 
 
 def test_a_done_column_shows_finished_cards_and_the_status_list_has_no_duplicates():
-    jb.DONE = ["Done"]
     layout = [("In Dev", ["In Dev"]), ("Done", ["Done"])]
     b = board([card("A-1", "In Dev"), card("A-2", "Done", category="done")], layout)
     assert [(title, len(items)) for title, _, items in b.columns()] == [("In Dev", 1), ("Done", 1)]
@@ -207,7 +205,6 @@ def test_backlog_query_is_what_the_board_query_leaves_out():
             jb.use_project({"PROJECT": "ABC", "BACKLOG_JQL": "project = ABC AND labels = later"})
             assert jb.backlog_jql() == "project = ABC AND labels = later ORDER BY Rank ASC"
             jb.use_project({})
-            jb.PROJECT = ""
             assert jb.backlog_jql() == ""
         finally:
             jb.use_project({})

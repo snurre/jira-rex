@@ -124,22 +124,15 @@ def read_config(path: str) -> str:
 CONFIG_ERROR = read_config(config_file())
 
 
-PROJECT = REPO = DEFAULT_TYPE = DONE_DAYS = ""
-DONE = ["Done"]
 PROJECTS = [{}]  # one settings dict per project the board can switch between
 CURRENT: int = 0  # index into PROJECTS of the project on show
 
 
 def use_project(cfg: Settings) -> None:
-    """Makes `cfg` (settings by upper-case name) the settings of the project on show."""
-    global PROJECT, DONE, REPO, DEFAULT_TYPE, DONE_DAYS
+    """Makes `cfg` (settings by upper-case name) the settings of the project on show. A board made without settings of its
+    own takes these."""
     ACTIVE.clear()
     ACTIVE.update(cfg)
-    PROJECT = env("PROJECT")
-    DONE = [s.strip() for s in env("DONE", "Done").split(",")]
-    REPO = os.path.expanduser(env("REPO", "~"))
-    DEFAULT_TYPE = env("DEFAULT_TYPE", "Task")
-    DONE_DAYS = env("DONE_DAYS") if env("DONE_DAYS").isdigit() else ""
 
 
 def parse_projects(text: str) -> list[Settings]:
@@ -153,6 +146,69 @@ def parse_projects(text: str) -> list[Settings]:
 
 def project_name(cfg: Settings) -> str:
     return cfg.get("NAME") or cfg.get("PROJECT") or os.environ.get("JIRA_BOARD_PROJECT", "").strip() or "board"
+
+
+class ProjectSettings:
+    """The settings of one project, by upper-case name, and what follows from them: its key, finished statuses, working
+    folder, default ticket type and query. A board keeps its own, so boards of different projects can be open together and
+    a thread can read them while the user switches projects."""
+
+    def __init__(self, cfg: Settings | None = None) -> None:
+        self.cfg: Settings = dict(cfg or {})
+
+    def env(self, name: str, default: str = "") -> str:
+        """An option of this project, else the JIRA_BOARD_* variable of that name, else `default`."""
+        return str(self.cfg.get(name) or "").strip() or os.environ.get(f"JIRA_BOARD_{name}", "").strip() or default
+
+    @property
+    def project(self) -> str:
+        return self.env("PROJECT")
+
+    @property
+    def done(self) -> list[str]:
+        return [s.strip() for s in self.env("DONE", "Done").split(",")]
+
+    @property
+    def repo(self) -> str:
+        return os.path.expanduser(self.env("REPO", "~"))
+
+    @property
+    def default_type(self) -> str:
+        return self.env("DEFAULT_TYPE", "Task")
+
+    @property
+    def done_days(self) -> str:
+        return self.env("DONE_DAYS") if self.env("DONE_DAYS").isdigit() else ""
+
+    @property
+    def name(self) -> str:
+        return project_name(self.cfg)
+
+    def jql(self) -> str:
+        """The query of the board: JIRA_BOARD_JQL, else the project's open issues, with the ones finished in the last
+        `done_days` days. Empty when there is no project and no query."""
+        if self.env("JQL"):
+            query = self.env("JQL")
+        elif self.project and self.done_days:
+            query = f"project = {self.project} AND (statusCategory != Done OR resolved >= -{self.done_days}d)"
+        elif self.project:
+            query = f"project = {self.project} AND statusCategory != Done"
+        else:
+            return ""
+        return query if "order by" in query.lower() else query + " ORDER BY Rank ASC"
+
+    def backlog_jql(self) -> str:
+        """The query of the backlog view: JIRA_BOARD_BACKLOG_JQL, else the project's open issues that the board query leaves
+        out."""
+        if self.env("BACKLOG_JQL"):
+            query = self.env("BACKLOG_JQL")
+        else:
+            board_query = re.split(r"\s+order\s+by\s+", self.jql(), flags=re.IGNORECASE)[0]
+            if not board_query:
+                return ""
+            scope = f"project = {self.project} AND " if self.project else ""
+            query = f"{scope}statusCategory != Done AND NOT ({board_query})"
+        return query if "order by" in query.lower() else query + " ORDER BY Rank ASC"
 
 
 use_project({})
@@ -181,28 +237,13 @@ OPEN_REFRESH = 300  # a board that is shown again refreshes when its data is old
 
 
 def jql() -> str:
-    if env("JQL"):
-        query = env("JQL")
-    elif PROJECT and DONE_DAYS:
-        query = f"project = {PROJECT} AND (statusCategory != Done OR resolved >= -{DONE_DAYS}d)"
-    elif PROJECT:
-        query = f"project = {PROJECT} AND statusCategory != Done"
-    else:
-        return ""
-    return query if "order by" in query.lower() else query + " ORDER BY Rank ASC"
+    """The query of the project on show (see ProjectSettings.jql)."""
+    return ProjectSettings(ACTIVE).jql()
 
 
 def backlog_jql() -> str:
-    """The query of the backlog view: JIRA_BOARD_BACKLOG_JQL, else the project's open issues that the board query leaves out."""
-    if env("BACKLOG_JQL"):
-        query = env("BACKLOG_JQL")
-    else:
-        board_query = re.split(r"\s+order\s+by\s+", jql(), flags=re.IGNORECASE)[0]
-        if not board_query:
-            return ""
-        scope = f"project = {PROJECT} AND " if PROJECT else ""
-        query = f"{scope}statusCategory != Done AND NOT ({board_query})"
-    return query if "order by" in query.lower() else query + " ORDER BY Rank ASC"
+    """The backlog query of the project on show (see ProjectSettings.backlog_jql)."""
+    return ProjectSettings(ACTIVE).backlog_jql()
 
 
 def parse_columns(text: str) -> list[tuple[str, list[str]]]:

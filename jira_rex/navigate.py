@@ -70,7 +70,10 @@ def browse_boards(
     hint = f"to keep this board, add `board = {chosen}` to your projects"
     try:
         settings = actions.wait_for(
-            screen, board, "Loading the board…", lambda: projects.cached_board_settings(board.me or jira.my_email(), chosen)
+            screen,
+            board,
+            "Loading the board…",
+            lambda: projects.cached_board_settings(board.me or jira.my_email(), chosen, board.settings.done_days),
         )
     except (RuntimeError, ValueError, KeyError) as e:
         fallback = projects.settings_without_token(listed, chosen, e)

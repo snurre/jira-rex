@@ -102,7 +102,7 @@ def run_here(board: "workboard.Board", ask: Asker, suspend: Callable[[], Abstrac
     agent, argv = chosen
     with suspend():
         try:
-            subprocess.run(argv, cwd=conf.REPO, check=False)
+            subprocess.run(argv, cwd=board.settings.repo, check=False)
         except OSError as e:
             board.notify(f"Could not start {agent_label(agent)}: {e}")
             return
@@ -135,10 +135,10 @@ def launch_agent(board: "workboard.Board", card: conf.Card, ask: Asker, suspend:
             hidden = True
             agent, argv = chosen
             if in_tab:
-                rexio.rex("run", "--label", label, "-c", conf.REPO, "--", *argv)
+                rexio.rex("run", "--label", label, "-c", board.settings.repo, "--", *argv)
                 board.notify(f"Started {agent_label(agent)} in a tab, {label}")
                 return
-            target = json.loads(rexio.rex("new", label, "-c", conf.REPO, "--window", agent_label(agent), "--json", "--", *argv))[
+            target = json.loads(rexio.rex("new", label, "-c", board.settings.repo, "--window", agent_label(agent), "--json", "--", *argv))[
                 "session_id"
             ]
             board.notify(f"Started {agent_label(agent)} in session {label}")

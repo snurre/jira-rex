@@ -65,9 +65,10 @@ def test_outside_rex_the_agent_runs_in_the_boards_terminal_and_the_board_comes_b
         mock.patch.dict(os.environ, {"JIRA_BOARD_AGENT": "claude", "REX_BLOCK": ""}),
     ):
         b = board([])
+        b.settings = jb.ProjectSettings({"REPO": "/code/web"})  # the board's own project, not the one on show
         jb.start_agent(mock.MagicMock(), b, card("A-1", "In Dev"))
         argv, kwargs = runs[0]
-        assert argv[0] == "claude" and argv[-1].endswith("Additional instructions: add tests") and kwargs["cwd"] == jb.REPO
+        assert argv[0] == "claude" and argv[-1].endswith("Additional instructions: add tests") and kwargs["cwd"] == "/code/web"
         assert b.msg == "Claude Code ended"
         jb.start_agent(mock.MagicMock(), b, card("A-1", "In Dev"))
         assert b.msg.startswith("Could not start Claude Code")

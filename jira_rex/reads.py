@@ -374,19 +374,20 @@ def load_boards() -> list[dict[str, Any]]:
     return jira.either(with_acli, with_rest)
 
 
-def board_jql(kind: str, filter_id: str | int, sub_query: str = "") -> str:
+def board_jql(kind: str, filter_id: str | int, sub_query: str = "", done_days: str = "") -> str:
     """What a board shows: its filter and the board's extra query (`sub_query`, which a Kanban board can have), limited to
     the open sprint on a scrum board, and what finished recently."""
     current = "sprint in openSprints()" if kind == "scrum" else "statusCategory != Done"
     scope = f"filter = {filter_id}" + (f" AND ({sub_query})" if sub_query else "")
-    return f"{scope} AND ({current} OR (statusCategory = Done AND resolved >= -{conf.DONE_DAYS or 7}d))"
+    return f"{scope} AND ({current} OR (statusCategory = Done AND resolved >= -{done_days or 7}d))"
 
 
-def board_settings(email: str, board_id: str) -> conf.Settings:
-    """Settings for a project that shows one Jira board: its name, columns, query and project key. Needs the API token."""
+def board_settings(email: str, board_id: str, done_days: str = "") -> conf.Settings:
+    """Settings for a project that shows one Jira board: its name, columns, query and project key. The query also loads what
+    finished in the last `done_days` days (7 by default). Needs the API token."""
     info, config = jira.get_all(email, [f"/rest/agile/1.0/board/{board_id}", f"/rest/agile/1.0/board/{board_id}/configuration"])
     sub_query = (config.get("subQuery") or {}).get("query") or ""
-    settings = {"NAME": info["name"], "BOARD": str(board_id), "JQL": board_jql(info["type"], config["filter"]["id"], sub_query)}
+    settings = {"NAME": info["name"], "BOARD": str(board_id), "JQL": board_jql(info["type"], config["filter"]["id"], sub_query, done_days)}
     key = (info.get("location") or {}).get("projectKey")
     return {**settings, "PROJECT": key} if key else settings
 

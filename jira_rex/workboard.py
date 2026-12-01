@@ -111,20 +111,26 @@ class TerminalView:
 
 
 class Board:
-    def __init__(self, me: str = "", columns: list[tuple[str, list[str]]] | None = None, backlog: bool = False) -> None:
+    def __init__(
+        self,
+        me: str = "",
+        columns: list[tuple[str, list[str]]] | None = None,
+        backlog: bool = False,
+        settings: conf.ProjectSettings | None = None,
+    ) -> None:
         self.cards = []
         self.flat = backlog
         self.sibling = None
         self.me = me
         self.layout = columns
-        self.cfg = dict(conf.ACTIVE)
-        self.name = conf.project_name(self.cfg) + (" backlog" if backlog else "")
-        self.query = conf.backlog_jql() if backlog else conf.jql()
-        self.backlog_id = conf.env("BOARD") if backlog and not conf.env("BACKLOG_JQL") else ""
+        self.settings = settings or conf.ProjectSettings(conf.ACTIVE)  # this board's project, whatever other boards are open
+        self.name = self.settings.name + (" backlog" if backlog else "")
+        self.query = self.settings.backlog_jql() if backlog else self.settings.jql()
+        self.backlog_id = self.settings.env("BOARD") if backlog and not self.settings.env("BACKLOG_JQL") else ""
         self.cache_file = cache.cache_path(self.query + (f"#board{self.backlog_id}" if self.backlog_id else ""))
-        self.own_columns = backlog or bool(conf.env("COLUMNS"))
-        self.board_id = "" if backlog else conf.env("BOARD")
-        self.project = conf.PROJECT
+        self.own_columns = backlog or bool(self.settings.env("COLUMNS"))
+        self.board_id = "" if backlog else self.settings.env("BOARD")
+        self.project = self.settings.project
         self.project_info = {}  # `acli jira project view`, for the ticket types `N` offers
         self.marked = set()  # keys marked with `x`; actions then change all of them
         self.changed = set()  # keys a refresh changed, shown with a dot until you select the card
@@ -474,7 +480,7 @@ class Board:
     def order(self) -> list[str]:
         """Every status in board order, finished ones last. The backlog uses the order of the board it belongs to."""
         layout = [*((self.sibling.layout if self.sibling else None) or []), *(self.layout or [])]
-        return list(dict.fromkeys([s for _, statuses in layout for s in statuses] + conf.DONE))
+        return list(dict.fromkeys([s for _, statuses in layout for s in statuses] + self.settings.done))
 
     def columns(self) -> list[Column]:
         if self.flat:
@@ -487,7 +493,7 @@ class Board:
         for card in (c for c in self.cards if self.matches(c)):
             col = by_status.get(card["status"])
             if col is None:
-                if card["status"] in conf.DONE:
+                if card["status"] in self.settings.done:
                     continue
                 col = Column(card["status"], [card["status"]], [])
                 cols.append(col)

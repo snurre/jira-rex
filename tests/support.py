@@ -104,13 +104,14 @@ def board(cards, layout=LAYOUT):
 @contextlib.contextmanager
 def isolated(**patched):
     """A private cache directory, no column settings in the environment, and patched module attributes."""
+    project = patched.pop("PROJECT", "ABC")  # the project on show, which the boards made inside take their settings from
     saved = {name: getattr(jb, name) for name in patched}
     active = dict(jb.ACTIVE)  # show_project and use_project change the settings of the project on show
     with tempfile.TemporaryDirectory() as directory:
         os.environ["XDG_CACHE_HOME"] = os.environ["XDG_CONFIG_HOME"] = directory
         for name in ("JIRA_BOARD_COLUMNS", "JIRA_BOARD_BOARD", "JIRA_BOARD_EMAIL", "JIRA_BOARD_AUTH"):
             os.environ.pop(name, None)
-        jb.PROJECT = "ABC"
+        jb.use_project({**active, "PROJECT": project})
         for name, value in patched.items():
             setattr(jb, name, value)
         try:

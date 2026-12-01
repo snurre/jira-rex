@@ -178,7 +178,7 @@ def test_move_to_sprint_posts_to_the_sprint_or_the_backlog():
         ("POST", "/rest/agile/1.0/backlog/issue"): {},
     }
     b = board([{**card("A-1", "To Do"), "group": "Backlog"}])
-    b.cfg = {"BOARD": "7"}
+    b.settings = jb.ProjectSettings({"PROJECT": "A", "BOARD": "7"})
     with (
         mock.patch.object(jb, "rest", fake_rest(answers, calls)),
         mock.patch.object(jb, "draw", lambda s, b: None),
@@ -190,7 +190,7 @@ def test_move_to_sprint_posts_to_the_sprint_or_the_backlog():
         with mock.patch.object(jb, "pick", lambda s, t, options: "backlog"):
             jb.move_to_sprint(None, b, [b.cards[0]])
         assert calls[-1][1] == "/rest/agile/1.0/backlog/issue" and b.cards[0]["group"] == "Backlog"
-    b.cfg = {}
+    b.settings = jb.ProjectSettings({})
     with isolated():
         os.environ.pop("JIRA_BOARD_BOARD", None)
         jb.move_to_sprint(None, b, [b.cards[0]])
@@ -417,7 +417,7 @@ def test_new_tickets_take_every_field_from_the_menu():
     }
     with isolated(PROJECT="A"):
         b = board([card("A-1", "In Dev")])
-        b.cfg = {"BOARD": "7"}
+        b.settings = jb.ProjectSettings({"PROJECT": "A", "BOARD": "7"})
         b.priorities = ["High", "Low"]
         with (
             mock.patch.object(jb, "acli", fake_acli),
