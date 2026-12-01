@@ -6,6 +6,8 @@ Run it on a pane that shows scripts/demo.py, so the picture has made-up tickets 
 (FiraCode Nerd Font by default; set JIRA_REX_FONT to use another). JIRA_REX_THEME=light draws it in light colours.
 """
 
+import base64
+import glob
 import os
 import re
 import subprocess
@@ -24,6 +26,7 @@ THEMES = {  # Catppuccin Mocha and Latte: (background, foreground, the 16 termin
         "#6c6f85", "#d20f39", "#40a02b", "#df8e1d", "#1e66f5", "#ea76cb", "#179299", "#bcc0cc",
     ]),
 }  # fmt: skip
+CELL_WIDTH, CELL_HEIGHT = 9.05, 19.8  # pixels of one terminal cell at the font size of page()
 BACKGROUND, FOREGROUND, BASE = THEMES[os.environ.get("JIRA_REX_THEME", "dark")]
 
 
@@ -51,13 +54,35 @@ def restyle(html: str) -> str:
     return re.sub(r'style="([^"]*)"', swap, html)
 
 
-def page(capture: str) -> str:
+def avatars(text: list[str]) -> str:
+    """An <img> for each person's avatar in the demo, over the three blank cells that the board leaves before a name. The
+    capture holds no images, so they are drawn here, from the faces that scripts/demo.py saved."""
+    folders = glob.glob(os.path.join(tempfile.gettempdir(), "jira-rex-demo-*", "faces"))
+    if not folders:
+        return ""
+    folder = max(folders, key=os.path.getmtime)
+    tags = ""
+    for name in sorted(f[:-4] for f in os.listdir(folder)):
+        with open(os.path.join(folder, f"{name}.png"), "rb") as f:
+            source = "data:image/png;base64," + base64.b64encode(f.read()).decode()
+        for row, line in enumerate(text):
+            for found in re.finditer(re.escape(name[:4]), line):  # a name behind a window shows only its start
+                column, shown = found.start(), line[found.start() :]
+                if column >= 3 and line[column - 3 : column] == "   " and name.startswith(shown[: len(name)].rstrip(" │")):
+                    tags += (
+                        f'<img src="{source}" style="position:absolute;left:{22 + (column - 3) * CELL_WIDTH}px;'
+                        f'top:{18 + row * CELL_HEIGHT}px;width:{2 * CELL_WIDTH}px;height:{CELL_HEIGHT}px">'
+                    )
+    return tags
+
+
+def page(capture: str, text: list[str]) -> str:
     variables = "".join(f"--vt-palette-{n}: {colour};" for n, colour in enumerate(palette()))
     return f"""<!doctype html><meta charset="utf-8"><style>
 :root {{ {variables} }}
 body {{ margin: 0; padding: 18px 22px; background: {BACKGROUND}; color: {FOREGROUND}; display: inline-block; }}
 body > div {{ font-family: "{FONT}", monospace !important; font-size: 15px; line-height: 1.32; }}
-</style>{restyle(capture)}"""
+</style>{restyle(capture)}{avatars(text)}"""
 
 
 def main(session: str, out: str) -> None:
@@ -65,8 +90,8 @@ def main(session: str, out: str) -> None:
     text = subprocess.run(["rex", "capture", "-s", session], capture_output=True, text=True, check=True).stdout.rstrip("\n").split("\n")
     rows, columns = len(text), max(len(line.rstrip()) for line in text)
     with tempfile.NamedTemporaryFile("w", suffix=".html", delete=False) as f:
-        f.write(page(capture))
-    width, height = int(columns * 9.05) + 44, int(rows * 19.8) + 36
+        f.write(page(capture, text))
+    width, height = int(columns * CELL_WIDTH) + 44, int(rows * CELL_HEIGHT) + 36
     subprocess.run(
         [CHROME, "--headless=new", "--hide-scrollbars", "--force-device-scale-factor=2", f"--window-size={width},{height}",
          f"--screenshot={os.path.abspath(out)}", f"file://{f.name}"],

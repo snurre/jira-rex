@@ -31,11 +31,16 @@ os.makedirs(os.path.join(CACHE, "jira-rex"), exist_ok=True)
 with open(os.path.join(CACHE, "jira-rex", "last-project"), "w") as f:  # start on the board, not on the welcome list
     json.dump({"name": "SHOP", "settings": {"PROJECT": "SHOP"}, "backlog": False}, f)
 
-from jira_rex import jira, mainloop, reads, system, webpreviews  # noqa: E402
+from jira_rex import images, jira, mainloop, reads, system, webpreviews  # noqa: E402
 
 PEOPLE = {name: {"accountId": f"demo-{n}", "displayName": name} for n, name in enumerate(["Ada Lovelace", "Alan Turing", "Grace Hopper"])}
 ME = {**PEOPLE["Ada Lovelace"], "emailAddress": "ada@example.com"}
 EPICS = {"SHOP-1": "New checkout", "SHOP-2": "Faster search"}
+FACES = {
+    "Ada Lovelace": ((203, 166, 247), (245, 194, 231)),
+    "Alan Turing": ((137, 180, 250), (148, 226, 213)),
+    "Grace Hopper": ((250, 179, 135), (249, 226, 175)),
+}
 CATEGORY = {"To Do": "new", "In Progress": "indeterminate", "In Review": "indeterminate", "Done": "done"}
 
 TICKETS = [
@@ -82,6 +87,30 @@ def fake_fetch_all(me: str, query: str, *args: object, **kwargs: object) -> dict
         "limits": {},
         "sprints": [{"name": "Sprint 14", "end": end, "goal": "Pay with Apple Pay"}],
     }
+
+
+def draw_face(background: tuple[int, int, int], skin: tuple[int, int, int], size: int = 64) -> bytes:
+    """A round avatar, 64 pixels wide: a head and shoulders on a coloured background, as RGBA bytes."""
+    pixels = bytearray()
+    for y in range(size):
+        for x in range(size):
+            dx, dy = x + 0.5 - size / 2, y + 0.5 - size / 2
+            head = dx * dx + (dy + size * 0.12) ** 2 < (size * 0.2) ** 2
+            shoulders = (dx / (size * 0.38)) ** 2 + ((dy - size * 0.5) / (size * 0.3)) ** 2 < 1
+            pixels += bytes((*(skin if head or shoulders else background), 255))
+    return bytes(pixels)
+
+
+def save_avatars() -> None:
+    """Writes a made-up avatar for each person into the cache, so the board shows them without any download."""
+    faces = os.path.join(CACHE, "faces")  # a copy by name, for scripts/screenshot.py, which draws the avatars itself
+    for folder in (os.path.dirname(images.avatar_path("x")), faces):
+        os.makedirs(folder, exist_ok=True)
+    for name, (background, skin) in FACES.items():
+        png = images.png_bytes(64, 64, images.round_image(64, 64, draw_face(background, skin)))
+        for path in (images.avatar_file(PEOPLE[name]), os.path.join(faces, f"{name}.png")):
+            with open(path, "wb") as f:
+                f.write(png)
 
 
 PAGE = "https://example.atlassian.net/wiki/spaces/SHOP/pages/1001/Checkout"
@@ -172,4 +201,5 @@ system.installed = lambda tool: True  # the demo needs no acli, gh or login
 webpreviews.load_pull = fake_pull
 webpreviews.load_page = fake_page
 
+save_avatars()
 mainloop.main()
