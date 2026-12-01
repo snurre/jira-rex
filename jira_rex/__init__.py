@@ -7,7 +7,7 @@ system.py).
 Keys: lowercase keys leave Jira unchanged, uppercase keys change it.
   arrows or h/j/k/l select, enter/space details, g go to a ticket by key, / search, f filter, s swimlanes, b backlog,
   p go to a project, board or view, Tab/Shift-Tab project, x mark a card, y copy menu, u copy URL, o open in the browser,
-  v the ticket in a pane to the right with the board hidden (Rex), i agent session,
+  v the ticket in a pane to the right with the board hidden (Rex), i agent session (with the ticket in a pane beside it in Rex),
   c code review agent on an open pull request, r refresh, z hide or show the "unassigned" line,
   ? list keys, q hide the board in Rex (quit without it), Q quit, Esc clears marks, then the search, then hides the board in Rex.
   H/L or Shift-Left/Right move to the previous/next status, J/K or Shift-Down/Up re-rank, M move to any status,

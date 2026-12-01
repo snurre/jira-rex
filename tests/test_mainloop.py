@@ -151,11 +151,11 @@ def test_view_mode_shows_one_ticket_without_the_board_lock_and_refuses_a_bad_key
         with (
             mock.patch.object(jb.curses, "wrapper", lambda func, *args: shown.append((func.__name__, args))),
             mock.patch.object(jb, "take_board_lock", side_effect=AssertionError("view takes no lock")),
-            mock.patch.object(jb, "kitty_supported", lambda: False),
+            mock.patch.object(jb, "kitty_supported", lambda: True),
             mock.patch.object(jb.os, "write", lambda *a: 0),
         ):
             jb.main()
-        assert shown == [("run_details", ("AB-1",))]
+        assert shown == [("run_details", ("AB-1",))] and not jb.KITTY  # no avatars in the pane
         with mock.patch.object(sys, "argv", ["jira-rex", "view", "../x"]):
             try:
                 jb.main()

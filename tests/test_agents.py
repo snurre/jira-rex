@@ -44,6 +44,38 @@ def test_start_agent_asks_for_instructions_only_for_a_new_session():
         assert "--window" in new and new[new.index("--window") + 1] == "Claude Code"
 
 
+def test_a_new_agent_session_gets_the_ticket_in_a_pane_beside_the_agent():
+    calls = []
+    created = {"session_id": "s2", "initial_windows": [{"block_ids": ["agent-block"]}]}
+
+    def fake_rex(*args):
+        calls.append(args)
+        if args[0] == "ls":
+            return json.dumps({"sessions": []})
+        if args[0] == "new":
+            return json.dumps(created)
+        if args[0] == "split":
+            raise RuntimeError("no room")
+        return json.dumps({"clients": []})
+
+    env = {"JIRA_BOARD_AGENT": "claude", "REX_BLOCK": "board-block", "JIRA_BOARD_REPO": "/work"}
+    with (
+        isolated(),
+        mock.patch.object(jb, "rex", fake_rex),
+        mock.patch.object(jb, "ask", lambda *a, **k: ""),
+        mock.patch.dict(os.environ, env),
+    ):
+        b = board([])
+        jb.start_agent(None, b, card("A-2", "In Dev"))
+        split = next(c for c in calls if c[0] == "split")
+        assert split[:5] == ("split", "-b", "agent-block", "--focus=false", "--") and split[-2:] == ("view", "A-2")
+        assert "could not open the ticket in a pane: no room" in b.msg
+        calls.clear()
+        created.pop("initial_windows")
+        jb.start_agent(None, b, card("A-3", "In Dev"))
+        assert not any(c[0] == "split" for c in calls)
+
+
 def test_outside_rex_the_agent_runs_in_the_boards_terminal_and_the_board_comes_back():
     runs = []
 

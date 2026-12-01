@@ -360,7 +360,7 @@ def main() -> None:
                 except (EOFError, KeyboardInterrupt, RuntimeError, KeyError, ValueError):
                     pass
             sys.exit(0)
-        images.KITTY = images.kitty_supported()
+        images.KITTY = not viewed and images.kitty_supported()  # a pane can lose its images when the focus moves to another pane
         projects.AVATAR_FETCHER = images.fetch_avatar if images.KITTY else None
         term.SYNC = os.isatty(1)
         workboard.TICK_HOOKS[:] = [] if viewed else [rexio.on_tick]

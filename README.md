@@ -124,7 +124,7 @@ There is one rule for the keys: **lowercase keys never change Jira, and uppercas
 | `H` `L` | Move the ticket to the previous or next status |
 | `A` `C` `N` | Assign, comment, create a ticket |
 | `!` | Flag a ticket as an impediment, or remove the flag. A red `⚑` shows on flagged tickets. Needs the API token. |
-| `i` | Start a coding agent on the ticket |
+| `i` | Start a coding agent on the ticket. In Rex, a new session also shows the ticket details in a pane to the right of the agent, as `v` does. The focus stays on the agent. |
 | `c` | Start a Claude Code session that runs `/code-review <pull request link>` in the local clone of the pull request's repository (see `repos`), when the ticket has an open pull request. The session is named after the ticket and `-review`. Needs the API token. |
 | `q` or `Esc` | Hide the board. It keeps running, so it opens again at once, as it was. `Esc` first clears the marks and then the search. Without Rex, `q` quits, and `Esc` does nothing more. |
 | `Q` | Quit the board |

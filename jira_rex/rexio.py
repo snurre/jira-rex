@@ -94,6 +94,13 @@ def block_beside_board(board_block: str) -> str:
     raise RuntimeError("no block to place the pane beside")
 
 
+def split_view(anchor: str, ticket_key: str) -> None:
+    """Splits a pane to the right of block `anchor` that shows the details of `ticket_key` with the board's settings, and
+    leaves the focus where it is. Raises RuntimeError when Rex cannot."""
+    settings = [f"{name}={value}" for name, value in os.environ.items() if name == "PATH" or name.startswith("JIRA_BOARD_")]
+    rex("split", "-b", anchor, "--focus=false", "--", "env", *settings, sys.executable, os.path.dirname(__file__), "view", ticket_key)
+
+
 def open_in_pane(ticket_key: str) -> None:
     """Hides the board and shows the details of `ticket_key` in a new pane to the right of the block that was active before the
     board came up, and leaves the focus on that block. The pane runs the `view` mode of this program with the board's settings,
@@ -101,10 +108,8 @@ def open_in_pane(ticket_key: str) -> None:
     when Rex cannot."""
     board_block = os.environ["REX_BLOCK"]
     hide_board()
-    settings = [f"{name}={value}" for name, value in os.environ.items() if name == "PATH" or name.startswith("JIRA_BOARD_")]
     try:
-        anchor = block_beside_board(board_block)
-        rex("split", "-b", anchor, "--focus=false", "--", "env", *settings, sys.executable, os.path.dirname(__file__), "view", ticket_key)
+        split_view(block_beside_board(board_block), ticket_key)
     except (RuntimeError, ValueError, KeyError):
         with contextlib.suppress(RuntimeError):
             rex("do", "jira_open")
@@ -284,7 +289,8 @@ def start_agent_look(board: "workboard.Board", now: float) -> None:
 
 def launch_agent(board: "workboard.Board", card: conf.Card, ask: launch.Asker, suffix: str = "", repo: str | None = None) -> None:
     """Switches to the agent session of the ticket: a Rex session or tab named after it, or one that runs an agent named
-    after it (see agent_places). Starts a session (or, with agent_layout "tab", a tab) named after the ticket first when there
+    after it (see agent_places). A new session also shows the ticket's details in a pane to the right of the agent, as `v`
+    does, with the focus on the agent. Starts a session (or, with agent_layout "tab", a tab) named after the ticket first when there
     is none, with what `ask` returns (see launch.Asker).
 
     With a `suffix`, such as "-review", it is another session of the ticket: it is the one whose label is the key and the
@@ -311,10 +317,16 @@ def launch_agent(board: "workboard.Board", card: conf.Card, ask: launch.Asker, s
                 rex("run", "--label", label, "-c", repo or board.settings.repo, "--", *argv)
                 board.notify(f"Started {launch.agent_label(agent)} in a tab, {label}")
                 return
-            target = json.loads(
+            created = json.loads(
                 rex("new", label, "-c", repo or board.settings.repo, "--window", launch.agent_label(agent), "--json", "--", *argv)
-            )["session_id"]
+            )
+            target = created["session_id"]
             board.notify(f"Started {launch.agent_label(agent)} in session {label}")
+            for agent_block in (created.get("initial_windows") or [{}])[0].get("block_ids", [])[:1]:
+                try:
+                    split_view(agent_block, card["key"])
+                except RuntimeError as e:
+                    board.notify(f"Started {launch.agent_label(agent)} in session {label}, but could not open the ticket in a pane: {e}")
         else:
             hide_board()
             hidden = True
