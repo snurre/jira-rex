@@ -22,6 +22,24 @@ def details_with(keys, b, issue, extra=()):
         jb.show_details(s, b, issue["key"])
 
 
+def test_a_filling_details_view_draws_no_board_and_takes_the_whole_screen():
+    b = board([card("A-1", "In Dev")])
+    sizes, drawn = [], []
+    with mock.patch.object(jb, "curses", mock.MagicMock()), mock.patch.object(jb, "acli", lambda *a: json.dumps(ISSUE)):
+        for fill in (False, True):
+            drawn.clear()
+            s = screen()
+            s.getch.side_effect = [ord("q")]
+            with (
+                mock.patch.object(jb, "popup", lambda h, w, ph, pw, y0, x0: sizes.append((ph, pw, y0, x0)) or mock.MagicMock()),
+                mock.patch.object(jb, "draw", lambda *a, **k: drawn.append(1)),
+            ):
+                jb.show_details(s, b, "A-1", fill=fill)
+            assert bool(drawn) is not fill
+    h, w = s.getmaxyx()
+    assert sizes[-1] == (h, w, 0, 0) and sizes[0] != sizes[-1]
+
+
 def test_detail_lines_show_fields_description_subtasks_links_and_comments():
     jb.ICONS = "ascii"
     lines = jb.detail_lines(ISSUE, 60)
@@ -653,13 +671,13 @@ def test_enter_and_a_double_click_open_the_details_and_o_opens_the_browser():
         mock.patch.object(jb, "site", lambda: "https://acme"),
         mock.patch.object(jb, "open_page", lambda url: opened.append(url) or True),
     ):
-        for key in (10, ord("v"), ord(" ")):
+        for key in (10, ord(" ")):
             jb.handle_key(None, b, {}, key)
         jb.handle_key(None, b, {}, ord("o"))
         b.view.hits = [(0, 20, 4, 9, 1, 0)]
         jb.mouse(None, b, "press", 5, 5)
         jb.mouse(None, b, "press", 5, 5)  # the second press within DOUBLE_CLICK
-    assert shown == ["A-1", "A-1", "A-1", "A-1"] and opened == ["https://acme/browse/A-1"]
+    assert shown == ["A-1", "A-1", "A-1"] and opened == ["https://acme/browse/A-1"]
 
 
 def test_selected_text_spans_lines_in_either_direction():

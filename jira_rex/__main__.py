@@ -3,7 +3,7 @@
 # requires-python = ">=3.11"
 # dependencies = ["windows-curses>=2.4.2; sys_platform == 'win32'"]  # Windows Python has no curses
 # ///
-"""Starts jira-rex: `uv run --script jira_rex/__main__.py [login | my-tickets | clear-cache]`, or `python -m jira_rex`."""
+"""Starts jira-rex: `uv run --script jira_rex/__main__.py [login | my-tickets | clear-cache | view KEY]`, or `python -m jira_rex`."""
 
 import os
 import sys

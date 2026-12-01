@@ -4,7 +4,7 @@ keys that change it in Jira."""
 import curses
 from collections.abc import Callable
 
-from . import actions, agents, changes, conf, jira, keymap, popups, ticket, workboard
+from . import actions, agents, changes, conf, jira, keymap, popups, rexio, ticket, workboard
 
 TicketHandler = Callable[[curses.window, "workboard.Board", conf.Card, list[conf.Card], int], None]
 
@@ -75,11 +75,23 @@ def on_review(screen: curses.window, board: "workboard.Board", card: conf.Card, 
     agents.start_review(screen, board, card, pulls[0])
 
 
+def on_pane(screen: curses.window, board: "workboard.Board", card: conf.Card, many: list[conf.Card], keypress: int) -> None:
+    """`v`: hides the board and shows the ticket in a pane to the right. It needs Rex."""
+    if not rexio.in_rex():
+        board.msg = "Showing a ticket in a pane needs Rex"
+        return
+    try:
+        rexio.open_in_pane(card["key"])
+    except (RuntimeError, ValueError, KeyError) as e:
+        board.msg = f"Could not open {card['key']} in a pane: {e}"
+
+
 TICKET_HANDLERS: dict[str, TicketHandler] = {
     "review_pr": on_review,
     "copy_menu": lambda screen, board, card, many, keypress: actions.copy_menu(screen, board, card),
     "copy_url": lambda screen, board, card, many, keypress: actions.copy(board, jira.ticket_url(card["key"])),
     "open_in_browser": lambda screen, board, card, many, keypress: actions.open_url(board, jira.ticket_url(card["key"])),
+    "open_in_pane": on_pane,
     "start_agent": lambda screen, board, card, many, keypress: agents.start_agent(screen, board, card),
     "step_status": on_step_status,
     "move_status": on_move_status,

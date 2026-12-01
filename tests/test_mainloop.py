@@ -1,6 +1,8 @@
 """The main loop: mouse reports, keys, idle work and crashes."""
 
+import json
 import os
+import sys
 from unittest import mock
 
 from support import agent, board, isolated, jb, keys_board, run, screen
@@ -84,6 +86,81 @@ def test_without_rex_esc_keeps_the_board_open_and_a_failed_hide_says_why():
         mock.patch.dict(os.environ, {"REX_BLOCK": "board-block"}),
     ):
         assert jb.handle_key(None, b, {}, ord("q")) is b and "Could not hide the board: no action jira_hide" in b.msg
+
+
+def inspected(focused):
+    """What `rex session inspect` says about a window with the board and a shell, when `focused` has focus."""
+    window = {"focused_block_id": focused, "layers": [{"blocks": [{"block_id": "shell-block"}]}, {"blocks": [{"block_id": "board-block"}]}]}
+    return json.dumps({"windows": [{"focused_block_id": "elsewhere", "layers": [{"blocks": [{"block_id": "other"}]}]}, window]})
+
+
+def test_v_hides_the_board_and_splits_a_pane_to_the_right_of_the_block_that_was_active_before():
+    calls = []
+
+    def fake_rex(*args):
+        calls.append(args)
+        return inspected("shell-block") if args[0] == "session" else ""
+
+    b = keys_board()
+    env = {"REX_BLOCK": "board-block", "JIRA_BOARD_REPO": "/work", "HOME": "/home/me"}
+    with (
+        mock.patch.object(jb, "rex", fake_rex),
+        mock.patch.object(jb, "show_details", lambda *a: calls.append(("details",))),
+        mock.patch.dict(os.environ, env),
+    ):
+        jb.handle_key(None, b, {}, ord("v"))
+    assert [c[0] for c in calls] == ["do", "session", "split"] and calls[0] == ("do", "jira_hide")
+    split = calls[2]
+    assert split[:5] == ("split", "-b", "shell-block", "--focus=false", "--") and split[5] == "env" and "JIRA_BOARD_REPO=/work" in split
+    assert not any(arg.startswith("HOME=") for arg in split)
+    assert split[-2:] == ("view", "A-1") and split[-3].endswith("jira_rex")
+
+
+def test_the_pane_waits_until_the_board_has_hidden_and_gives_up_when_it_never_does():
+    answers = [inspected("board-block"), inspected("board-block"), inspected("shell-block")]
+    with mock.patch.object(jb, "rex", lambda *args: answers.pop(0)), mock.patch.object(jb.time, "sleep", lambda seconds: None):
+        assert jb.block_beside_board("board-block") == "shell-block" and answers == []
+    with mock.patch.object(jb, "rex", lambda *args: inspected("board-block")), mock.patch.object(jb.time, "sleep", lambda seconds: None):
+        try:
+            jb.block_beside_board("board-block")
+        except RuntimeError as e:
+            assert "no block" in str(e)
+
+
+def test_v_says_it_needs_rex_and_shows_the_board_again_when_the_pane_cannot_start():
+    b = keys_board()
+    jb.handle_key(None, b, {}, ord("v"))
+    assert b.msg == "Showing a ticket in a pane needs Rex"
+    calls = []
+
+    def fake_rex(*args):
+        calls.append(args)
+        if args[0] == "split":
+            raise RuntimeError("no block")
+        return inspected("shell-block") if args[0] == "session" else ""
+
+    with mock.patch.object(jb, "rex", fake_rex), mock.patch.dict(os.environ, {"REX_BLOCK": "board-block"}):
+        jb.handle_key(None, b, {}, ord("v"))
+    assert [c[:2] for c in calls] == [("do", "jira_hide"), ("session", "inspect"), ("split", "-b"), ("do", "jira_open")]
+    assert "no block" in b.msg
+
+
+def test_view_mode_shows_one_ticket_without_the_board_lock_and_refuses_a_bad_key():
+    shown = []
+    with isolated(), mock.patch.object(sys, "argv", ["jira-rex", "view", "AB-1"]):
+        with (
+            mock.patch.object(jb.curses, "wrapper", lambda func, *args: shown.append((func.__name__, args))),
+            mock.patch.object(jb, "take_board_lock", side_effect=AssertionError("view takes no lock")),
+            mock.patch.object(jb, "kitty_supported", lambda: False),
+            mock.patch.object(jb.os, "write", lambda *a: 0),
+        ):
+            jb.main()
+        assert shown == [("run_details", ("AB-1",))]
+        with mock.patch.object(sys, "argv", ["jira-rex", "view", "../x"]):
+            try:
+                jb.main()
+            except SystemExit as e:
+                assert e.code == 1
 
 
 def test_the_bottom_line_names_the_key_that_hides_in_rex_and_the_one_that_quits():

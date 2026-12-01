@@ -6,6 +6,8 @@ import json
 import os
 import re
 import shutil
+import sys
+import time
 from collections.abc import Iterable
 from typing import TYPE_CHECKING, Any
 
@@ -76,6 +78,37 @@ def hide_board() -> None:
     """Hides the board's floating window through the plugin's jira_hide action. The board keeps running, so it opens again
     at once, as it was. Raises RuntimeError when Rex cannot."""
     rex("do", "jira_hide")
+
+
+def block_beside_board(board_block: str) -> str:
+    """The block that has focus in the board's window once the board is hidden: the one that was active before the board came up.
+    Waits up to two seconds, because the plugin hides the board a moment after `rex do jira_hide` returns, and until then the
+    board itself has focus. Raises RuntimeError when no block takes the focus."""
+    for _ in range(20):
+        for window in json.loads(rex("session", "inspect", board_block, "--json"))["windows"]:
+            if any(block["block_id"] == board_block for layer in window["layers"] for block in layer["blocks"]):
+                focused = window.get("focused_block_id")
+                if focused and focused != board_block:
+                    return str(focused)
+        time.sleep(0.1)
+    raise RuntimeError("no block to place the pane beside")
+
+
+def open_in_pane(ticket_key: str) -> None:
+    """Hides the board and shows the details of `ticket_key` in a new pane to the right of the block that was active before the
+    board came up, and leaves the focus on that block. The pane runs the `view` mode of this program with the board's settings,
+    and closes when the view does. Shows the board again when the pane cannot start. Raises RuntimeError, ValueError or KeyError
+    when Rex cannot."""
+    board_block = os.environ["REX_BLOCK"]
+    hide_board()
+    settings = [f"{name}={value}" for name, value in os.environ.items() if name == "PATH" or name.startswith("JIRA_BOARD_")]
+    try:
+        anchor = block_beside_board(board_block)
+        rex("split", "-b", anchor, "--focus=false", "--", "env", *settings, sys.executable, os.path.dirname(__file__), "view", ticket_key)
+    except (RuntimeError, ValueError, KeyError):
+        with contextlib.suppress(RuntimeError):
+            rex("do", "jira_open")
+        raise
 
 
 def select_session(session_id: str) -> None:

@@ -39,6 +39,7 @@ COMMANDS = [
     Command("copy_menu", ticket=True),
     Command("copy_url", ticket=True),
     Command("open_in_browser", ticket=True),
+    Command("open_in_pane", ticket=True),
     Command("start_agent", ticket=True),
     Command("review_pr", ticket=True),
     Command(

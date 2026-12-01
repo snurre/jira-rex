@@ -116,6 +116,7 @@ There is one rule for the keys: **lowercase keys never change Jira, and uppercas
 | --- | --- |
 | Arrow keys or `h` `j` `k` `l` | Select a card |
 | `Enter` | Open the ticket details |
+| `v` | Hide the board and show the ticket details in a new pane to the right of the pane you were in. The focus stays on the pane you were in. `q` closes the pane. Needs Rex. |
 | `g` | Go to a ticket by its key, such as `ABC-123`. A bare number uses the project on show. |
 | `/` and `f` | Search and filter |
 | `p` | Go to another project, board or saved filter |

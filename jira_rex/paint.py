@@ -17,7 +17,7 @@ def visible_columns(total: int, width: int, wanted: int) -> int:
     return max(1, min(total, wanted or fit, fit))
 
 
-HELP = " ? keys · v details · g key · / search · f filter · s lanes · b backlog · i agent · M move · A assign · C comment · N new"
+HELP = " ? keys · v pane · g key · / search · f filter · s lanes · b backlog · i agent · M move · A assign · C comment · N new"
 
 
 def summary_lines(card: conf.Card, width: int) -> list[str]:

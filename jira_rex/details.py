@@ -240,7 +240,7 @@ def details_tip(board: "workboard.Board", tickets: "ticket.Tickets", hover: tupl
     )
 
 
-def show_details(screen: curses.window, board: "workboard.Board", ticket_key: str) -> None:
+def show_details(screen: curses.window, board: "workboard.Board", ticket_key: str, fill: bool = False) -> None:
     """Shows the ticket `ticket_key`: its fields, description, subtasks, links, development, attachments and comments in a popup you can
     scroll. The popup opens at once: a ticket opened before shows from the cache while it refreshes in the background, and
     a new one shows a spinner until it has loaded.
@@ -256,6 +256,8 @@ def show_details(screen: curses.window, board: "workboard.Board", ticket_key: st
     The ticket keys of the board work here too, on the ticket on show: M, A, P, C, E, D, T, S, W, X, H, L and U change
     it, and y, u, o and i copy, open or start the agent. After a change the popup loads the ticket again; after a move or an
     assignment it waits for Jira first. `?` lists the keys of this view.
+
+    With `fill`, the view takes the whole screen and draws no board behind it.
     """
     tickets = ticket.Tickets(board.me)
     tickets.open(ticket_key)
@@ -289,8 +291,11 @@ def show_details(screen: curses.window, board: "workboard.Board", ticket_key: st
             dirty = True
         key = history[at]
         h, w = screen.getmaxyx()
-        ph, pw = max(h - 2, 5), max(min(w - 2, 100), 20)
-        y0, x0 = (h - ph) // 2, (w - pw) // 2
+        if fill:
+            ph, pw, y0, x0 = h, w, 0, 0
+        else:
+            ph, pw = max(h - 2, 5), max(min(w - 2, 100), 20)
+            y0, x0 = (h - ph) // 2, (w - pw) // 2
         issue = tickets.issues.get(key)
         if issue and (rendered[0] is not issue or rendered[1] != pw - 4):
             rendered = (issue, pw - 4, detail_lines(issue, pw - 4))
@@ -311,7 +316,12 @@ def show_details(screen: curses.window, board: "workboard.Board", ticket_key: st
         resting = hover is not None and now - hover[3] >= conf.HOVER_DELAY
         loading = tickets.loading or tickets.links_loading or tickets.preview_loading
         if dirty or loading or (resting and not tip_drawn) or paint.animating(board) or now - drawn_at >= 1.0:
-            paint.draw(screen, board, flush=False)
+            if fill:
+                screen.erase()
+                screen.noutrefresh()
+                images.begin_avatars()
+            else:
+                paint.draw(screen, board, flush=False)
             win = popups.popup(h, w, ph, pw, y0, x0)
             win.box()
             position = f" {at + 1}/{len(history)}" if len(history) > 1 else ""
@@ -355,7 +365,7 @@ def show_details(screen: curses.window, board: "workboard.Board", ticket_key: st
         dirty, note, target = True, "", None
         if keypress != 27:
             anchor, selection, hover = None, None, None
-        if keypress in (ord("q"), ord("v")) or (keypress == ord(" ") and top + page >= len(lines)):
+        if keypress == ord("q") or (keypress == ord(" ") and top + page >= len(lines)):
             break
         if keypress in (ord(" "), curses.KEY_NPAGE):
             tops[key], focus = top + page - pin, None

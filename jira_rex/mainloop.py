@@ -222,7 +222,8 @@ def handle_key(screen: curses.window, board: "workboard.Board", boards: "project
     return board
 
 
-def run(screen: curses.window) -> None:
+def setup_screen(screen: curses.window) -> None:
+    """Hides the cursor and sets up the colours."""
     curses.curs_set(0)
     curses.use_default_colors()
     for pair, color in enumerate(
@@ -242,6 +243,18 @@ def run(screen: curses.window) -> None:
             curses.init_pair(term.LABEL_PAIR + n, color, -1)
         term.LABEL_COLORS[:] = [term.LABEL_PAIR + n for n in range(len(term.LABEL_PALETTE))]
     term.style_attr.cache_clear()
+
+
+def run_details(screen: curses.window, ticket_key: str) -> None:
+    """The `view` mode: the details of `ticket_key`, filling the screen, until `q` closes them. It takes no
+    board lock and reports nothing to Rex, so it runs beside the board."""
+    setup_screen(screen)
+    board = projects.show_project({}, projects.last_project(), backlog=projects.last_backlog())
+    details.show_details(screen, board, ticket_key, fill=True)
+
+
+def run(screen: curses.window) -> None:
+    setup_screen(screen)
     boards: projects.OpenBoards = {}
     configured = [dict(cfg) for cfg in conf.PROJECTS]
     first_run = not os.path.exists(os.path.join(cache.cache_dir(), "last-project"))
@@ -310,7 +323,7 @@ def run(screen: curses.window) -> None:
 
 
 def main() -> None:
-    """Runs a subcommand (login, logout, my-tickets, clear-cache), or the board."""
+    """Runs a subcommand (login, logout, my-tickets, clear-cache, view KEY), or the board."""
     if sys.argv[1:] == ["login"]:
         code = onboarding.login()
         if code == 0:
@@ -332,8 +345,12 @@ def main() -> None:
     if conf.CONFIG_ERROR:
         print(conf.CONFIG_ERROR, file=sys.stderr)
         sys.exit(1)
+    viewed = sys.argv[2] if len(sys.argv) == 3 and sys.argv[1] == "view" else ""
+    if viewed and not cache.ticket_file(viewed):
+        print(f"{viewed} is not a ticket key", file=sys.stderr)
+        sys.exit(1)
     try:  # everything that starts the board, so an error never closes the window with nothing on it
-        alone, other = cache.take_board_lock(rexio.own_session, rexio.rex_binary() if rexio.in_rex() else "")
+        alone, other = (True, "") if viewed else cache.take_board_lock(rexio.own_session, rexio.rex_binary() if rexio.in_rex() else "")
         if not alone:
             print("The Jira board is already running" + (" in another Rex session." if other else "."))
             if other:
@@ -346,11 +363,11 @@ def main() -> None:
         images.KITTY = images.kitty_supported()
         projects.AVATAR_FETCHER = images.fetch_avatar if images.KITTY else None
         term.SYNC = os.isatty(1)
-        workboard.TICK_HOOKS[:] = [rexio.on_tick]
-        rexio.STATUS = term.SYNC and bool(os.environ.get("REX_BLOCK"))
+        workboard.TICK_HOOKS[:] = [] if viewed else [rexio.on_tick]
+        rexio.STATUS = term.SYNC and bool(os.environ.get("REX_BLOCK")) and not viewed
         locale.setlocale(locale.LC_ALL, "")
         os.write(1, term.MOUSE_ON)
-        curses.wrapper(run)
+        curses.wrapper(run_details, viewed) if viewed else curses.wrapper(run)
     except Exception:  # the floating window would close and take the traceback with it
         log = cache.crash_log()
         os.write(1, term.MOUSE_OFF)
@@ -363,4 +380,5 @@ def main() -> None:
     finally:
         images.kitty_clear()
         os.write(1, term.MOUSE_OFF)
-        rexio.report_status("idle")
+        if not viewed:
+            rexio.report_status("idle")
