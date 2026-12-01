@@ -55,6 +55,7 @@ Tab switch between them; the settings of the project on show win over the plain 
   JIRA_BOARD_AGENT    the coding agent `i` starts: auto (default), claude, codex, gemini, opencode, cursor-agent, or a
                       command with {prompt}
   JIRA_BOARD_AGENT_LAYOUT  where `i` opens it: session (default) or tab
+  JIRA_BOARD_REPOS    folder that holds your clones, where `c` runs the code review of a pull request; default: JIRA_BOARD_REPO
   JIRA_BOARD_PROMPT   prompt template with {key}, {summary}, {branch} and {url}
   JIRA_BOARD_REFRESH  seconds between automatic refreshes; default 1800, 0 turns them off. A board that is shown again
                       refreshes when its data is more than 5 minutes old (also not with 0)

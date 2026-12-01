@@ -72,7 +72,7 @@ def on_review(screen: curses.window, board: "workboard.Board", card: conf.Card, 
     if not pulls:
         board.msg = f"{card['key']} has no open pull request"
         return
-    agents.start_review(screen, board, card)
+    agents.start_review(screen, board, card, pulls[0])
 
 
 TICKET_HANDLERS: dict[str, TicketHandler] = {

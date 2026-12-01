@@ -5,6 +5,7 @@ import os
 import shlex
 import shutil
 import subprocess
+import urllib.parse
 from collections.abc import Callable
 from contextlib import AbstractContextManager
 
@@ -91,16 +92,25 @@ def agent_prompt(card: conf.Card, extra: str = "") -> str:
 Asker = Callable[[], tuple[str, list[str]] | None]  # asks which agent to start and with what extra instructions: (agent, command) or None
 
 
-def run_here(board: "workboard.Board", ask: Asker, suspend: Callable[[], AbstractContextManager[object]]) -> None:
-    """Runs the agent in the board's own terminal, in `repo`, and says on the bottom line when it ends. `ask` says what to
-    start, and `suspend` gives a context that hands the terminal to the agent while it runs."""
+def pull_repo_dir(pull_url: str, default: str) -> str:
+    """The clone of the repository that the pull request at `pull_url` belongs to: the folder of that name in `repos`, or
+    `default` when `repos` is not set or holds no such folder."""
+    parts = urllib.parse.urlparse(pull_url).path.strip("/").split("/")
+    root = os.path.expanduser(conf.env("REPOS"))
+    folder = os.path.join(root, parts[1]) if root and len(parts) > 1 and parts[1] else ""
+    return folder if folder and os.path.isdir(folder) else default
+
+
+def run_here(board: "workboard.Board", ask: Asker, suspend: Callable[[], AbstractContextManager[object]], repo: str | None = None) -> None:
+    """Runs the agent in the board's own terminal, in `repo` (default: the board's), and says on the bottom line when it ends. `ask`
+    says what to start, and `suspend` gives a context that hands the terminal to the agent while it runs."""
     chosen = ask()
     if chosen is None:
         return
     agent, argv = chosen
     with suspend():
         try:
-            subprocess.run(argv, cwd=board.settings.repo, check=False)
+            subprocess.run(argv, cwd=repo or board.settings.repo, check=False)
         except OSError as e:
             board.notify(f"Could not start {agent_label(agent)}: {e}")
             return

@@ -2,7 +2,7 @@
 
 import curses
 
-from . import conf, launch, popups, rexio, term, workboard
+from . import conf, launch, popups, rexio, term, ticket, workboard
 
 AGENT_MARKS = {"working": ("", 6), "blocked": ("?", 1), "error": ("!", 2), "done": ("✓", 4), "idle": ("◆", 5), "open": ("◆", 5)}
 
@@ -68,18 +68,19 @@ def ask_agent(screen: curses.window, board: "workboard.Board", card: conf.Card) 
     return agent, launch.agent_argv(agent, launch.agent_prompt(card, extra))
 
 
-def start_review(screen: curses.window, board: "workboard.Board", card: conf.Card) -> None:
-    """Starts a Claude Code session, named after the ticket and "-review", that runs `/code-review` on the ticket's pull
-    request, or switches to it when it exists. Claude Code only, because the command is its own. Where the session
-    runs is the same as for start_agent."""
+def start_review(screen: curses.window, board: "workboard.Board", card: conf.Card, pull: "ticket.PullRequest") -> None:
+    """Starts a Claude Code session, named after the ticket and "-review", that runs `/code-review` on the pull request `pull`
+    in the local clone of its repository (see launch.pull_repo_dir), or switches to it when it exists. Claude Code only,
+    because the command is its own. Where the session runs is the same as for start_agent."""
     if "claude" not in launch.installed_agents():
         board.msg = "Claude Code is not installed, and /code-review is its command"
         return
-    ask = lambda: ("claude", launch.agent_argv("claude", f"/code-review PR {card['key']}"))  # noqa: E731
+    ask = lambda: ("claude", launch.agent_argv("claude", f"/code-review {pull.url}"))  # noqa: E731
+    repo = launch.pull_repo_dir(pull.url, board.settings.repo)
     if rexio.in_rex():
-        rexio.launch_agent(board, card, ask, "-review")
+        rexio.launch_agent(board, card, ask, "-review", repo)
     else:
-        launch.run_here(board, ask, lambda: term.outside_curses(screen))
+        launch.run_here(board, ask, lambda: term.outside_curses(screen), repo)
 
 
 def start_agent(screen: curses.window, board: "workboard.Board", card: conf.Card) -> None:

@@ -44,6 +44,7 @@
 ---@field done? string[] Finished statuses. Their cards are hidden unless a column holds them. Default { "Done" }.
 ---@field repo? string Directory of the agent session that `i` starts. Default "~".
 ---@field agent? string The coding agent that `i` starts: "auto" (default; the installed one, or a choice when there are several), "claude", "codex", "gemini", "opencode", "cursor-agent", or a command, where {prompt} marks the prompt.
+---@field repos? string Folder that holds your clones. `c` runs the code review of a pull request in the clone named after its repository. Default: `repo`.
 ---@field agent_layout? "session"|"tab" Where `i` opens the agent: its own Rex session (default) or a tab in the current session.
 ---@field prompt? string Prompt for that session, with {key}, {summary}, {branch} (such as abc-12-fix-the-login) and {url} (the ticket on the Jira site).
 ---@field icons? "nerd"|"ascii" Ticket type icons: Nerd Font glyphs (default) or type initials.
@@ -106,6 +107,7 @@ local function environment(opts)
         REFRESH = opts.refresh and tostring(opts.refresh),
         AGENT = opts.agent,
         AGENT_LAYOUT = opts.agent_layout,
+        REPOS = opts.repos,
         PROMPT = opts.prompt,
         ICONS = opts.icons,
         LABELS = opts.labels ~= nil and tostring(opts.labels) or nil,

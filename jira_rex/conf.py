@@ -71,6 +71,7 @@ GLOBAL_OPTIONS = (
     "refresh",
     "agent",
     "agent_layout",
+    "repos",
     "prompt",
     "icons",
     "labels",

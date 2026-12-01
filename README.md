@@ -124,7 +124,7 @@ There is one rule for the keys: **lowercase keys never change Jira, and uppercas
 | `A` `C` `N` | Assign, comment, create a ticket |
 | `!` | Flag a ticket as an impediment, or remove the flag. A red `⚑` shows on flagged tickets. Needs the API token. |
 | `i` | Start a coding agent on the ticket |
-| `c` | Start a Claude Code session that runs `/code-review PR <key>`, when the ticket has an open pull request. The session is named after the ticket and `-review`. Needs the API token. |
+| `c` | Start a Claude Code session that runs `/code-review <pull request link>` in the local clone of the pull request's repository (see `repos`), when the ticket has an open pull request. The session is named after the ticket and `-review`. Needs the API token. |
 | `q` or `Esc` | Hide the board. It keeps running, so it opens again at once, as it was. `Esc` first clears the marks and then the search. Without Rex, `q` quits, and `Esc` does nothing more. |
 | `Q` | Quit the board |
 | `?` | All keys of this view |
@@ -207,6 +207,7 @@ opts = {
 | `key` | `"cmd+shift+j"` | Key that shows and hides the board. `false` sets no key. |
 | `default_type` | `"Task"` | The ticket type that `N` offers first. |
 | `agent` | `"auto"` | The agent that `i` starts: `"auto"` (the installed one, or a choice), `"claude"`, `"codex"`, `"gemini"`, `"opencode"`, `"cursor-agent"`, or a command such as `"claude --model opus"`. `{prompt}` in a command marks where the prompt goes. |
+| `repos` | none | Folder that holds your clones. `c` runs the code review of a pull request in the clone named after its repository, and in `repo` when there is none. |
 | `agent_layout` | `"session"` | Where `i` opens the agent: `"session"` (its own Rex session) or `"tab"`. |
 | `repo` | `"~"` | Working directory of the agent. |
 | `prompt` | implement the ticket | Prompt for the agent, with `{key}`, `{summary}`, `{branch}` and `{url}` (the ticket on the Jira site). The default tells the agent to read the ticket with `acli`, or, without `acli`, at its address. |

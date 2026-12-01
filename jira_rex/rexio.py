@@ -249,7 +249,7 @@ def start_agent_look(board: "workboard.Board", now: float) -> None:
     board.agents_worker = conf.background(work)
 
 
-def launch_agent(board: "workboard.Board", card: conf.Card, ask: launch.Asker, suffix: str = "") -> None:
+def launch_agent(board: "workboard.Board", card: conf.Card, ask: launch.Asker, suffix: str = "", repo: str | None = None) -> None:
     """Switches to the agent session of the ticket: a Rex session or tab named after it, or one that runs an agent named
     after it (see agent_places). Starts a session (or, with agent_layout "tab", a tab) named after the ticket first when there
     is none, with what `ask` returns (see launch.Asker).
@@ -275,12 +275,12 @@ def launch_agent(board: "workboard.Board", card: conf.Card, ask: launch.Asker, s
             hidden = True
             agent, argv = chosen
             if in_tab:
-                rex("run", "--label", label, "-c", board.settings.repo, "--", *argv)
+                rex("run", "--label", label, "-c", repo or board.settings.repo, "--", *argv)
                 board.notify(f"Started {launch.agent_label(agent)} in a tab, {label}")
                 return
-            target = json.loads(rex("new", label, "-c", board.settings.repo, "--window", launch.agent_label(agent), "--json", "--", *argv))[
-                "session_id"
-            ]
+            target = json.loads(
+                rex("new", label, "-c", repo or board.settings.repo, "--window", launch.agent_label(agent), "--json", "--", *argv)
+            )["session_id"]
             board.notify(f"Started {launch.agent_label(agent)} in session {label}")
         else:
             hide_board()
