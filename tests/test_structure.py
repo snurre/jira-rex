@@ -23,6 +23,7 @@ CORE_MODULES = {
     "writes",
     "webpreviews",
     "ticket",
+    "projects",
 }
 
 

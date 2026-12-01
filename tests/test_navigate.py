@@ -329,5 +329,57 @@ def test_has_query_keeps_the_project_on_show_when_it_fails():
         assert jb.PROJECT == "KEEP"
 
 
+def test_open_choice_opens_what_needs_no_loading_and_leaves_a_new_board_to_the_caller():
+    settings = [{"PROJECT": "WEB"}, {"NAME": "API", "BOARD": "101", "PROJECT": "API"}]
+    with isolated(fetch_all=lambda *args: refresh_result([]), load_assignable=lambda *args: [], PROJECTS=settings):
+        try:
+            boards = {}
+            assert jb.open_choice(boards, "project:0", []).name == "WEB" and jb.CURRENT == 0
+            assert jb.open_choice(boards, "101", []).name == "API" and jb.CURRENT == 1  # a board the settings name
+            view = jb.open_choice(boards, "view:0", [])
+            assert view.name == "Assigned to me" and len(jb.PROJECTS) == 3
+            assert jb.open_choice(boards, "view:0", []) is view and len(jb.PROJECTS) == 3  # the same view is not added twice
+            assert jb.open_choice(boards, "999", []) is None and jb.open_choice(boards, "filter:7", []) is None
+            for board in boards.values():
+                board.worker.join()
+        finally:
+            jb.use_project({})
+            jb.CURRENT = 0
+
+
+def test_a_board_that_did_not_load_falls_back_to_the_project_in_its_location():
+    listed = [{"id": 5, "name": "Web board", "location": "Web (WEB)"}, {"id": 6, "name": "Loose", "location": ""}]
+    settings, hint = jb.settings_without_token(listed, "5", RuntimeError("no token"))
+    assert settings == {"NAME": "Web board", "PROJECT": "WEB"} and "without the API token (no token)" in hint and "WEB" in hint
+    assert jb.settings_without_token(listed, "6", RuntimeError("no token")) is None
+
+
+def test_add_board_adds_a_project_for_this_session_and_says_why():
+    with isolated(fetch_all=lambda *args: refresh_result([]), load_assignable=lambda *args: [], PROJECTS=[{"PROJECT": "WEB"}]):
+        try:
+            boards = {}
+            shown = jb.add_board(boards, {"NAME": "Ops", "PROJECT": "OPS"}, "a hint")
+            assert jb.PROJECTS[-1] == {"NAME": "Ops", "PROJECT": "OPS", "ADDED": "1"} and jb.CURRENT == 1
+            assert shown.msg == "Ops: a hint" and boards[1] is shown
+            shown.worker.join()
+        finally:
+            jb.use_project({})
+            jb.CURRENT = 0
+
+
+def test_a_new_board_gets_the_avatar_fetcher_of_the_frontend():
+    with isolated(fetch_all=lambda *args: refresh_result([]), load_assignable=lambda *args: [], PROJECTS=[{"PROJECT": "WEB"}]):
+        try:
+            boards = {}
+            with mock.patch.object(jb, "AVATAR_FETCHER", print):
+                assert jb.show_project(boards, 0).fetch_avatar is print
+            assert jb.show_project(boards, 0, backlog=True).fetch_avatar is None
+            for board in boards.values():
+                board.worker.join()
+        finally:
+            jb.use_project({})
+            jb.CURRENT = 0
+
+
 if __name__ == "__main__":
     run(globals())

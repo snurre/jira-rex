@@ -26,6 +26,7 @@ from . import (
     onboarding,
     paint,
     popups,
+    projects,
     reads,
     rexio,
     workboard,
@@ -80,7 +81,7 @@ def mouse(screen: curses.window, board: "workboard.Board", kind: str, x: int, y:
 
 
 def handle_request(
-    screen: curses.window, board: "workboard.Board", boards: "navigate.OpenBoards", request: dict[str, Any]
+    screen: curses.window, board: "workboard.Board", boards: "projects.OpenBoards", request: dict[str, Any]
 ) -> "workboard.Board":
     """Acts on a request of the Rex plugin: "shown" says the board was hidden and is shown again, so it refreshes when its
     data is older than OPEN_REFRESH seconds; "select" selects a card (after the first refresh, when it is not loaded yet),
@@ -230,7 +231,7 @@ def hide_window(board: "workboard.Board") -> None:
         board.msg = f"Could not hide the board: {e}"
 
 
-def handle_key(screen: curses.window, board: "workboard.Board", boards: "navigate.OpenBoards", keypress: int) -> "workboard.Board | None":
+def handle_key(screen: curses.window, board: "workboard.Board", boards: "projects.OpenBoards", keypress: int) -> "workboard.Board | None":
     """Applies `keypress` (a key code from getch) to `board`, drawn on the curses `screen`. `boards` holds the boards
     made so far, by project index (and (index, "backlog") for a backlog). Returns the board on show, which the keys
     `b`, `p`, Tab and the board list can change, or None when the key closes the board."""
@@ -284,11 +285,11 @@ def handle_key(screen: curses.window, board: "workboard.Board", boards: "navigat
             # Without a project the backlog query would be every open issue of the whole site.
             board.msg = "This view has no backlog: it is not one project (set backlog_jql for it)"
             return board
-        return navigate.show_project(boards, conf.CURRENT, backlog=not board.flat)
+        return projects.show_project(boards, conf.CURRENT, backlog=not board.flat)
     elif name == "projects":
         return navigate.browse_boards(screen, board, boards)
     elif name in ("next_project", "previous_project") and len(conf.PROJECTS) > 1:
-        return navigate.show_project(boards, (conf.CURRENT + (1 if name == "next_project" else -1)) % len(conf.PROJECTS))
+        return projects.show_project(boards, (conf.CURRENT + (1 if name == "next_project" else -1)) % len(conf.PROJECTS))
     elif name == "help":
         popups.show_help(screen)
     elif name == "refresh":
@@ -341,15 +342,15 @@ def run(screen: curses.window) -> None:
             curses.init_pair(paint.LABEL_PAIR + n, color, -1)
         paint.LABEL_COLORS[:] = [paint.LABEL_PAIR + n for n in range(len(paint.LABEL_PALETTE))]
     paint.style_attr.cache_clear()
-    boards: navigate.OpenBoards = {}
+    boards: projects.OpenBoards = {}
     configured = [dict(cfg) for cfg in conf.PROJECTS]
     first_run = not os.path.exists(os.path.join(cache.cache_dir(), "last-project"))
     conf.background(cache.prune_cache)
     conf.background(cache.load_project_keys)
     conf.background(cache.remember_site)
-    board = navigate.show_project(boards, navigate.last_project(), backlog=navigate.last_backlog())
-    navigate.start_board_list()
-    title = navigate.start_menu_title(first_run, conf.PROJECTS[conf.CURRENT])
+    board = projects.show_project(boards, projects.last_project(), backlog=projects.last_backlog())
+    projects.start_board_list()
+    title = projects.start_menu_title(first_run, conf.PROJECTS[conf.CURRENT])
     request = cache.take_request()
     if title and not (request or {}).get("open"):
         paint.draw(screen, board)
@@ -374,7 +375,7 @@ def run(screen: curses.window) -> None:
         if cache.clear_marker() != seen:
             seen = cache.clear_marker()
             board = navigate.forget(boards, configured)
-            navigate.start_board_list()
+            projects.start_board_list()
             dirty = True
             continue
         dirty |= board.tick(time.time())
@@ -396,11 +397,11 @@ def run(screen: curses.window) -> None:
         hovered, board.view.moved = board.view.hover, False
         before, board = board, handle_key(screen, board, boards, keypress)
         if not before.view.moved:  # a mouse move changes no view, and comes many times a second
-            navigate.save_view(before)  # the window can close at any moment (cmd+shift+j), so the view is saved after every key
+            projects.save_view(before)  # the window can close at any moment (cmd+shift+j), so the view is saved after every key
         if board is None:
             return
         if not before.view.moved:
-            navigate.save_view(board)
+            projects.save_view(board)
         if before.view.moved:  # a mouse move changes the screen only when it reaches another card
             dirty = dirty or board is not before or board.view.hover != hovered
         else:
@@ -442,6 +443,7 @@ def main() -> None:
                     pass
             sys.exit(0)
         images.KITTY = images.kitty_supported()
+        projects.AVATAR_FETCHER = images.fetch_avatar if images.KITTY else None
         paint.SYNC = os.isatty(1)
         rexio.STATUS = paint.SYNC and bool(os.environ.get("REX_BLOCK"))
         locale.setlocale(locale.LC_ALL, "")
