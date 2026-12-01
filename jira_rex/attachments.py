@@ -7,7 +7,7 @@ import struct
 import subprocess
 from typing import TYPE_CHECKING, Any
 
-from . import actions, adf, cache, images, jira, measure, paint, popups, system, term
+from . import actions, adf, cache, humanize, images, jira, measure, paint, popups, system, term, textlayout
 
 if TYPE_CHECKING:
     from . import workboard
@@ -113,7 +113,7 @@ def markdown_lines(text: str, width: int) -> list["adf.Line"]:
 
     def flush() -> None:
         if paragraph:
-            lines.extend(adf.wrap_spans(inline_spans(" ".join(paragraph)), width))
+            lines.extend(textlayout.wrap_spans(inline_spans(" ".join(paragraph)), width))
             paragraph.clear()
 
     for raw in text.replace("\r", "").replace("\t", "    ").split("\n"):
@@ -142,17 +142,17 @@ def markdown_lines(text: str, width: int) -> list["adf.Line"]:
             flush()
             if lines and lines[-1]:
                 lines.append([])
-            lines.extend(adf.wrap_spans(inline_spans(heading.group(2), "heading"), width))
+            lines.extend(textlayout.wrap_spans(inline_spans(heading.group(2), "heading"), width))
         elif item:
             flush()
             indent, mark = len(item.group(1)) // 2 * 2, "•" if item.group(2) in "-*+" else item.group(2)
             first = [(" " * indent + mark + " ", "dim")]
             lines.extend(
-                adf.wrap_spans(inline_spans(item.group(3)), width, first=first, rest=[(" " * measure.text_width(first[0][0]), "")])
+                textlayout.wrap_spans(inline_spans(item.group(3)), width, first=first, rest=[(" " * measure.text_width(first[0][0]), "")])
             )
         elif quote:
             flush()
-            lines.extend(adf.wrap_spans(inline_spans(quote.group(1)), width, first=[("│ ", "dim")], rest=[("│ ", "dim")]))
+            lines.extend(textlayout.wrap_spans(inline_spans(quote.group(1)), width, first=[("│ ", "dim")], rest=[("│ ", "dim")]))
         else:
             paragraph.append(raw.strip())
     flush()
@@ -167,7 +167,7 @@ def load(email: str, attachment: dict[str, Any]) -> tuple[str, str]:
     if not kind:
         raise RuntimeError("the board cannot show this kind of file; press o to open it in the browser")
     if (attachment.get("size") or 0) > MAX_BYTES[kind]:
-        raise RuntimeError(f"this file is {measure.size_text(attachment['size'])}; press o to open it in the browser")
+        raise RuntimeError(f"this file is {humanize.size_text(attachment['size'])}; press o to open it in the browser")
     data = cache.download_attachment(email, attachment)
     if kind == "image":
         return "image", png_file(attachment, data)

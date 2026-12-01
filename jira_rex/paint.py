@@ -7,7 +7,7 @@ import os
 import time
 from typing import Any
 
-from . import agents, conf, measure, popups, previews, term, workboard
+from . import agents, conf, humanize, measure, popups, previews, term, workboard
 
 
 def visible_columns(total: int, width: int, wanted: int) -> int:
@@ -321,7 +321,7 @@ def draw(screen: curses.window, board: "workboard.Board", flush: bool = True) ->
     if len(cols) > nvis:
         span = f"◀ {board.h0 + 1}-{board.h0 + nvis} of {len(cols)} ▶ "
         term.put(screen, 0, max(w - len(span), 0), span, curses.A_DIM)
-    updated = f"updated {measure.age(time.time() - board.fetched)} ago " if board.fetched else ""
+    updated = f"updated {humanize.age(time.time() - board.fetched)} ago " if board.fetched else ""
     facets = "".join(
         f" · {' / '.join(workboard.facet_label(board, kind, v) for v in values)}"
         for kind, values in board.facets.items()

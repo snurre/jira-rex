@@ -9,7 +9,7 @@ import time
 from collections.abc import Callable
 from typing import Any
 
-from . import cache, conf, jira, measure, reads, workboard
+from . import cache, conf, humanize, jira, reads, workboard
 
 AVATAR_FETCHER: Callable[[dict[str, Any]], None] | None = None  # set by a frontend that shows avatars; each new board gets it
 
@@ -203,7 +203,7 @@ def show_project(boards: OpenBoards, index: int, backlog: bool = False) -> "work
         board.fetch_avatar = AVATAR_FETCHER
         cached = board.load_cache()
         board.apply_view(cache.read_views().get(os.path.basename(board.cache_file)))
-        board.start_fetch(f"Showing the cache from {measure.age(time.time() - board.fetched)} ago, refreshing…" if cached else "")
+        board.start_fetch(f"Showing the cache from {humanize.age(time.time() - board.fetched)} ago, refreshing…" if cached else "")
         board.start_people()
         boards[key] = board
     try:

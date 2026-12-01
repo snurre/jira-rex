@@ -474,7 +474,7 @@ def note_created(board: "workboard.Board", key: str | None, problems: list[str])
 
 def description_text(description: dict[str, Any] | None) -> tuple[bool, str]:
     """A ticket description (ADF) as (whether plain text keeps all of it, that plain text)."""
-    return adf.plain_adf(description), "\n".join(adf.plain(line) for line in adf.adf_lines(description, 10**6))
+    return adf.plain_adf(description), "\n".join(adf.plain_lines(adf.parse(description)))
 
 
 def new_ticket_problem(board: "workboard.Board") -> str:

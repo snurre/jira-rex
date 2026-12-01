@@ -138,13 +138,13 @@ The core modules:
 | --- | --- |
 | `conf` | Settings from `JIRA_BOARD_*` (`env()`), projects, and constants such as `POLL_MS`. `background()` starts threads, and `side_by_side()` runs independent calls a few at a time. `ProjectSettings`, the settings of one project (a board keeps its own, so boards of several projects can be open at once), `Card`, the typed dict of a ticket, and `set_fields()` for a change whose field names are known only at run time. |
 | `system` | What differs between macOS, Linux and Windows: `open_page()`, `open_link()`, `copy_text()`, `read_secret()` and `store_secret()`, `lock()`, `installed()`, the editor and the cache folder. |
-| `measure` | Text in screen cells: `text_width()`, `clip()`, `fit()`, `wrap_text()`. |
+| `humanize` | Short texts for ages and file sizes (`age()`, `size_text()`). |
 | `jira` | The way to Jira: `acli()`, `run_tool()`, `rest()`, the API token, the site and the login state (`auth_kind()`, `check_login()`), `either()` and `get_all()`. Every other Jira module builds on it. |
 | `reads` | Every load from Jira: cards (`load_cards()`, `fetch_all()`), a ticket (`load_issue()`), boards, filters, projects, sprints and the lists the pickers show. |
 | `writes` | Every change to a ticket in Jira (`transition_ticket()`, `label_ticket()`, `create_ticket()` and the others), through acli or REST. |
 | `webpreviews` | The data of web previews (`load_preview()`): Confluence pages through the REST API, and GitHub pull requests through `gh`, and the plain facts of a pull request (`pull_state()`, `pull_health()`, `checks_text()`). |
 | `cache` | Files in the cache folder, the board lock, pruning and clearing, downloaded attachments (`download_attachment()`), and the saved list of project keys (`load_project_keys()`). |
-| `adf` | Ticket text: ADF to blocks (`parse()`, `Block`), which a frontend lays out itself, and `layout()` / `adf_lines()`, which wrap the blocks to a width as lines of (text, style) spans. Also links and ticket keys. A style is a list of names, such as "lozenge green", that the view turns into colours. |
+| `adf` | Ticket text: ADF to blocks (`parse()`, `Block`), `plain_lines()` for the text of blocks without wrapping, links and ticket keys. A style is a list of names, such as "lozenge green", that the view turns into colours. It does not wrap: the width belongs to the frontend. |
 | `ticket` | A ticket as plain data (`of_issue()`, `Ticket`): the facts, description blocks, subtasks, links, pull requests, attachments and comments of an issue, with no wrapping or colours. Also `Tickets`, which loads tickets and web previews in the background, shows the saved copy at once, and hands each result over in `arrived` for `apply()`. |
 | `projects` | Which board is on show: `show_project()` (a board is made once, from its cache with a refresh behind it), the board list rows and saved filters, `last_project()`, `save_view()` and `open_choice()` / `add_board()` for a chosen row. `AVATAR_FETCHER` is set by a frontend that shows avatars. |
 | `launch` | Starting a coding agent on a ticket: `AGENT_TOOLS`, the command and prompt, and the Rex session or tab (`launch_agent()`). The frontend passes in what asks the user and what hands over the terminal. |
@@ -161,6 +161,8 @@ The view modules:
 | `agents` | The coding agents that `i` starts: the questions it asks (`choose_agent()`, `ask_agent()`), the marks on the cards, and `start_agent()`, which calls `launch`. |
 | `images` | The kitty graphics protocol and round avatars. |
 | `term` | The terminal: `put()`, `show()`, `style_attr()`, the throbber, `outside_curses()`, the mouse reports, and the labels, icons and glyphs that cards and details share. Every view module builds on it. |
+| `measure` | Text in screen cells: `text_width()`, `clip()`, `fit()`, `wrap_text()`. |
+| `textlayout` | Text wrapped to a width: `wrap_spans()`, `layout()` (blocks to lines), `adf_lines()`, tables. |
 | `paint` | Drawing the board and cards, and the card preview. |
 | `popups` | `list_popup()`, `pick_person()`, `ask()`, help, `read_key()` and `idle_work()` (which calls `Board.tick()`). |
 | `previews` | The lines of the previews of tickets, Confluence pages and pull requests. |
@@ -173,7 +175,7 @@ The view modules:
 | `ticketkeys` | The keys that act on a ticket, the same on the board and in the details view (`ticket_action()`, `TICKET_HANDLERS`). |
 | `mainloop` | Key dispatch for the board (`handle_key()`), the mouse, the main loop (`run()`) and `main()`. |
 
-No module imports another in a circle, and a test checks it. The view modules stack as `term` and `keymap`; `popups`, `previews` and `onboarding`; `agents`; `paint`; `actions`; `attachments`, `navigate` and `ticketkeys`; `details`; and `mainloop` on top. A new import must point down that list.
+No module imports another in a circle, and a test checks it. The view modules stack as `measure`, `term` and `keymap`; `textlayout`; `popups`, `previews` and `onboarding`; `agents`; `paint`; `actions`; `attachments`, `navigate` and `ticketkeys`; `details`; and `mainloop` on top. A new import must point down that list.
 
 A module uses another module's names as `module.name`, never with `from .module import name`. Then a test that replaces a name, and any code that changes a setting, reach every module. A module must not use another module's names while it is imported, except `conf`, `system` and `commands`, which import nothing else of the package.
 

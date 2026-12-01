@@ -3,7 +3,7 @@
 import curses
 import time
 
-from . import actions, cache, conf, images, jira, logins, measure, onboarding, popups, projects, workboard
+from . import actions, cache, conf, humanize, images, jira, logins, onboarding, popups, projects, workboard
 
 
 def forget(boards: projects.OpenBoards, configured: list[conf.Settings]) -> "workboard.Board":
@@ -38,7 +38,7 @@ def browse_boards(
             listed, note = [], " · log in to see your boards"
         board.msg = before
     else:
-        note = f" · saved {measure.age(time.time() - saved.get('fetched', 0))} ago"
+        note = f" · saved {humanize.age(time.time() - saved.get('fetched', 0))} ago"
         projects.start_board_list()
     needed = logins.needed_logins(board, auth)
     login_rows = [logins.login_entry(kind) for kind, optional in needed if not optional]

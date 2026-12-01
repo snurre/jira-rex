@@ -6,7 +6,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any
 
-from . import adf, cache, conf, jira, measure, reads, webpreviews
+from . import adf, cache, conf, humanize, jira, reads, webpreviews
 
 
 def person_name(value: dict[str, Any] | None) -> str:
@@ -250,5 +250,5 @@ class Tickets:
         if key in self.errors:
             return f"refresh failed: {self.errors[key]}" if key in self.issues else ""
         if key in self.loading and key in self.issues:
-            return f"saved {measure.age(time.time() - self.fetched[key])} ago · refreshing…"
+            return f"saved {humanize.age(time.time() - self.fetched[key])} ago · refreshing…"
         return ""

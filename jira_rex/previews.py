@@ -2,7 +2,7 @@
 
 from typing import Any
 
-from . import adf, conf, measure, term, ticket, webpreviews, workboard
+from . import adf, conf, measure, term, textlayout, ticket, webpreviews, workboard
 
 
 def page_preview_lines(page: dict[str, Any] | None, width: int, note: str = "") -> list["adf.Span | adf.Line"]:
@@ -12,7 +12,7 @@ def page_preview_lines(page: dict[str, Any] | None, width: int, note: str = "") 
         return [(note, "dim")]
     facts = " · ".join(x for x in (page.get("space"), f"updated {page['updated']}" if page.get("updated") else "") if x)
     title = measure.wrap_text(page.get("title") or "", width)[:2]
-    text = [adf.plain(line) for line in adf.adf_lines(page.get("body") or {}, width) if adf.plain(line).strip()]
+    text = [adf.plain(line) for line in textlayout.adf_lines(page.get("body") or {}, width) if adf.plain(line).strip()]
     rows = [(facts, "dim"), *[(line, "bold") for line in title]]
     if text:
         rows += [("", ""), *[(line, "") for line in text[:5]]] + ([("…", "dim")] if len(text) > 5 else [])
@@ -75,7 +75,7 @@ def board_preview_lines(card: conf.Card, issue: dict[str, Any] | None, width: in
     if parent:
         rows.append((measure.clip(f"Parent  {parent['key']}  {parent.get('summary', '')}", width), "dim"))
     description = ((issue or {}).get("fields") or {}).get("description")
-    text = [adf.plain(line) for line in adf.adf_lines(description, width) if adf.plain(line).strip()] if description else []
+    text = [adf.plain(line) for line in textlayout.adf_lines(description, width) if adf.plain(line).strip()] if description else []
     if text:
         rows += [("", ""), *[(line, "") for line in text[:4]]]
         if len(text) > 4:

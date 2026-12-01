@@ -11,7 +11,7 @@ import jira_rex
 CORE_MODULES = {
     "conf",
     "system",
-    "measure",
+    "humanize",
     "jira",
     "cache",
     "adf",

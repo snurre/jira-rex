@@ -10,6 +10,7 @@ from . import (
     attachments,
     changes,
     conf,
+    humanize,
     jira,
     keymap,
     logins,
@@ -19,6 +20,7 @@ from . import (
     popups,
     previews,
     term,
+    textlayout,
     ticket,
     ticketkeys,
     webpreviews,
@@ -60,7 +62,7 @@ def ticket_lines(item: "ticket.Ticket", width: int) -> list["adf.Line"]:
         head += [("  ", ""), (f"{symbol} {item.priority}".strip(), term.COLOR_NAMES[prio_color])]
     if item.flagged:
         head += [("  ", ""), (f"{term.FLAG} Flagged", "bold red")]
-    lines = [head, [], *adf.wrap_spans(adf.linked_spans(item.summary, "bold"), width), []]
+    lines = [head, [], *textlayout.wrap_spans(adf.linked_spans(item.summary, "bold"), width), []]
 
     parent = item.parent
     facts = [
@@ -72,10 +74,10 @@ def ticket_lines(item: "ticket.Ticket", width: int) -> list["adf.Line"]:
     ]
     for label, value in facts:
         if value:
-            lines += adf.wrap_spans(value, width, [(label.ljust(10), "dim")], [(" " * 10, "")])
+            lines += textlayout.wrap_spans(value, width, [(label.ljust(10), "dim")], [(" " * 10, "")])
 
     lines += section("Description", width)
-    lines += trimmed(adf.layout(item.description, width)) or [[("No description.", "dim")]]
+    lines += trimmed(textlayout.layout(item.description, width)) or [[("No description.", "dim")]]
 
     if item.subtasks:
         lines += section(f"Subtasks ({len(item.subtasks)})", width)
@@ -87,35 +89,35 @@ def ticket_lines(item: "ticket.Ticket", width: int) -> list["adf.Line"]:
                 (task.summary, "dim" if task.category == "done" else ""),
                 ("  ", ""),
             ]
-            lines += adf.wrap_spans([*spans, term.status_lozenge(task.status)], width, [(icon + " ", color)], [("  ", "")])
+            lines += textlayout.wrap_spans([*spans, term.status_lozenge(task.status)], width, [(icon + " ", color)], [("  ", "")])
 
     if item.links:
         lines += section("Links", width)
         for link in item.links:
             spans = [(link.verb, "dim"), (" ", ""), adf.ticket_span(link.key, "bold"), ("  ", ""), (link.summary, ""), ("  ", "")]
-            lines += adf.wrap_spans([*spans, term.status_lozenge(link.status)] if link.status else spans, width, rest=[("  ", "")])
+            lines += textlayout.wrap_spans([*spans, term.status_lozenge(link.status)] if link.status else spans, width, rest=[("  ", "")])
 
     if item.web_links:
         lines += section(f"Web links ({len(item.web_links)})", width)
         for title, url in item.web_links:
-            lines += adf.wrap_spans([adf.url_span(title, url)], width, rest=[("  ", "")])
+            lines += textlayout.wrap_spans([adf.url_span(title, url)], width, rest=[("  ", "")])
 
     if item.pulls or item.branches:
         lines += section("Development", width)
         for pr in item.pulls:
             spans = [adf.lozenge(pr.status.lower(), adf.PR_COLORS.get(pr.status, "")), (" ", ""), adf.url_span(pr.id, pr.url, "bold")]
             spans += [("  ", ""), (pr.name, ""), ("  ", ""), (pr.repository, "dim")]
-            lines += adf.wrap_spans(spans, width, rest=[("  ", "")])
+            lines += textlayout.wrap_spans(spans, width, rest=[("  ", "")])
         for branch in item.branches:
             spans = [("branch ", "dim"), adf.url_span(branch.name, branch.url, "code"), ("  ", "")]
-            lines += adf.wrap_spans([*spans, (branch.repository, "dim")], width, rest=[("  ", "")])
+            lines += textlayout.wrap_spans([*spans, (branch.repository, "dim")], width, rest=[("  ", "")])
 
     if item.attachments:
         lines += section(f"Attachments ({len(item.attachments)})", width)
         for a in item.attachments:
-            spans = [attachments.attachment_span(a), ("  ", ""), (measure.size_text(a.get("size") or 0), "dim")]
+            spans = [attachments.attachment_span(a), ("  ", ""), (humanize.size_text(a.get("size") or 0), "dim")]
             spans += [("  ", ""), (f"{ticket.person_name(a.get('author'))} · {(a.get('created') or '')[:10]}", "dim")]
-            lines += adf.wrap_spans(spans, width, rest=[("  ", "")])
+            lines += textlayout.wrap_spans(spans, width, rest=[("  ", "")])
 
     lines += section(f"Comments ({item.comment_total})", width)
     if not item.comments:
@@ -123,7 +125,7 @@ def ticket_lines(item: "ticket.Ticket", width: int) -> list["adf.Line"]:
     for n, comment in enumerate(item.comments):
         lines += [[]] if n else []
         lines.append([(comment.author, "bold"), ("  ", ""), (comment.created, "dim")])
-        lines += adf.prefixed(trimmed(adf.layout(comment.body, width - 2)) or [[]], [("│ ", "dim")], [("│ ", "dim")])
+        lines += textlayout.prefixed(trimmed(textlayout.layout(comment.body, width - 2)) or [[]], [("│ ", "dim")], [("│ ", "dim")])
     if item.comment_total > len(item.comments):
         lines += [[], [(f"{item.comment_total - len(item.comments)} older comments are only in the browser", "dim")]]
     return lines
@@ -193,7 +195,7 @@ def waiting_lines(tickets: "ticket.Tickets", key: str, now: float) -> list["adf.
         return [
             [(f"Could not load {key}", "bold red")],
             [],
-            *adf.wrap_spans([(tickets.errors[key], "")], 80),
+            *textlayout.wrap_spans([(tickets.errors[key], "")], 80),
             [],
             [("[ goes back · q closes", "dim")],
         ]
