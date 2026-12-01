@@ -3,7 +3,7 @@
 import curses
 import time
 
-from . import actions, cache, conf, images, jira, measure, onboarding, popups, projects, workboard
+from . import actions, cache, conf, images, jira, logins, measure, onboarding, popups, projects, workboard
 
 
 def forget(boards: projects.OpenBoards, configured: list[conf.Settings]) -> "workboard.Board":
@@ -40,16 +40,20 @@ def browse_boards(
     else:
         note = f" · saved {measure.age(time.time() - saved.get('fetched', 0))} ago"
         projects.start_board_list()
-    needed = onboarding.needed_logins(board, auth)
-    logins = [onboarding.login_entry(kind) for kind, optional in needed if not optional]
-    later = [onboarding.login_entry(kind) for kind, optional in needed if optional]
+    needed = logins.needed_logins(board, auth)
+    login_rows = [logins.login_entry(kind) for kind, optional in needed if not optional]
+    later = [logins.login_entry(kind) for kind, optional in needed if optional]
     filters = cache.read_boards_cache().get("filters") or []
     views = projects.view_entries(filters) if listed or not auth else []
     entries = (
-        logins + projects.project_entries() + views + projects.board_entries(listed, {cfg.get("BOARD") for cfg in conf.PROJECTS}) + later
+        login_rows
+        + projects.project_entries()
+        + views
+        + projects.board_entries(listed, {cfg.get("BOARD") for cfg in conf.PROJECTS})
+        + later
     )
     if not jira.login_available():  # no board opens without a login, so the steps that give one are the only choice
-        entries = logins
+        entries = login_rows
     chosen = popups.pick_person(screen, f"{title}{note}", entries, allow_text=False)
     if chosen is None:
         return board

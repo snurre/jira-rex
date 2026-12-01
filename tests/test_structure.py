@@ -24,6 +24,8 @@ CORE_MODULES = {
     "webpreviews",
     "ticket",
     "projects",
+    "launch",
+    "logins",
 }
 
 

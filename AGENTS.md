@@ -145,6 +145,8 @@ The core modules:
 | `adf` | Ticket text: ADF to blocks (`parse()`, `Block`), which a frontend lays out itself, and `layout()` / `adf_lines()`, which wrap the blocks to a width as lines of (text, style) spans. Also links and ticket keys. A style is a list of names, such as "lozenge green", that the view turns into colours. |
 | `ticket` | A ticket as plain data (`of_issue()`, `Ticket`): the facts, description blocks, subtasks, links, pull requests, attachments and comments of an issue, with no wrapping or colours. Also `Tickets`, which loads tickets and web previews in the background, shows the saved copy at once, and hands each result over in `arrived` for `apply()`. |
 | `projects` | Which board is on show: `show_project()` (a board is made once, from its cache with a refresh behind it), the board list rows and saved filters, `last_project()`, `save_view()` and `open_choice()` / `add_board()` for a chosen row. `AVATAR_FETCHER` is set by a frontend that shows avatars. |
+| `launch` | Starting a coding agent on a ticket: `AGENT_TOOLS`, the command and prompt, and the Rex session or tab (`launch_agent()`). The frontend passes in what asks the user and what hands over the terminal. |
+| `logins` | Which setup steps a login needs (`needed_logins()`, `login_entry()`, `LOGINS`), `switch_login()` and `store_token()`. |
 | `rexio` | Status reports to Rex, the `rex` command, sessions, and the agent states on cards. |
 | `workboard` | The `Board` class: cards, columns (`Column`: title, statuses, cards), the cursor (`ci`, `row`), `tick()`, which a frontend calls every few hundred milliseconds to apply finished work, refresh when due, look at the agents and report to Rex, `notify()` for the status line (a frontend may set `on_notify`), `TerminalView` (`board.view`: scroll, drawn hit areas and the mouse, which only the curses frontend uses), filters (`filter_menu()`, `set_facet()`), the overlay of changes in flight, and what the copy menu offers (`copy_choices()`, `branch_name()`). |
 | `commands` | The commands a user can run, with their flags (`COMMANDS`, `BY_NAME`). A frontend binds its own keys or menu entries to the names. It imports nothing else of the package. |
@@ -154,7 +156,7 @@ The view modules:
 
 | Module | Holds |
 | --- | --- |
-| `agents` | The coding agents that `i` starts. |
+| `agents` | The coding agents that `i` starts: the questions it asks (`choose_agent()`, `ask_agent()`), the marks on the cards, and `start_agent()`, which calls `launch`. |
 | `images` | The kitty graphics protocol and round avatars. |
 | `paint` | Drawing the board and cards, colours, labels and the card preview. |
 | `popups` | `list_popup()`, `pick_person()`, `ask()`, help, `read_key()` and `idle_work()` (which calls `Board.tick()`). |
@@ -162,7 +164,7 @@ The view modules:
 | `details` | The ticket details view (`show_details()`), and `ticket_lines()`, which draws a `ticket.Ticket` as wrapped lines. |
 | `attachments` | Viewing an attachment: images through `images`, Markdown and text as styled lines (`markdown_lines()`). |
 | `actions` | The keys that change a ticket: what they ask (pickers, text boxes, the editor). The change itself is a call to `changes`. `wait_for()`. |
-| `onboarding` | Installs and logins (`needed_logins()`, `setup_step()`). |
+| `onboarding` | The setup steps in a terminal: `login()`, `logout()`, `setup_step()` and `run_login()`. What they need is in `logins`. |
 | `navigate` | The board list popup (`browse_boards()`) and `forget()`: the curses side of choosing what the board shows. The choice itself is in `projects`. |
 | `keymap` | The curses frontend's keys: `BINDINGS` (command to key codes and help label), the key sets derived from them, and the `?` popups' lists (`KEYS`, `DETAIL_KEYS`). |
 | `mainloop` | Key dispatch (`handle_key()`, `ticket_action()`, `TICKET_HANDLERS`), the mouse, the main loop (`run()`) and `main()`. |

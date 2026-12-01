@@ -170,5 +170,42 @@ def test_the_default_prompt_says_how_to_read_the_ticket_and_fills_in_its_address
         assert jb.agent_prompt(ticket) == "See "  # no acli and no stored login: the address is unknown, and the prompt still works
 
 
+def test_agent_or_choices_names_the_agent_lists_several_and_raises_when_there_is_none():
+    with isolated():
+        with mock.patch.object(jb, "agent_setting", lambda: "my-tool --x"):
+            assert jb.agent_or_choices() == "my-tool --x"
+        with mock.patch.object(jb, "agent_setting", lambda: "auto"):
+            with mock.patch.object(jb, "installed_agents", list):
+                try:
+                    jb.agent_or_choices()
+                    raise AssertionError("expected RuntimeError")
+                except RuntimeError as e:
+                    assert "No coding agent found" in str(e)
+            with mock.patch.object(jb, "installed_agents", lambda: ["codex"]):
+                assert jb.agent_or_choices() == "codex"
+            with mock.patch.object(jb, "installed_agents", lambda: ["claude", "codex"]):
+                jb.remember_agent("codex")
+                assert jb.agent_or_choices() == [("Codex  (last used)", "codex"), ("Claude Code", "claude")]
+
+
+def test_launch_agent_runs_in_the_terminal_without_rex_and_says_when_it_ended():
+    b, ran, suspended = board([card("A-1", "To Do")]), [], []
+
+    class Suspend:
+        def __enter__(self):
+            suspended.append("in")
+
+        def __exit__(self, *exc):
+            suspended.append("out")
+
+    with mock.patch.dict(os.environ, {}, clear=False):
+        os.environ.pop("REX_BLOCK", None)
+        with mock.patch.object(jb.subprocess, "run", lambda argv, **k: ran.append(argv)):
+            jb.launch_agent(b, b.cards[0], lambda: ("claude", ["claude", "go"]), Suspend)
+            assert ran == [["claude", "go"]] and suspended == ["in", "out"] and b.msg == "Claude Code ended"
+            jb.launch_agent(b, b.cards[0], lambda: None, Suspend)  # cancelled: nothing runs
+    assert ran == [["claude", "go"]]
+
+
 if __name__ == "__main__":
     run(globals())

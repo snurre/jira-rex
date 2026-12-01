@@ -157,7 +157,7 @@ def project_name(cfg: Settings) -> str:
 
 use_project({})
 PROJECTS = parse_projects(os.environ.get("JIRA_BOARD_PROJECTS", ""))
-PROMPT = env("PROMPT")  # empty: agents.agent_prompt() uses its default, which depends on whether the board runs acli
+PROMPT = env("PROMPT")  # empty: launch.agent_prompt() uses its default, which depends on whether the board runs acli
 ICONS = env("ICONS", "nerd")
 SHOW_LABELS = env("LABELS").lower() in ("1", "true", "yes", "on")  # labels on the cards and in the backlog list
 PICKER = env("PICKER", "auto")

@@ -22,6 +22,7 @@ from . import (
     images,
     jira,
     keymap,
+    logins,
     navigate,
     onboarding,
     paint,
@@ -413,7 +414,7 @@ def main() -> None:
     if sys.argv[1:] == ["login"]:
         code = onboarding.login()
         if code == 0:
-            onboarding.switch_login()
+            logins.switch_login()
         sys.exit(code)
     if sys.argv[1:] == ["logout"]:
         sys.exit(onboarding.logout())

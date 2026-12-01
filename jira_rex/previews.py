@@ -3,7 +3,7 @@
 import curses
 from typing import TYPE_CHECKING, Any
 
-from . import adf, conf, details, jira, measure, onboarding, paint, popups, ticket, webpreviews
+from . import adf, conf, details, jira, logins, measure, onboarding, paint, popups, ticket, webpreviews
 
 if TYPE_CHECKING:
     from . import workboard
@@ -75,10 +75,10 @@ def offer_fix(screen: curses.window, board: "workboard.Board", tickets: "ticket.
             continue
         OFFERED.add(kind)
         if kind == "gh":
-            what, action = "Pull request previews need gh", onboarding.login_entry("gh")["name"][2:]
+            what, action = "Pull request previews need gh", logins.login_entry("gh")["name"][2:]
             question = f"{what}. {'Log in now?' if error == webpreviews.GH_LOGGED_OUT else 'Install it now?'}"
         else:
-            question, action = "Confluence previews need a Jira API token. Store one now?", onboarding.LOGINS["token"][0]
+            question, action = "Confluence previews need a Jira API token. Store one now?", logins.LOGINS["token"][0]
         paint.draw(screen, board, flush=False)
         if popups.pick(screen, question, [(action, "yes"), ("Not now", "no")]) != "yes":
             return False

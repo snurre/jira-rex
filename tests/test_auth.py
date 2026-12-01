@@ -475,5 +475,33 @@ def test_delete_secret_treats_a_missing_secret_as_done_and_reports_a_refusal():
         assert system.delete_secret("rex-jira", "me@example.com") == "denied"
 
 
+def test_store_token_checks_the_token_stores_it_and_names_who_jira_says_it_is():
+    said = []
+    with isolated(store_secret=lambda *a: "", api_token=lambda email: "tok123", my_name=lambda email: "Ruben"):
+        assert jb.store_token("me@example.com", "tok123", said.append) == "Ruben"
+        assert said == ["Stored 6 characters; reading back 6."]
+        try:
+            jb.store_token("me@example.com", "not a token!")
+            raise AssertionError("expected RuntimeError")
+        except RuntimeError as e:
+            assert "unexpected characters" in str(e)
+
+    def rejected(email):
+        raise RuntimeError("HTTP 401")
+
+    with isolated(store_secret=lambda *a: "", api_token=lambda email: "t", my_name=rejected):
+        try:
+            jb.store_token("me@example.com", "t")
+            raise AssertionError("expected RuntimeError")
+        except RuntimeError as e:
+            assert str(e) == "Jira rejected the token: HTTP 401"
+    with isolated(store_secret=lambda *a: "The Keychain refused"):
+        try:
+            jb.store_token("me@example.com", "t")
+            raise AssertionError("expected RuntimeError")
+        except RuntimeError as e:
+            assert str(e) == "The Keychain refused"
+
+
 if __name__ == "__main__":
     run(globals())
