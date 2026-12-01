@@ -183,6 +183,7 @@ def agent_places() -> list[dict[str, Any]]:
             "keys": set(label_keys(session.get("label"))) | set(label_keys(block.get("label"))),
             "state": "open",
             "label": session.get("label") or "",
+            "block_label": block.get("label") or "",
             "app": "",
             "msg": "",
             "title": "",
@@ -248,18 +249,24 @@ def start_agent_look(board: "workboard.Board", now: float) -> None:
     board.agents_worker = conf.background(work)
 
 
-def launch_agent(board: "workboard.Board", card: conf.Card, ask: launch.Asker) -> None:
+def launch_agent(board: "workboard.Board", card: conf.Card, ask: launch.Asker, suffix: str = "") -> None:
     """Switches to the agent session of the ticket: a Rex session or tab named after it, or one that runs an agent named
     after it (see agent_places). Starts a session (or, with agent_layout "tab", a tab) named after the ticket first when there
     is none, with what `ask` returns (see launch.Asker).
 
+    With a `suffix`, such as "-review", it is another session of the ticket: it is the one whose label is the key and the
+    suffix, so it does not stand in for the ticket's own session.
+
     The board hides as soon as it is settled what to start, before the session or tab loads, so it does not stay on
     screen while the agent starts. When starting fails, the board shows again with the reason."""
-    label = card["key"].lower()
+    label = card["key"].lower() + suffix
     in_tab = conf.env("AGENT_LAYOUT", "session") == "tab"
     hidden = False
     try:
-        existing = next((place for place in agent_places() if label in place["keys"]), None)
+        existing = next(
+            (place for place in agent_places() if (label in (place["label"], place["block_label"]) if suffix else label in place["keys"])),
+            None,
+        )
         if existing is None:
             chosen = ask()
             if chosen is None:

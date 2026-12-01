@@ -14,6 +14,11 @@ def person_name(value: dict[str, Any] | None) -> str:
     return (value or {}).get("displayName") or (value or {}).get("name") or ""
 
 
+def open_pulls(key: str) -> list["PullRequest"]:
+    """The open pull requests of ticket `key`, from Jira's development panel. It is empty without the API token."""
+    return [pull for pull in of_issue(reads.load_issue(key)).pulls if pull.status == "OPEN"]
+
+
 @dataclass
 class Subtask:
     key: str

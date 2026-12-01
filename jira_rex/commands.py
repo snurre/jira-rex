@@ -40,6 +40,7 @@ COMMANDS = [
     Command("copy_url", ticket=True),
     Command("open_in_browser", ticket=True),
     Command("start_agent", ticket=True),
+    Command("review_pr", ticket=True),
     Command(
         "step_status",
         "move to the previous / next status (or drag)",

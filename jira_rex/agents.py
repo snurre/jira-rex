@@ -68,6 +68,20 @@ def ask_agent(screen: curses.window, board: "workboard.Board", card: conf.Card) 
     return agent, launch.agent_argv(agent, launch.agent_prompt(card, extra))
 
 
+def start_review(screen: curses.window, board: "workboard.Board", card: conf.Card) -> None:
+    """Starts a Claude Code session, named after the ticket and "-review", that runs `/code-review` on the ticket's pull
+    request, or switches to it when it exists. Claude Code only, because the command is its own. Where the session
+    runs is the same as for start_agent."""
+    if "claude" not in launch.installed_agents():
+        board.msg = "Claude Code is not installed, and /code-review is its command"
+        return
+    ask = lambda: ("claude", launch.agent_argv("claude", f"/code-review PR {card['key']}"))  # noqa: E731
+    if rexio.in_rex():
+        rexio.launch_agent(board, card, ask, "-review")
+    else:
+        launch.run_here(board, ask, lambda: term.outside_curses(screen))
+
+
 def start_agent(screen: curses.window, board: "workboard.Board", card: conf.Card) -> None:
     """`i`: switches to the agent session of the ticket, or starts one after asking which agent to use (see
     rexio.launch_agent). Outside Rex, the agent runs in this terminal, and the board shows again when it ends."""

@@ -4,7 +4,7 @@ keys that change it in Jira."""
 import curses
 from collections.abc import Callable
 
-from . import actions, agents, changes, conf, jira, keymap, popups, workboard
+from . import actions, agents, changes, conf, jira, keymap, popups, ticket, workboard
 
 TicketHandler = Callable[[curses.window, "workboard.Board", conf.Card, list[conf.Card], int], None]
 
@@ -64,7 +64,19 @@ def on_sprint(screen: curses.window, board: "workboard.Board", card: conf.Card, 
     board.marked.clear()
 
 
+def on_review(screen: curses.window, board: "workboard.Board", card: conf.Card, many: list[conf.Card], keypress: int) -> None:
+    """`c`: starts a code review agent when the ticket has an open pull request, and says so when it has none."""
+    pulls = actions.try_wait_for(screen, board, f"Looking for a pull request of {card['key']}…", lambda: ticket.open_pulls(card["key"]))
+    if pulls is None:
+        return
+    if not pulls:
+        board.msg = f"{card['key']} has no open pull request"
+        return
+    agents.start_review(screen, board, card)
+
+
 TICKET_HANDLERS: dict[str, TicketHandler] = {
+    "review_pr": on_review,
     "copy_menu": lambda screen, board, card, many, keypress: actions.copy_menu(screen, board, card),
     "copy_url": lambda screen, board, card, many, keypress: actions.copy(board, jira.ticket_url(card["key"])),
     "open_in_browser": lambda screen, board, card, many, keypress: actions.open_url(board, jira.ticket_url(card["key"])),

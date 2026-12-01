@@ -75,6 +75,49 @@ def test_outside_rex_the_agent_runs_in_the_boards_terminal_and_the_board_comes_b
         assert b.msg.startswith("Could not start Claude Code")
 
 
+def test_c_starts_a_review_session_only_when_the_ticket_has_an_open_pull_request():
+    calls = []
+    open_pull = {"id": "#1", "name": "fix", "status": "OPEN"}
+    pulls = {"A-1": [open_pull], "A-3": [open_pull], "A-2": [{"id": "#2", "name": "old", "status": "MERGED"}]}
+
+    def fake_rex(*args):
+        calls.append(args)
+        if args[0] == "ls":
+            return json.dumps({"sessions": [{"label": "a-1", "session_id": "s1"}, {"label": "a-3-review", "session_id": "s3"}]})
+        if args[0] == "new":
+            return json.dumps({"session_id": "s2"})
+        return json.dumps({"clients": []})
+
+    def fake_issue(key, email="", issue_id=""):
+        return {"key": key, "fields": {}, "development": {"pulls": pulls.get(key, [])}}
+
+    env = {"REX_BLOCK": "board-block"}
+    with (
+        isolated(),
+        mock.patch.object(jb, "rex", fake_rex),
+        mock.patch.object(jb, "load_issue", fake_issue),
+        mock.patch.object(jb, "installed_agents", lambda: ["claude"]),
+        mock.patch.dict(os.environ, env),
+    ):
+
+        def press(key):
+            b = board([card(key, "In Dev")])
+            b.ci = 1
+            jb.handle_key(None, b, {}, ord("c"))
+            return b
+
+        for key in ("A-2", "A-4"):
+            msg = press(key).msg
+            assert msg == f"{key} has no open pull request" and not any(c[0] == "new" for c in calls), msg
+        press("A-1")  # a-1 is the ticket's own session, not its review session
+        new = next(c for c in calls if c[0] == "new")
+        assert new[1] == "a-1-review" and new[-1] == "/code-review PR A-1" and new[new.index("--") + 1] == "claude"
+        calls.clear()
+        assert "already exists" in press("A-3").msg and not any(c[0] == "new" for c in calls)
+        with mock.patch.object(jb, "installed_agents", list):
+            assert "not installed" in press("A-1").msg
+
+
 def test_the_agent_is_a_known_one_a_command_or_chosen_from_the_installed_ones():
     assert jb.agent_argv("gemini", "do it") == ["gemini", "-i", "do it"]
     assert jb.agent_argv("opencode", "do it") == ["opencode", "--prompt", "do it"]
