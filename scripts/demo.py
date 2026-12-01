@@ -31,7 +31,7 @@ os.makedirs(os.path.join(CACHE, "jira-rex"), exist_ok=True)
 with open(os.path.join(CACHE, "jira-rex", "last-project"), "w") as f:  # start on the board, not on the welcome list
     json.dump({"name": "SHOP", "settings": {"PROJECT": "SHOP"}, "backlog": False}, f)
 
-from jira_rex import jira, mainloop, system  # noqa: E402
+from jira_rex import jira, mainloop, reads, system, webpreviews  # noqa: E402
 
 PEOPLE = {name: {"accountId": f"demo-{n}", "displayName": name} for n, name in enumerate(["Ada Lovelace", "Alan Turing", "Grace Hopper"])}
 ME = {**PEOPLE["Ada Lovelace"], "emailAddress": "ada@example.com"}
@@ -162,14 +162,14 @@ def offline(*args: object, **kwargs: object) -> NoReturn:
     raise RuntimeError("the demo has no Jira")
 
 
-jira.fetch_all = fake_fetch_all
-jira.load_issue = fake_issue
+reads.fetch_all = fake_fetch_all
+reads.load_issue = fake_issue
 jira.acli = jira.rest = offline
 jira.my_email = lambda: ME["emailAddress"]
 jira.my_account = lambda email: ME["accountId"]
 jira.has_token = lambda email: True
 system.installed = lambda tool: True  # the demo needs no acli, gh or login
-jira.load_pull = fake_pull
-jira.load_page = fake_page
+webpreviews.load_pull = fake_pull
+webpreviews.load_page = fake_page
 
 mainloop.main()

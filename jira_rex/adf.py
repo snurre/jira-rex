@@ -1,13 +1,11 @@
 """Ticket text: Atlassian Document Format to styled lines, links and ticket keys."""
 
-import json
-import os
 import re
 import time
 from collections.abc import Iterable, Sequence
 from typing import Any
 
-from . import cache, jira, measure
+from . import jira, measure
 
 Span = tuple[str, str]  # text and style
 Line = list[Span]
@@ -134,39 +132,6 @@ def lozenge(text: str, color: str = "") -> Span:
 
 LINKABLE = re.compile(r"https?://[^\s<>\"'\[\]]+|" + TICKET_KEY.pattern)
 PROJECT_KEYS: frozenset[str] = frozenset()  # every Jira project you can see; empty until load_project_keys() knows them
-PROJECTS_TTL = 86400  # seconds the saved project list counts as fresh
-
-
-def load_project_keys(now: float | None = None) -> None:
-    """Sets PROJECT_KEYS from projects.json in the cache and, when that is a day old or missing, from the project
-    list. Runs in the background. PROJECT_KEYS is a lookup that only ever gets a new frozenset, so drawing can read it
-    at any time."""
-    global PROJECT_KEYS
-    path = os.path.join(cache.cache_dir(), "projects.json")
-    now = time.time() if now is None else now
-    try:
-        with open(path) as f:
-            saved = json.load(f)
-        PROJECT_KEYS = frozenset(saved["keys"])
-        if now - saved["fetched"] < PROJECTS_TTL:
-            return
-    except (OSError, ValueError, KeyError, TypeError):
-        pass
-    try:
-        data = jira.load_projects()
-    except (RuntimeError, ValueError):
-        return
-    keys = sorted({p["key"] for p in data if isinstance(p, dict) and isinstance(p.get("key"), str)})
-    if not keys:
-        return
-    PROJECT_KEYS = frozenset(keys)
-    try:
-        cache.private_dir(os.path.dirname(path))
-        with open(path + ".tmp", "w") as f:
-            json.dump({"keys": keys, "fetched": now}, f)
-        os.replace(path + ".tmp", path)
-    except OSError:
-        pass
 
 
 def linked_spans(text: str, style: str = "") -> list[Span]:

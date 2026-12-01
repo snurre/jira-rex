@@ -10,7 +10,7 @@ import time
 import traceback
 from typing import Any, TextIO
 
-from . import adf, conf, jira, rexio, system
+from . import adf, conf, jira, reads, rexio, system
 
 _lock: list[TextIO] = []  # the open board.lock while this process holds it
 
@@ -321,7 +321,7 @@ def preview_file(url: str) -> str:
 
 
 def read_preview(url: str) -> dict[str, Any] | None:
-    """The web preview of `url` that the details view saved (see jira.load_preview), or None."""
+    """The web preview of `url` that the details view saved (see webpreviews.load_preview), or None."""
     try:
         with open(preview_file(url)) as f:
             data = json.load(f)
@@ -337,6 +337,40 @@ def write_preview(url: str, preview: dict[str, Any]) -> None:
         private_dir(os.path.dirname(path))
         with open(path + ".tmp", "w") as f:
             json.dump({"v": conf.CACHE_VERSION, "url": url, "preview": preview}, f)
+        os.replace(path + ".tmp", path)
+    except OSError:
+        pass
+
+
+PROJECTS_TTL = 86400  # seconds the saved project list counts as fresh
+
+
+def load_project_keys(now: float | None = None) -> None:
+    """Sets adf.PROJECT_KEYS from projects.json in the cache and, when that is a day old or missing, from the project
+    list. Runs in the background. adf.PROJECT_KEYS is a lookup that only ever gets a new frozenset, so drawing can read it
+    at any time."""
+    path = os.path.join(cache_dir(), "projects.json")
+    now = time.time() if now is None else now
+    try:
+        with open(path) as f:
+            saved = json.load(f)
+        adf.PROJECT_KEYS = frozenset(saved["keys"])
+        if now - saved["fetched"] < PROJECTS_TTL:
+            return
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    try:
+        data = reads.load_projects()
+    except (RuntimeError, ValueError):
+        return
+    keys = sorted({p["key"] for p in data if isinstance(p, dict) and isinstance(p.get("key"), str)})
+    if not keys:
+        return
+    adf.PROJECT_KEYS = frozenset(keys)
+    try:
+        private_dir(os.path.dirname(path))
+        with open(path + ".tmp", "w") as f:
+            json.dump({"keys": keys, "fetched": now}, f)
         os.replace(path + ".tmp", path)
     except OSError:
         pass

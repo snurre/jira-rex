@@ -243,7 +243,7 @@ def test_fetch_all_marks_the_flagged_cards_and_survives_a_missing_token():
         mock.patch.object(jb, "fetch_rest", mock.Mock(side_effect=RuntimeError("no API token"))),
         mock.patch.object(jb, "fetch", lambda q: cards),
         mock.patch.object(jb, "fetch_parents", lambda e, q: {}),
-        mock.patch.object(jb, "_flag_field", ["customfield_9"]),  # known, so the first call is the search for the flags
+        mock.patch.object(jb, "FLAG_FIELD_ID", ["customfield_9"]),  # known, so the first call is the search for the flags
         mock.patch.object(jb, "_account", ["a1"]),
     ):
         with mock.patch.object(jb, "rest", rest):
@@ -275,7 +275,7 @@ def test_the_cards_come_through_rest_with_their_epics_and_flags_and_acli_is_the_
         return json.dumps(pages[len(paths) - 1])
 
     with (
-        isolated(_flag_field=[]),
+        isolated(FLAG_FIELD_ID=[]),
         mock.patch.object(jb, "rest", rest),
         mock.patch.object(jb, "fetch", mock.Mock(side_effect=AssertionError("acli is not needed"))),
     ):
@@ -301,7 +301,7 @@ def test_agile_pages_after_the_first_load_side_by_side_in_order():
             started.wait()
         return json.dumps({"issues": [issue(f"A-{start + n}") for n in range(min(2, 5 - start))], "total": 5})
 
-    with isolated(rest=rest, _flag_field=["customfield_9"]):
+    with isolated(rest=rest, FLAG_FIELD_ID=["customfield_9"]):
         assert [c["key"] for c in jb.agile_issues("me@example.com", "/rest/agile/1.0/board/9/backlog", "Backlog")] == [
             f"A-{n}" for n in range(5)
         ]
@@ -318,7 +318,7 @@ def test_the_backlog_loads_while_the_sprints_do():
             return json.dumps({"values": [{"id": 5, "name": "S5", "state": "active"}]})
         return json.dumps({"issues": [issue("S-1" if "/sprint/5/" in path else "B-1")], "total": 1})
 
-    with isolated(rest=rest, _flag_field=["customfield_9"]):
+    with isolated(rest=rest, FLAG_FIELD_ID=["customfield_9"]):
         assert [c["key"] for c in jb.fetch_backlog("me@example.com", "9")] == ["S-1", "B-1"]
 
 

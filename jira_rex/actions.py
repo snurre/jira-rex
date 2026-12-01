@@ -9,7 +9,7 @@ import time
 from collections.abc import Callable
 from typing import Any, TypeVar
 
-from . import adf, changes, conf, images, jira, paint, popups, rexio, system, workboard
+from . import adf, changes, conf, images, jira, paint, popups, reads, rexio, system, workboard, writes
 
 T = TypeVar("T")
 
@@ -142,7 +142,7 @@ def move_to_sprint(screen: curses.window, board: "workboard.Board", cards: list[
         board.msg = "Set the board option to move tickets between sprints"
         return
     try:
-        sprints = wait_for(screen, board, "Loading sprints…", lambda: jira.board_sprints(board.me or jira.my_email(), board_id))
+        sprints = wait_for(screen, board, "Loading sprints…", lambda: reads.board_sprints(board.me or jira.my_email(), board_id))
     except (RuntimeError, ValueError, KeyError) as e:
         board.msg = f"Could not load sprints: {e}"
         return
@@ -158,7 +158,7 @@ def move_to_sprint(screen: curses.window, board: "workboard.Board", cards: list[
 def link_ticket(screen: curses.window, board: "workboard.Board", card: conf.Card) -> None:
     """Links the ticket to another one: choose the link type and direction, then type the other ticket's key."""
     if not board.link_types:
-        link_types = try_wait_for(screen, board, "Loading link types…", jira.load_link_types)
+        link_types = try_wait_for(screen, board, "Loading link types…", reads.load_link_types)
         if link_types is None:
             return
         board.link_types = link_types
@@ -175,7 +175,7 @@ def edit_description(screen: curses.window, board: "workboard.Board", card: conf
     would lose."""
     key = card["key"]
     try:
-        description = wait_for(screen, board, f"Loading {key}…", lambda: jira.load_description(key))
+        description = wait_for(screen, board, f"Loading {key}…", lambda: reads.load_description(key))
     except RuntimeError as e:
         board.msg = f"Loading {key} failed: {e}"
         return
@@ -220,11 +220,11 @@ def new_ticket(screen: curses.window, board: "workboard.Board", parent: str | No
         return
     if not board.project_info:
         project = conf.PROJECT
-        info = try_wait_for(screen, board, "Loading ticket types…", lambda: jira.load_project(project))
+        info = try_wait_for(screen, board, "Loading ticket types…", lambda: reads.load_project(project))
         if info is None:
             return
         board.project_info = info
-    types = jira.ticket_types(board.project_info, conf.DEFAULT_TYPE, subtasks=bool(parent))
+    types = reads.ticket_types(board.project_info, conf.DEFAULT_TYPE, subtasks=bool(parent))
     if not types:
         board.msg = f"{conf.PROJECT} has no subtask type"
         return
@@ -262,7 +262,7 @@ def new_ticket(screen: curses.window, board: "workboard.Board", parent: str | No
             draft["parent"] = text if adf.TICKET_KEY.fullmatch(text) else None
         elif field == "sprint":
             try:
-                sprints = jira.board_sprints(board.me or jira.my_email(), board_id)
+                sprints = reads.board_sprints(board.me or jira.my_email(), board_id)
             except (RuntimeError, ValueError, KeyError) as e:
                 board.msg = f"Could not load sprints: {e}"
                 continue
@@ -275,7 +275,7 @@ def new_ticket(screen: curses.window, board: "workboard.Board", parent: str | No
             draft["status"] = popups.pick(screen, "Status after creating", [(name, name) for name in board.order()]) or draft["status"]
     project = conf.PROJECT
     try:
-        key = wait_for(screen, board, "Creating ticket…", lambda: jira.create_ticket(project, kind, summary, draft))
+        key = wait_for(screen, board, "Creating ticket…", lambda: writes.create_ticket(project, kind, summary, draft))
     except RuntimeError as e:
         board.msg = f"Creating ticket failed: {e}"
         return
@@ -339,7 +339,7 @@ def choose_priority(screen: curses.window, board: "workboard.Board", title: str,
     """Asks for a priority, loading the site's priorities once. Returns the name, or None when cancelled or unavailable."""
     try:
         if not board.priorities:
-            board.priorities = wait_for(screen, board, "Loading priorities…", lambda: jira.load_priorities(board.me or jira.my_email()))
+            board.priorities = wait_for(screen, board, "Loading priorities…", lambda: reads.load_priorities(board.me or jira.my_email()))
     except (RuntimeError, ValueError, KeyError) as e:
         board.msg = f"Could not load priorities: {e}"
         return None

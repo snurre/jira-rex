@@ -26,6 +26,7 @@ from . import (
     onboarding,
     paint,
     popups,
+    reads,
     rexio,
     workboard,
 )
@@ -353,7 +354,7 @@ def run(screen: curses.window) -> None:
     configured = [dict(cfg) for cfg in conf.PROJECTS]
     first_run = not os.path.exists(os.path.join(cache.cache_dir(), "last-project"))
     conf.background(cache.prune_cache)
-    conf.background(adf.load_project_keys)
+    conf.background(cache.load_project_keys)
     conf.background(cache.remember_site)
     board = navigate.show_project(boards, navigate.last_project(), backlog=navigate.last_backlog())
     navigate.start_board_list()
@@ -430,7 +431,7 @@ def main() -> None:
         sys.exit(onboarding.logout())
     if sys.argv[1:] == ["my-tickets"]:
         try:
-            print(json.dumps(jira.my_tickets()))
+            print(json.dumps(reads.my_tickets()))
         except (RuntimeError, ValueError, KeyError) as e:
             print(e, file=sys.stderr)
             sys.exit(1)

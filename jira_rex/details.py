@@ -5,7 +5,7 @@ import curses
 import time
 from typing import TYPE_CHECKING, Any
 
-from . import actions, adf, attachments, cache, changes, conf, jira, keymap, mainloop, measure, paint, popups, previews
+from . import actions, adf, attachments, cache, changes, conf, jira, keymap, mainloop, measure, paint, popups, previews, reads, webpreviews
 
 if TYPE_CHECKING:
     from . import workboard
@@ -28,7 +28,7 @@ def trimmed(lines: list["adf.Line"]) -> list["adf.Line"]:
 
 
 def detail_lines(issue: dict[str, Any], width: int) -> list["adf.Line"]:
-    """The lines of the details view for an issue from jira.load_issue (the REST or the `acli jira workitem view` form).
+    """The lines of the details view for an issue from reads.load_issue (the REST or the `acli jira workitem view` form).
     Each line is a list of (text, style) spans."""
     f = issue.get("fields") or {}
     name = lambda value: (value or {}).get("displayName") or (value or {}).get("name") or ""  # noqa: E731
@@ -152,7 +152,7 @@ def detail_lines(issue: dict[str, Any], width: int) -> list["adf.Line"]:
 def card_for(board: "workboard.Board", key: str, issue: dict[str, Any] | None) -> conf.Card:
     """The card of ticket `key` for the keys of the details view: the board's own card when the board shows the ticket,
     so a change shows on the board too, else a card made from the loaded issue."""
-    return next((c for c in board.cards if c["key"] == key), None) or jira.to_card(
+    return next((c for c in board.cards if c["key"] == key), None) or reads.to_card(
         {"key": key, "flagged": (issue or {}).get("flagged"), "fields": (issue or {}).get("fields") or {}}
     )
 
@@ -248,7 +248,7 @@ class Tickets:
 
         def work() -> None:
             try:
-                preview = jira.load_preview(self.email or jira.my_email(), url)
+                preview = webpreviews.load_preview(self.email or jira.my_email(), url)
                 cache.write_preview(url, preview)
                 self.previews_arrived[url] = ("ok", preview)
             except Exception as e:
@@ -271,9 +271,9 @@ class Tickets:
 
             def work() -> None:
                 with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
-                    remote = pool.submit(jira.fetch_remote_links, self.email or jira.my_email(), key)  # needs only the key
+                    remote = pool.submit(reads.fetch_remote_links, self.email or jira.my_email(), key)  # needs only the key
                     try:
-                        issue = jira.load_issue(key, self.email, saved_id)
+                        issue = reads.load_issue(key, self.email, saved_id)
                     except Exception as e:
                         self.arrived[key] = ("err", str(e))
                         self.links_arrived[key] = None
@@ -356,7 +356,7 @@ def details_tip(board: "workboard.Board", tickets: Tickets, hover: tuple[str, in
     if link.startswith("url:"):
         url = link[4:]
         tickets.open_preview(url)
-        pull = jira.preview_kind(url) == "pull"
+        pull = webpreviews.preview_kind(url) == "pull"
         failed = tickets.preview_errors.get(url)
         note = f"could not load: {failed}" if failed else paint.spinner(time.monotonic())
         rows = (previews.pull_preview_lines if pull else previews.page_preview_lines)(
@@ -527,7 +527,7 @@ def show_details(screen: curses.window, board: "workboard.Board", ticket_key: st
             point = (rows[max(0, min(my - y0 - 1, len(rows) - 1))] if rows else 0, max(mx - x0 - 2, 0))
             if kind == "move":
                 over = ticket_at(hits, mx, my)
-                if over and (over.startswith("file:") or (over.startswith("url:") and not jira.preview_kind(over[4:]))):
+                if over and (over.startswith("file:") or (over.startswith("url:") and not webpreviews.preview_kind(over[4:]))):
                     over = None  # an attachment, or a web link with no kind of preview
                 over = over if over != key else None
                 if not over:

@@ -5,7 +5,7 @@ import re
 from collections.abc import Callable
 from typing import Any
 
-from . import adf, conf, jira, workboard
+from . import adf, conf, jira, reads, workboard, writes
 
 
 def change_in_background(
@@ -72,7 +72,7 @@ def transition(board: "workboard.Board", moves: list[tuple[conf.Card, str]], rec
     def move(step: tuple[str, str, str]) -> tuple[str, str, str, str | None]:
         key, old, status = step
         try:
-            jira.transition_ticket(email, key, status)
+            writes.transition_ticket(email, key, status)
             return key, old, status, None
         except RuntimeError as e:
             return key, old, status, str(e)
@@ -97,7 +97,7 @@ def transitions_to_load(board: "workboard.Board", cards: list[conf.Card]) -> lis
 def load_transitions(board: "workboard.Board", missing: list[tuple[str, str]]) -> dict[tuple[str, str], set[str]]:
     """Asks Jira for the statuses that each (key, status) pair of `missing` may move to. Waits for Jira."""
     email = board.me or jira.my_email()
-    return dict(zip(missing, conf.side_by_side(lambda pair: jira.allowed_statuses(email, pair[0]), missing), strict=True))
+    return dict(zip(missing, conf.side_by_side(lambda pair: reads.allowed_statuses(email, pair[0]), missing), strict=True))
 
 
 def permitted_moves(board: "workboard.Board", cards: list[conf.Card]) -> dict[str, set[str]]:
@@ -135,7 +135,7 @@ def assign(
     record: bool = True,
     prefix: str = "",
 ) -> None:
-    """Assigns `cards`, a few side by side (see jira.assign_ticket), in the background. The cards show a spinner in place of their
+    """Assigns `cards`, a few side by side (see writes.assign_ticket), in the background. The cards show a spinner in place of their
     assignee until Jira confirms. `who` is an assignee (an account ID, @me, default or an email), or None to unassign;
     `person` is the record shown on the cards. With `record`, `undo()` can undo it. `prefix` starts the message, such as
     "Undone: "."""
@@ -152,7 +152,7 @@ def assign(
 
     def work() -> None:
         try:
-            jira.each_key(keys, lambda key: jira.assign_ticket(email, key, who))
+            writes.each_key(keys, lambda key: writes.assign_ticket(email, key, who))
             error = None
         except RuntimeError as e:
             error = str(e)
@@ -233,7 +233,7 @@ def person_with(board: "workboard.Board", **match: object) -> dict[str, Any] | N
 def post_comment(board: "workboard.Board", card: conf.Card, text: str) -> None:
     """Adds a comment to the ticket, in the background."""
     email = board.me or jira.my_email()
-    work = lambda: jira.comment_ticket(email, card["key"], text)  # noqa: E731
+    work = lambda: writes.comment_ticket(email, card["key"], text)  # noqa: E731
     change_in_background(board, [card], {}, work, f"Comment added to {card['key']}", f"Commenting on {card['key']}")
 
 
@@ -242,14 +242,14 @@ def change_summary(board: "workboard.Board", card: conf.Card, text: str) -> None
     if not text or text == card["summary"]:
         return
     email = board.me or jira.my_email()
-    work = lambda: jira.edit_ticket(email, card["key"], {"fields": {"summary": text}}, "--summary", text)  # noqa: E731
+    work = lambda: writes.edit_ticket(email, card["key"], {"fields": {"summary": text}}, "--summary", text)  # noqa: E731
     change_in_background(board, [card], {card["key"]: {"summary": text}}, work, f"{card['key']} summary updated", f"Editing {card['key']}")
 
 
 def change_description(board: "workboard.Board", card: conf.Card, text: str) -> None:
     """Saves `text` as the plain-text description of the ticket, in the background."""
     key = card["key"]
-    change_in_background(board, [card], {}, lambda: jira.save_description(key, text), f"{key} description updated", f"Saving {key}")
+    change_in_background(board, [card], {}, lambda: writes.save_description(key, text), f"{key} description updated", f"Saving {key}")
 
 
 def label_entries(board: "workboard.Board", cards: list[conf.Card]) -> list[dict[str, str]]:
@@ -284,7 +284,7 @@ def change_labels(board: "workboard.Board", cards: list[conf.Card], chosen: str)
         labels = [x for x in card.get("labels") or [] if x != label]
         changes[card["key"]] = {"labels": labels if remove else [*labels, label]}
     email = board.me or jira.my_email()
-    work = lambda: jira.each_key(keys, lambda key: jira.label_ticket(email, key, label, remove))  # noqa: E731
+    work = lambda: writes.each_key(keys, lambda key: writes.label_ticket(email, key, label, remove))  # noqa: E731
     who = ",".join(keys) if len(changed) < 4 else f"{len(changed)} tickets"
     change_in_background(board, changed, changes, work, f"{who}: {'removed' if remove else 'added'} the label {label}", f"Labelling {who}")
 
@@ -301,7 +301,7 @@ def send_to_sprint(board: "workboard.Board", cards: list[conf.Card], groups: dic
     target = groups.get(chosen, "Backlog")
     email, sprint = board.me or jira.my_email(), None if chosen == "backlog" else chosen
     keys = ",".join(c["key"] for c in cards)
-    work = lambda: jira.sprint_tickets(email, [c["key"] for c in cards], sprint)  # noqa: E731
+    work = lambda: writes.sprint_tickets(email, [c["key"] for c in cards], sprint)  # noqa: E731
     changes = {c["key"]: {"group": target} for c in cards if "group" in c}
     who = keys if len(cards) < 4 else f"{len(cards)} tickets"
     change_in_background(board, cards, changes, work, f"{who} moved to {target}", f"Moving {who} to {target}", refresh="always")
@@ -312,7 +312,7 @@ def toggle_watch(board: "workboard.Board", card: conf.Card) -> None:
     me, key, known = board.me or jira.my_email(), card["key"], board.account_id
 
     def work() -> str:
-        return f"Watching {key}" if jira.watch_ticket(me, key, known) else f"Stopped watching {key}"
+        return f"Watching {key}" if writes.watch_ticket(me, key, known) else f"Stopped watching {key}"
 
     change_in_background(board, [card], {}, work, None, f"Watching {key}")
 
@@ -334,7 +334,7 @@ def add_link(board: "workboard.Board", card: conf.Card, chosen: str, other: str)
         board.notify(f"“{other}” is not a ticket key" if other else "")
         return
     out_key, in_key = (card["key"], other) if direction == "out" else (other, card["key"])
-    work = lambda: jira.link_tickets(out_key, in_key, name)  # noqa: E731
+    work = lambda: writes.link_tickets(out_key, in_key, name)  # noqa: E731
     change_in_background(board, [card], {}, work, f"Linked {out_key} → {in_key} ({name})", f"Linking {out_key} → {in_key}")
 
 
@@ -343,7 +343,7 @@ def toggle_flag(board: "workboard.Board", cards: list[conf.Card]) -> None:
     flag = not all(c.get("flagged") for c in cards)
     todo = [c for c in cards if bool(c.get("flagged")) != flag]
     email, keys = board.me or jira.my_email(), [c["key"] for c in todo]
-    work = lambda: jira.each_key(keys, lambda key: jira.set_flagged(email, key, flag))  # noqa: E731
+    work = lambda: writes.each_key(keys, lambda key: writes.set_flagged(email, key, flag))  # noqa: E731
     who = keys[0] if len(keys) == 1 else f"{len(keys)} tickets"
     # When some tickets fail, the refresh shows which ones Jira did change.
     change_in_background(
@@ -365,7 +365,7 @@ def change_priority(board: "workboard.Board", cards: list[conf.Card], chosen: st
     email, keys = board.me or jira.my_email(), [c["key"] for c in todo]
 
     def work() -> None:
-        jira.each_key(keys, lambda key: jira.set_ticket_priority(email, key, chosen))
+        writes.each_key(keys, lambda key: writes.set_ticket_priority(email, key, chosen))
 
     who = keys[0] if len(keys) == 1 else f"{len(keys)} tickets"
     done = f"{who} priority is {chosen}" if len(keys) == 1 else f"Priority {chosen} on {who}"
@@ -386,7 +386,7 @@ def rank(board: "workboard.Board", card: conf.Card, neighbour: conf.Card, before
     board.cards.insert(board.cards.index(neighbour) + (0 if before else 1), card)
     board.select(card["key"])
     email, side = board.me or jira.my_email(), "above" if before else "below"
-    work = lambda: jira.rank_api(email, card["key"], neighbour["key"], before)  # noqa: E731
+    work = lambda: writes.rank_api(email, card["key"], neighbour["key"], before)  # noqa: E731
     change_in_background(
         board, [card], {}, work, f"{card['key']} ranked {side} {neighbour['key']}", f"Rank {card['key']}", refresh="on error"
     )
@@ -460,7 +460,7 @@ def finish_created(board: "workboard.Board", key: str, draft: dict[str, Any]) ->
     that Jira did not set, each as a reason. Waits for Jira."""
     if not any(draft[f] for f in ("priority", "sprint", "status")):
         return []
-    return jira.finish_new_ticket(board.me or jira.my_email(), key, draft)
+    return writes.finish_new_ticket(board.me or jira.my_email(), key, draft)
 
 
 def note_created(board: "workboard.Board", key: str | None, problems: list[str]) -> None:

@@ -3,7 +3,7 @@
 import curses
 from typing import TYPE_CHECKING, Any
 
-from . import adf, conf, details, jira, measure, onboarding, paint, popups
+from . import adf, conf, details, jira, measure, onboarding, paint, popups, webpreviews
 
 if TYPE_CHECKING:
     from . import workboard
@@ -83,7 +83,7 @@ def pull_preview_lines(pull: dict[str, Any] | None, width: int, note: str = "") 
 
 def fix_for(error: str) -> str | None:
     """The setup step (see LOGINS) that fixes a preview that failed with `error`, or None."""
-    if error in (jira.GH_MISSING, jira.GH_LOGGED_OUT):
+    if error in (webpreviews.GH_MISSING, webpreviews.GH_LOGGED_OUT):
         return "gh"
     return "token" if jira.auth_kind(error) == "token" else None
 
@@ -98,7 +98,7 @@ def offer_fix(screen: curses.window, board: "workboard.Board", tickets: "details
         OFFERED.add(kind)
         if kind == "gh":
             what, action = "Pull request previews need gh", onboarding.login_entry("gh")["name"][2:]
-            question = f"{what}. {'Log in now?' if error == jira.GH_LOGGED_OUT else 'Install it now?'}"
+            question = f"{what}. {'Log in now?' if error == webpreviews.GH_LOGGED_OUT else 'Install it now?'}"
         else:
             question, action = "Confluence previews need a Jira API token. Store one now?", onboarding.LOGINS["token"][0]
         paint.draw(screen, board, flush=False)

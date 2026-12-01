@@ -138,7 +138,7 @@ def test_a_refused_flag_goes_back_and_a_flagged_card_shows_the_flag():
     c = card("A-1", "In Dev")
     b = board([c])
     b.ci = 1
-    with isolated(rest=refuse, _flag_field=["customfield_10024"]):
+    with isolated(rest=refuse, FLAG_FIELD_ID=["customfield_10024"]):
         jb.handle_key(None, b, {}, ord("!"))
         assert not c.get("flagged") and "HTTP 400" in b.msg
     flagged = {**c, "flagged": True}

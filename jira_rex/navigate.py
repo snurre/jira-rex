@@ -9,7 +9,7 @@ import threading
 import time
 from typing import Any
 
-from . import actions, cache, conf, images, jira, measure, onboarding, popups, workboard
+from . import actions, cache, conf, images, jira, measure, onboarding, popups, reads, workboard
 
 OpenBoards = dict[int | tuple[int, str], "workboard.Board"]  # the boards made so far, by project index or (index, "backlog")
 
@@ -42,9 +42,9 @@ def board_entries(boards: list[dict[str, Any]], open_ids: set[str | None]) -> li
 def refresh_boards() -> list[dict[str, Any]]:
     """Reads the board list and your saved filters again and saves them, keeping the saved board settings. Returns the
     board list."""
-    boards = jira.load_boards()
+    boards = reads.load_boards()
     try:
-        filters = jira.load_filters()
+        filters = reads.load_filters()
     except (RuntimeError, ValueError):
         filters = []
     data = cache.read_boards_cache()
@@ -102,7 +102,7 @@ def cached_board_settings(email: str, board_id: str) -> conf.Settings:
     entry = (data.get("settings") or {}).get(str(board_id))
     if entry and time.time() - entry["fetched"] < cache.SETTINGS_TTL:
         return entry["settings"]
-    settings = jira.board_settings(email, board_id)
+    settings = reads.board_settings(email, board_id)
     data, now = cache.read_boards_cache(), time.time()
     # Settings older than SETTINGS_TTL would be fetched again anyway, so they leave the file here.
     fresh = {key: entry for key, entry in (data.get("settings") or {}).items() if now - entry.get("fetched", 0) < cache.SETTINGS_TTL}

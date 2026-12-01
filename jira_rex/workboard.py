@@ -10,7 +10,7 @@ from collections.abc import Callable, Collection
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, NamedTuple
 
-from . import cache, conf, jira
+from . import cache, conf, jira, reads
 
 
 class Column(NamedTuple):
@@ -180,7 +180,7 @@ class Board:
 
         def work() -> None:
             try:
-                self.pending = ("ok", jira.fetch_all(self.me, self.query, self.own_columns, self.board_id, self.backlog_id))
+                self.pending = ("ok", reads.fetch_all(self.me, self.query, self.own_columns, self.board_id, self.backlog_id))
             except Exception as e:
                 self.pending = ("err", str(e))
 
@@ -202,7 +202,7 @@ class Board:
 
         def work() -> None:
             try:
-                self.people_pending = ("ok", jira.load_assignable(self.me or jira.my_email(), self.project))
+                self.people_pending = ("ok", reads.load_assignable(self.me or jira.my_email(), self.project))
             except Exception as e:
                 self.people_pending = ("err", str(e))
 
