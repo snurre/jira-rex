@@ -255,6 +255,48 @@ def test_the_summary_stays_on_top_while_the_details_scroll():
     assert any(set(text) == {"─"} for _, text in drawn)  # the rule under the pinned title
 
 
+def test_home_and_end_scroll_the_details_to_the_top_and_the_bottom():
+    issue = json.loads(json.dumps(ISSUE))
+    issue["fields"]["description"] = "\n".join(f"word{n}" for n in range(200))
+    b = board([card("A-1", "In Dev")])
+
+    def frames(keys):
+        drawn = []
+        fake = mock.MagicMock()
+        fake.newwin.return_value.addstr.side_effect = lambda y, x, text, attr=0: drawn.append(text)
+        s = screen()
+        named = {"HOME": fake.KEY_HOME, "END": fake.KEY_END}
+        s.getch.side_effect = [named.get(key, key) for key in keys] + [ord("q")]
+        with mock.patch.object(jb, "curses", fake), mock.patch.object(jb, "acli", lambda *a: json.dumps(issue)):
+            jb.show_details(s, b, b.cards[0]["key"])
+        return drawn
+
+    assert "word199" not in frames([ord("j")])
+    assert "word199" in frames(["END"])
+    after_end = frames(["END", "HOME"])
+    assert "word0" in after_end[after_end.index("word199") :]
+
+
+def test_home_and_end_scroll_a_text_attachment_to_the_top_and_the_bottom():
+    attachment = {"id": "7", "filename": "notes.md", "mimeType": "text/markdown", "size": 10}
+    text = "\n\n".join(f"word{n}" for n in range(200))
+    b = board([card("A-1", "In Dev")])
+    drawn = []
+    fake = mock.MagicMock()
+    fake.newwin.return_value.addstr.side_effect = lambda y, x, text, attr=0: drawn.append(text)
+    s = screen()
+    s.getch.side_effect = [fake.KEY_END, fake.KEY_HOME, fake.KEY_END, ord("q")]
+    with (
+        mock.patch.object(jb, "curses", fake),
+        mock.patch.object(jb, "load", lambda email, record: ("text", text)),
+        mock.patch.object(jb, "draw", lambda *a, **k: None),
+        mock.patch.object(jb, "wait_for", lambda screen, board, note, work: work()),
+    ):
+        jb.show_attachment(s, b, attachment)
+    first = drawn.index("word199")
+    assert "word0" in drawn[first:] and "word199" in drawn[drawn.index("word0", first) :]  # the bottom, the top, the bottom
+
+
 def test_confluence_page_links_and_their_previews():
     with isolated(_site=["https://acme.atlassian.net"]):
         assert jb.page_id("https://acme.atlassian.net/wiki/spaces/ENG/pages/123/Asset+APIs") == "123"

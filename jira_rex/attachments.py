@@ -164,6 +164,10 @@ def show_attachment(screen: curses.window, board: "workboard.Board", attachment:
                 top += 1
             elif keypress in (ord("k"), curses.KEY_UP):
                 top -= 1
+            elif keypress == curses.KEY_HOME:
+                top = 0
+            elif keypress == curses.KEY_END:
+                top = len(lines)  # the clamp at the top of the loop puts it at the last page
             elif keypress in (ord(" "), curses.KEY_NPAGE):
                 top += page
             elif keypress == curses.KEY_PPAGE:

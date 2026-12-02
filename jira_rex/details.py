@@ -471,6 +471,10 @@ def show_details(screen: curses.window, board: "workboard.Board", ticket_key: st
             tops[key], focus = top + 1, None
         elif keypress in (ord("k"), curses.KEY_UP):
             tops[key], focus = top - 1, None
+        elif keypress == curses.KEY_HOME:
+            tops[key], focus = 0, None
+        elif keypress == curses.KEY_END:
+            tops[key], focus = len(lines), None  # the clamp above puts it at the last page
         elif keypress in (9, curses.KEY_BTAB) and links:
             step = 1 if keypress == 9 else -1
             if focus is None:

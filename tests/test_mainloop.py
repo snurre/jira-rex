@@ -1,5 +1,6 @@
 """The main loop: mouse reports, keys, idle work and crashes."""
 
+import curses
 import json
 import os
 import sys
@@ -83,6 +84,15 @@ def test_the_search_is_forgotten_when_the_board_ends_or_the_user_leaves_it_but_n
     with mock.patch.object(jb, "copy"), mock.patch.object(jb, "ticket_url", lambda key: "https://x/" + key):
         jb.handle_key(None, b, {}, ord("u"))
     assert b.search == "A"  # a key that stays on the board keeps it
+
+
+def test_home_and_end_select_the_first_and_the_last_card_of_the_column():
+    b = keys_board()
+    assert jb.handle_key(None, b, {}, curses.KEY_END) is b and b.current()["key"] == "A-2"
+    assert jb.handle_key(None, b, {}, curses.KEY_HOME) is b and b.current()["key"] == "A-1"
+    assert jb.handle_key(None, b, {}, curses.KEY_HOME) is b and b.current()["key"] == "A-1"
+    empty = board([], layout=None)
+    assert jb.handle_key(None, empty, {}, curses.KEY_END) is empty  # an empty board has nothing to select
 
 
 def test_in_rex_q_and_esc_hide_the_window_and_only_big_q_quits():

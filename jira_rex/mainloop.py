@@ -179,6 +179,10 @@ def handle_key(screen: curses.window, board: "workboard.Board", boards: "project
         board.row[board.ci] = min(board.row.get(board.ci, 0) + 1, max(len(items) - 1, 0))
     elif name == "up":
         board.row[board.ci] = max(board.row.get(board.ci, 0) - 1, 0)
+    elif name == "first":
+        board.row[board.ci] = 0
+    elif name == "last":
+        board.row[board.ci] = max(len(items) - 1, 0)
     elif name == "filter":
         actions.choose_filter(screen, board)
     elif name == "lanes":

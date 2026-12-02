@@ -114,7 +114,7 @@ There is one rule for the keys: **lowercase keys never change Jira, and uppercas
 
 | Key | Action |
 | --- | --- |
-| Arrow keys or `h` `j` `k` `l` | Select a card |
+| Arrow keys or `h` `j` `k` `l` | Select a card. `Home` and `End` select the first and the last card of the column. |
 | `Enter` | Open the ticket details |
 | `v` | Hide the board and show the ticket details in a new pane to the right of the pane you were in. The focus stays on the pane you were in. `q` closes the pane. Needs Rex. |
 | `g` | Go to a ticket by its key, such as `ABC-123`. A bare number uses the project on show. |
@@ -129,6 +129,8 @@ There is one rule for the keys: **lowercase keys never change Jira, and uppercas
 | `q` or `Esc` | Hide the board. It keeps running, so it opens again at once, as it was. `Esc` first clears the marks and then the search. Without Rex, `q` quits, and `Esc` does nothing more. |
 | `Q` | Quit the board |
 | `?` | All keys of this view |
+
+In the ticket details and the attachment viewer, `Home` and `End` scroll to the top and the bottom. In a list, `Ctrl-Home` and `Ctrl-End` jump to the first and the last entry.
 
 In a text box, such as the search, a comment or the filter of a list, the arrow keys move the cursor and `Home` and `End` jump to the ends of the line. Alt or Ctrl with `←` or `→`, and Alt-`b` and Alt-`f`, move by a word. `Backspace` and `Delete` remove a character, `Ctrl-W` or Alt-`Backspace` the word before the cursor, Alt-`d` the word after it, `Ctrl-U` everything before it and `Ctrl-K` everything after it. A click in the text places the cursor, and pasted text goes in on one line, with each line break turned into a space.
 

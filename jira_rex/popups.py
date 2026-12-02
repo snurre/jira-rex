@@ -247,6 +247,9 @@ def list_popup(
                         return None
                     query, cursor, idx = "", 0, 0
                     continue
+                if event in ("first", "last"):
+                    idx = 0 if event == "first" else max(len(shown) - 1, 0)
+                    continue
                 if isinstance(event, str):
                     query, cursor = edit_line(query, cursor, event) or (query, cursor)
                     idx = 0
@@ -549,6 +552,9 @@ def pick_person(
                         return None
                     query, cursor, idx, top = "", 0, 0, 0
                     continue
+                if event in ("first", "last"):
+                    idx = 0 if event == "first" else max(len(shown) - 1, 0)
+                    continue
                 if isinstance(event, str):
                     query, cursor = edit_line(query, cursor, event) or (query, cursor)
                     idx, top = 0, 0
@@ -709,6 +715,8 @@ CSI_KEYS = {  # (parameters, last byte) of an ESC [ sequence, by the name of the
     ("7", "~"): "home",
     ("4", "~"): "end",
     ("8", "~"): "end",
+    ("1;5", "H"): "first",
+    ("1;5", "F"): "last",
     ("", "H"): "home",
     ("", "F"): "end",
     ("", "D"): "left",

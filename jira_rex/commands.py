@@ -26,6 +26,8 @@ COMMANDS = [
     Command("right"),
     Command("up"),
     Command("down"),
+    Command("first"),
+    Command("last"),
     Command("filter", needs_card=False),
     Command("lanes"),
     Command("backlog", needs_card=False),

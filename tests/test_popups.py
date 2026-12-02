@@ -235,6 +235,25 @@ def test_a_click_in_a_text_box_places_the_cursor():
     assert b.search == "A-X2"
 
 
+def test_ctrl_home_and_ctrl_end_jump_to_the_first_and_last_entry_of_a_list():
+    options = [("To Do", "To Do"), ("In Dev", "In Dev"), ("Done", "Done")]
+    fake = mock.MagicMock()
+    names = iter(["last", "last", "first"])
+    with mock.patch.object(jb, "curses", fake), mock.patch.object(jb, "read_escape", lambda s: next(names)):
+        assert jb.pick(screen(["\x1b", "\n"]), "Status", options) == "Done"
+        assert jb.pick(screen(["\x1b", "\x1b", "\n"]), "Status", options) == "To Do"
+    entries = [{"value": "1", "name": "Alpha"}, {"value": "2", "name": "Beta"}]
+    with (
+        mock.patch.object(jb, "curses", fake),
+        mock.patch.object(jb, "KITTY", False),
+        mock.patch.object(jb, "read_escape", lambda s: "last"),
+    ):
+        assert jb.pick_person(screen(["\x1b", "\n"]), "Boards", entries, allow_text=False) == "2"
+    with mock.patch.object(jb, "curses", fake), mock.patch.object(jb, "read_escape", lambda s: "last"):
+        assert jb.pick(screen(["z", "z", "\x1b", "\n"]), "Status", options) is None  # nothing matches: nothing to jump to
+    assert jb.read_escape(EscapeScreen("[1;5F")) == "last" and jb.read_escape(EscapeScreen("[1;5H")) == "first"
+
+
 def test_every_list_searches_as_you_type_and_esc_clears_the_search_first():
     options = [("To Do", "To Do"), ("In Dev", "In Dev"), ("In Review", "In Review"), ("Done", "Done")]
     assert [v for _, v in jb.search_options(options, "rev")] == ["In Review"]
