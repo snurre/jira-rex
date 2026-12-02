@@ -1,9 +1,10 @@
 """The changes to tickets that need no screen: assignee rows, moves and ranks, and how the cards change while Jira works."""
 
 import json
+import time
 from unittest import mock
 
-from support import ME, PEOPLE, board, card, jb, keys_board, refresh_result, run
+from support import ME, PEOPLE, board, card, isolated, jb, keys_board, refresh_result, run
 
 
 def test_assignee_entries_follow_jiras_order_with_me_listed_once():
@@ -99,12 +100,35 @@ def test_permitted_moves_allow_every_status_until_the_workflow_is_loaded():
     b = keys_board()
     a1, a3 = b.cards[0], b.cards[2]
     with mock.patch.object(jb, "has_token", lambda email: True):
-        assert jb.transitions_to_load(b, [a1, a3]) == [("A-1", "In Dev"), ("A-3", "Triage")]
-        b.transitions[("A-1", "In Dev")] = {"Triage"}
+        assert jb.transitions_to_load(b, [a1, a3]) == [(("A", a1["type"], "In Dev"), "A-1"), (("A", a3["type"], "Triage"), "A-3")]
+        b.transitions[("A", a1["type"], "In Dev")] = {"Triage"}
         allowed = jb.permitted_moves(b, [a1, a3])
     assert allowed["A-1"] == {"Triage", "In Dev"} and allowed["A-3"] == set(b.order())
     with mock.patch.object(jb, "has_token", lambda email: False):
         assert jb.transitions_to_load(b, [a1]) == [] and jb.permitted_moves(b, [a1])["A-1"] == set(b.order())
+
+
+def test_one_workflow_answer_serves_every_ticket_of_its_project_type_and_status_and_is_kept_in_the_cache():
+    b = keys_board()
+    first = b.cards[0]
+    twin = {**first, "key": "A-9"}
+    other_type = {**first, "key": "A-8", "type": "Epic"}
+    other_status = {**first, "key": "A-7", "status": "Triage"}
+    asked = []
+    with mock.patch.object(jb, "has_token", lambda email: True), isolated():
+        missing = jb.transitions_to_load(b, [first, twin, other_type, other_status])
+        assert [key for _, key in missing] == ["A-9", "A-8", "A-7"] and len({group for group, _ in missing}) == 3  # the twin shares a group
+        with mock.patch.object(jb, "allowed_statuses", lambda email, key: asked.append(key) or {"Triage", key}):
+            loaded = jb.load_transitions(b, missing)
+        jb.remember_transitions(b, loaded)
+        assert jb.transitions_to_load(b, [first, twin, other_type, other_status]) == []
+        assert jb.permitted_moves(b, [first])["A-1"] == {"Triage", "A-9", "In Dev"}  # the answer for A-9 serves A-1
+        assert jb.permitted_moves(b, [other_type])["A-8"] == {"Triage", "A-8", "In Dev"}
+        assert jb.read_transitions() == b.transitions  # a board that starts later holds them at once
+        assert jb.read_transitions(now=time.time() + 25 * 3600) == {}  # a day on, Jira is asked again
+        jb.write_transitions({("A", "Task", "Done"): {"Backlog"}}, now=time.time() + 25 * 3600)
+        assert list(jb.read_transitions()) == [("A", "Task", "Done")]  # the stale ones went when the file was written
+    assert asked == ["A-9", "A-8", "A-7"]
 
 
 def test_neighbour_steps_and_move_by_step_move_only_what_the_workflow_allows():

@@ -103,13 +103,13 @@ def test_the_status_menu_loads_the_moves_the_board_does_not_hold_and_offers_what
     moved = []
     with (
         mock.patch.object(jb, "has_token", lambda email: True),
-        mock.patch.object(jb, "load_transitions", lambda board, missing: {pair: {"Triage"} for pair in missing}),
+        mock.patch.object(jb, "load_transitions", lambda board, missing: {group: {"Triage"} for group, _ in missing}),
         mock.patch.object(jb, "transition", lambda board, moves: moved.append([(c["key"], status) for c, status in moves])),
     ):
         children = rows_of(b, b.cards[1])["Move to a status"].children()
         assert [row.label for row in children] == ["Triage", "In Dev"] and children[1].hint == "current"
         children[0].value()
-    assert b.transitions == {("A-2", "In Dev"): {"Triage"}} and moved == [[("A-2", "Triage")]]
+    assert b.transitions == {("A", "Task", "In Dev"): {"Triage"}} and moved == [[("A-2", "Triage")]]
 
 
 def test_a_change_waits_while_jira_still_works_on_the_ticket():

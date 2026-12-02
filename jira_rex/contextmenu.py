@@ -4,7 +4,7 @@ import curses
 from collections.abc import Callable
 from typing import TypeVar
 
-from . import actions, boardcolumns, changes, conf, details, keymap, measure, paint, popups, ticketkeys, workboard
+from . import actions, boardcolumns, cache, changes, conf, details, keymap, measure, paint, popups, ticketkeys, workboard
 
 T = TypeVar("T")
 Action = Callable[[], None]
@@ -103,8 +103,8 @@ def status_children(board: "workboard.Board", many: list[conf.Card]) -> Children
     if not missing:
         return lambda: rows_of(changes.permitted_moves(board, many))
 
-    def keep(loaded: dict[tuple[str, str], set[str]]) -> list[Row]:
-        board.transitions.update(loaded)
+    def keep(loaded: dict[cache.TransitionGroup, set[str]]) -> list[Row]:
+        changes.remember_transitions(board, loaded)
         return rows_of(changes.permitted_moves(board, many))
 
     return when_loaded(preloaded(lambda: changes.load_transitions(board, missing)), keep, "transitions")

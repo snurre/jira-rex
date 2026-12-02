@@ -32,7 +32,7 @@ def allowed_moves(screen: curses.window, board: "workboard.Board", cards: list[c
         except (RuntimeError, ValueError, KeyError) as e:
             board.msg = f"Could not load transitions: {e}"
             return None
-        board.transitions.update(loaded)
+        changes.remember_transitions(board, loaded)
     return changes.permitted_moves(board, cards)
 
 

@@ -98,7 +98,7 @@ class Board:
         self.account_id = ""  # the user's Jira account ID, for "Mine" when Jira hides email addresses
         self.finished = []  # moves and assignments that Jira finished, for apply_finished
         self.priorities = []
-        self.transitions = {}  # (key, status): the statuses Jira allows that ticket to move to from that status
+        self.transitions = cache.read_transitions()  # (project, issue type, status): the statuses Jira allows such a ticket to move to
         self.link_types = []
         self.assignable = None
         self.people_worker = None

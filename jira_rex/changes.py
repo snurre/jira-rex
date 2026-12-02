@@ -5,7 +5,7 @@ import re
 from collections.abc import Callable
 from typing import Any
 
-from . import adf, conf, inflight, jira, reads, workboard, writes
+from . import adf, cache, conf, inflight, jira, reads, workboard, writes
 
 
 def change_in_background(
@@ -84,20 +84,35 @@ def transition(board: "workboard.Board", moves: list[tuple[conf.Card, str]], rec
     board.apply_finished()
 
 
-def transitions_to_load(board: "workboard.Board", cards: list[conf.Card]) -> list[tuple[str, str]]:
-    """The (key, status) pairs of `cards` whose allowed moves `board.transitions` does not hold yet. Empty without the API
-    token, because then Jira decides every move."""
+def transition_group(card: conf.Card) -> cache.TransitionGroup:
+    """What decides the moves of a ticket: its project and issue type (which pick its workflow) and its status. Tickets of
+    one group allow the same moves, whoever holds them."""
+    return card["key"].rsplit("-", 1)[0], card["type"], card["status"]
+
+
+def transitions_to_load(board: "workboard.Board", cards: list[conf.Card]) -> list[tuple[cache.TransitionGroup, str]]:
+    """One (group, key of a card in it) pair for each group of `cards` whose allowed moves `board.transitions` does not hold
+    yet. Empty without the API token, because then Jira decides every move."""
     email = board.me or jira.my_email()
     if not jira.has_token(email):
         return []
     # A busy card shows the status it moves to, so Jira's answer would be for another status. transition() skips it anyway.
-    return [(c["key"], c["status"]) for c in cards if c["key"] not in board.busy and (c["key"], c["status"]) not in board.transitions]
+    missing = {transition_group(c): c["key"] for c in cards if c["key"] not in board.busy and transition_group(c) not in board.transitions}
+    return list(missing.items())
 
 
-def load_transitions(board: "workboard.Board", missing: list[tuple[str, str]]) -> dict[tuple[str, str], set[str]]:
-    """Asks Jira for the statuses that each (key, status) pair of `missing` may move to. Waits for Jira."""
+def load_transitions(board: "workboard.Board", missing: list[tuple[cache.TransitionGroup, str]]) -> dict[cache.TransitionGroup, set[str]]:
+    """Asks Jira for the statuses that a ticket of each group of `missing` may move to, using the key that goes with it.
+    Waits for Jira."""
     email = board.me or jira.my_email()
-    return dict(zip(missing, conf.side_by_side(lambda pair: reads.allowed_statuses(email, pair[0]), missing), strict=True))
+    moves = conf.side_by_side(lambda pair: reads.allowed_statuses(email, pair[1]), missing)
+    return {group: allowed for (group, _), allowed in zip(missing, moves, strict=True)}
+
+
+def remember_transitions(board: "workboard.Board", loaded: dict[cache.TransitionGroup, set[str]]) -> None:
+    """Keeps the moves that Jira just allowed, on the board and in the cache, so they need no wait next time."""
+    board.transitions.update(loaded)
+    cache.write_transitions(loaded)
 
 
 def permitted_moves(board: "workboard.Board", cards: list[conf.Card]) -> dict[str, set[str]]:
@@ -106,8 +121,8 @@ def permitted_moves(board: "workboard.Board", cards: list[conf.Card]) -> dict[st
     allowed = {c["key"]: set(board.order()) for c in cards}
     if not jira.has_token(board.me or jira.my_email()):
         return allowed
-    known = [c for c in cards if c["key"] not in board.busy and (c["key"], c["status"]) in board.transitions]
-    allowed.update({c["key"]: board.transitions[(c["key"], c["status"])] | {c["status"]} for c in known})
+    known = [c for c in cards if c["key"] not in board.busy and transition_group(c) in board.transitions]
+    allowed.update({c["key"]: board.transitions[transition_group(c)] | {c["status"]} for c in known})
     return allowed
 
 

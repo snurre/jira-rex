@@ -149,6 +149,44 @@ def write_settings(**changes: object) -> None:
         pass
 
 
+TRANSITIONS_HOURS = 24  # how long the moves that a workflow allows stay in the cache
+TransitionGroup = tuple[str, str, str]  # (project key, issue type, status): the tickets that one workflow treats alike
+
+
+def saved_transitions(now: float) -> dict[TransitionGroup, tuple[set[str], float]]:
+    """The fresh entries of transitions.json as {group: ({status names}, when Jira said so)}."""
+    try:
+        with open(os.path.join(cache_dir(), "transitions.json")) as f:
+            rows = json.load(f)
+        return {
+            (project, kind, status): (set(moves), at) for project, kind, status, moves, at in rows if at >= now - TRANSITIONS_HOURS * 3600
+        }
+    except (OSError, ValueError, TypeError):
+        return {}
+
+
+def read_transitions(now: float | None = None) -> dict[TransitionGroup, set[str]]:
+    """The statuses that Jira allowed a ticket to move to, as {(project, issue type, status): {status names}}, from the
+    last `TRANSITIONS_HOURS` hours. A workflow belongs to a project and an issue type, so every ticket of a type in one
+    status allows the same moves."""
+    return {group: moves for group, (moves, _) in saved_transitions(time.time() if now is None else now).items()}
+
+
+def write_transitions(groups: dict[TransitionGroup, set[str]], now: float | None = None) -> None:
+    """Saves the moves of `groups` as just heard from Jira, beside the saved ones that are still fresh. Older entries go, so
+    the file stays as small as the workflows of the board."""
+    now = time.time() if now is None else now
+    entries = {**saved_transitions(now), **{group: (moves, now) for group, moves in groups.items()}}
+    path = os.path.join(cache_dir(), "transitions.json")
+    try:
+        private_dir()
+        with open(path + ".tmp", "w") as f:
+            json.dump([[*group, sorted(moves), at] for group, (moves, at) in entries.items()], f)
+        os.replace(path + ".tmp", path)
+    except OSError:
+        pass
+
+
 def ticket_file(key: str) -> str | None:
     """Where the details view saves a ticket. None for a key that is not a ticket key, so no other path is ever used."""
     return os.path.join(cache_dir(), "tickets", f"{key}.json") if adf.TICKET_KEY.fullmatch(key) else None

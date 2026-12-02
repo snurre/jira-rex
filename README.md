@@ -130,7 +130,7 @@ There is one rule for the keys: **lowercase keys never change Jira, and uppercas
 | `Q` | Quit the board |
 | `?` | All keys of this view |
 
-With the API token, `M`, `H`, `L` and a drag offer only the statuses that the ticket's workflow allows from its status now. The board asks Jira once per ticket and status. Without the token, they offer every status, and Jira refuses a move that its workflow does not allow.
+With the API token, `M`, `H`, `L` and a drag offer only the statuses that the ticket's workflow allows from its status now. Tickets of one project, issue type and status share a workflow step, so the board asks Jira once for each such group, and keeps the answer in its cache for 24 hours. Without the token, they offer every status, and Jira refuses a move that its workflow does not allow.
 
 The mouse works too. Click to select, double-click to open, right-click for a menu of the commands that act on the ticket (a command with choices, such as the status or the priority, opens a menu of them beside it), drag a card to move it, and rest on a card or a link to see a preview. In the ticket details, drag over text to copy it.
 
