@@ -8,7 +8,7 @@ import os
 import time
 from typing import Any
 
-from . import agents, boardcolumns, conf, humanize, images, measure, popups, previews, term, workboard
+from . import agents, boardcolumns, conf, humanize, images, keyhints, measure, popups, previews, term, workboard
 
 
 def visible_columns(total: int, width: int, wanted: int) -> int:
@@ -315,17 +315,41 @@ def draw_lanes(
     return " ".join(m for m in ("▲" if board.view.lane_top else "", "▼" if board.view.lane_top + (bottom - top) < total else "") if m)
 
 
-def key_help() -> str:
-    """The keys of the bottom line. In Rex, q hides the window and Q ends the board; without Rex, q quits."""
-    return HELP + (" · q hide · Q quit" if os.environ.get("REX_BLOCK") else " · q quit")
+def board_keys(board: "workboard.Board") -> str:
+    """The keys of the bottom line for what is active on the board, the ones that matter most for it first, because a narrow
+    window cuts the line at the end. With nothing to select: the keys that work. With marked tickets: what changes them all.
+    With a ticket: whether `A` assigns or reassigns it, whether `!` flags or unflags it, what `i` does with its agent, and the
+    search when one is on. The status of the ticket is not there, because its column shows it."""
+    if not board.columns():
+        return " ? keys · r refresh · / search · f filter · p projects · b backlog"
+    if board.marked:
+        return f" {len(board.marked)} marked · M move · A assign · P priority · T labels · S sprint · ! flag · x mark · Esc unmark · ? keys"
+    card = board.current()
+    keys = ["? keys"]
+    if board.search:
+        keys.append("Esc clear search")
+    if card:
+        keys.append("H L move")
+        keys.append("A reassign" if card["assignee"] else "A assign")
+        keys.append("! unflag" if card.get("flagged") else "! flag")
+        agent = board.agents.get(card["key"])
+        keys.append("i answer the agent" if agent and agent["state"] == "waiting" else "i go to agent" if agent else "i agent")
+    keys += ["enter details", "C comment", "o open", "v pane", "/ search", "f filter", "g key"]
+    keys += ["S sprint", "b board"] if board.flat else ["s lanes", "b backlog"]
+    return " " + " · ".join([*keys, "N new"])
 
 
-def help_line(w: int, updated: str = "") -> str:
-    """The bottom line, `w` cells wide: the key help, cut after the last whole entry that fits, and `updated` (how old
-    the data is) at the right, at least two spaces away."""
+def key_help(board: "workboard.Board | None" = None) -> str:
+    """The keys of the bottom line, for what is active on `board` (see board_keys), or the general ones without a board. In
+    Rex, q hides the window and Q ends the board; without Rex, q quits."""
+    return (HELP if board is None else board_keys(board)) + (" · q hide · Q quit" if os.environ.get("REX_BLOCK") else " · q quit")
+
+
+def help_line(w: int, updated: str = "", board: "workboard.Board | None" = None) -> str:
+    """The board's row of keys, `w` cells wide: the key help, cut after the last whole entry that fits, and `updated` (how
+    old the data is) at the right, at least two spaces away."""
     room = w - 1 - (len(updated) + 2 if updated else 0)
-    help_text = key_help()
-    keys = help_text if len(help_text) <= room else help_text[: max(help_text.rfind(" · ", 0, room - 2), 0)] + " …"
+    keys = keyhints.cut(key_help(board), room + 1)
     return (keys.ljust(room) + ("  " + updated if updated else ""))[: max(w - 1, 0)]
 
 
@@ -340,7 +364,8 @@ def draw(screen: curses.window, board: "workboard.Board", flush: bool = True) ->
     if not cols:
         if not draw_loading(screen, board, h, w):
             term.put(screen, 1, 1, board.msg or "No tickets match the query.")
-        term.put(screen, h - 1, 0, help_line(w), curses.A_DIM)
+        keyhints.set_base(lambda width, board=board: help_line(width, board=board))
+        keyhints.paint(screen)
         screen.noutrefresh()
         if flush:
             term.show()
@@ -417,7 +442,8 @@ def draw(screen: curses.window, board: "workboard.Board", flush: bool = True) ->
         term.put(screen, 2, x, label, color | (curses.A_REVERSE if idx == board.ci else curses.A_BOLD))
     draw_loading(screen, board, h, w)
     term.put(screen, h - 2, 0, board.msg[: w - 1], curses.A_BOLD)
-    term.put(screen, h - 1, 0, help_line(w, updated), curses.A_DIM)
+    keyhints.set_base(lambda width, board=board, updated=updated: help_line(width, updated, board))
+    keyhints.paint(screen)
     screen.noutrefresh()
     if flush:
         tip = board_tip(board, h, w)

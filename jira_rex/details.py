@@ -15,6 +15,7 @@ from . import (
     humanize,
     images,
     jira,
+    keyhints,
     keymap,
     logins,
     measure,
@@ -244,6 +245,40 @@ def scroll_to(line: int, pin: int, top: int, page: int) -> int:
     return max(0, line - pin - page // 3)
 
 
+def detail_keys(selected: tuple[int, int, int, str | None] | None, has_links: bool, find: str, found: int, hits: int) -> list[str]:
+    """The keys of the bottom line of the details view that matter for what is active: the selected link and what Enter does
+    with it, else Tab for the links; and the search, with its match, when there is one."""
+    target = (selected[3] or "") if selected else ""
+    if selected:
+        opens = "view file" if target.startswith("file:") else "open link" if target.startswith("url:") else "open ticket"
+        link = [f"enter {opens}", "tab next"]
+    else:
+        link = ["tab links"] if has_links else []
+    if hits:
+        found_keys = [f"/{find} {found + 1}/{hits}", "n next", "b prev", "Esc ends find"]
+    elif find:
+        found_keys = [f"/{find} no match", "Esc ends find"]
+    else:
+        found_keys = ["/ find"]
+    return [*link, *found_keys]
+
+
+def details_row(
+    selected: tuple[int, int, int, str | None] | None, has_links: bool, find: str, found: int, hits: int, said: str, at: int, last: int
+) -> str:
+    """The keys of the bottom row of the details view for its state now: what `said` (a message, or what the ticket is
+    doing), the selected link and the search (see detail_keys), then help, close and the history. `at` is the place in the
+    history of tickets and `last` its end."""
+    nav = [
+        *detail_keys(selected, has_links, find, found, hits),
+        "? keys",
+        "q close",
+        "[ back" if at else "",
+        "] forward" if at < last else "",
+    ]
+    return " " + " · ".join(filter(None, [said, *nav]))
+
+
 def selection_span(lines: list["adf.Line"], selection: Selection | None, n: int) -> tuple[int, int] | None:
     """The characters [a, b) of details line `n` inside `selection`, a pair of (line, column) points in either order, both
     included. None when line `n` is outside it."""
@@ -380,6 +415,11 @@ def show_details(screen: curses.window, board: "workboard.Board", ticket_key: st
     dirty, drawn_at, tip_drawn, was_loading = True, 0.0, False, False
     hits: list[tuple[int, int, int, str | None]] = []  # the links drawn last, as (y, x0, x1, link)
     find, found = "", 0  # the text searched for in the ticket, and which of its matches is the current one
+    keyhints.push(
+        lambda width: details_row(
+            selected, bool(links), find, found, len(matches), note or tickets.problem(history[at]), at, len(history) - 1
+        )
+    )
     while True:
         if board.apply_finished():
             dirty = True
@@ -467,10 +507,15 @@ def show_details(screen: curses.window, board: "workboard.Board", ticket_key: st
                         attr = curses.A_REVERSE if number == found else curses.A_BOLD | curses.A_UNDERLINE
                         term.put(win, 1 + n, 2 + measure.text_width(text[:start]), text[start:end], attr)
             more = f" {pin + top + 1 if top else 1}-{rows[-1] + 1} of {len(lines)} " if len(lines) > page else ""
-            searching = f"/{find} {found + 1}/{len(matches)}" if matches else f"/{find} no match" if find else "/ find"
-            nav = ("[ back" if at else "", "] forward" if at < len(history) - 1 else "", "tab links", searching, "? keys", "q close")
-            hint = note or tickets.status(key) or "click a link to open it, drag to copy text"
-            term.put(win, ph - 1, 2, f" {hint} · {' · '.join(x for x in nav if x)} {more}"[: pw - 4], curses.A_DIM)
+            age = tickets.refreshing(key)
+            if age:  # the age of the saved copy is at the bottom right of the view, not among the keys
+                term.put(win, ph - 1, max(pw - 3 - len(age), 2), f" {age} ", curses.A_DIM)
+            if fill:  # no board under it: the bottom row of the screen is the bottom edge of the view
+                room = pw - 5 - (len(age) + 3 if age else 0)
+                term.put(win, ph - 1, 2, f"{keyhints.row(room + 1)} {more}"[:room], curses.A_DIM)
+            else:
+                term.put(win, ph - 1, 2, more[: pw - 4 - (len(age) + 3 if age else 0)], curses.A_DIM)
+                keyhints.paint(screen)
             windows = [win]
             if hover is not None and resting:
                 windows.append(details_tip(board, tickets, issue, hover, h, w))
@@ -531,7 +576,9 @@ def show_details(screen: curses.window, board: "workboard.Board", ticket_key: st
         elif keypress in (10, 13):
             actions.open_url(board, jira.ticket_url(key))
         elif keypress == ord("?"):
-            popups.show_help(screen, keymap.DETAIL_KEYS)
+            target = (selected[3] or "") if selected else ""
+            kind = "file" if target.startswith("file:") else "url" if target.startswith("url:") else "ticket" if target else ""
+            popups.show_help(screen, keymap.detail_help(kind, bool(links), bool(find)))
         elif keypress == ord("U"):
             changes.undo(board)
             note = board.msg
@@ -601,9 +648,9 @@ def show_details(screen: curses.window, board: "workboard.Board", ticket_key: st
                 anchor, pressed_link = None, None
             tops[key] = tops[key] + {"up": -3, "down": 3}.get(kind, 0)
         if target and target.startswith("file:"):
-            found = ticketfiles.find(issue or {}, target[5:])
-            if found:
-                attachments.show_attachment(screen, board, found)
+            clicked_file = ticketfiles.find(issue or {}, target[5:])
+            if clicked_file:
+                attachments.show_attachment(screen, board, clicked_file)
                 note = board.msg
         elif target and target.startswith("url:"):
             actions.open_url(board, target[4:])
@@ -613,6 +660,7 @@ def show_details(screen: curses.window, board: "workboard.Board", ticket_key: st
             del history[at + 1 :]
             history.append(target)
             at, focus = at + 1, None
+    keyhints.pop()
     screen.timeout(-1)
     first = ticket_key
     if first in tickets.errors and first not in tickets.issues:

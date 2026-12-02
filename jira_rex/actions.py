@@ -9,7 +9,7 @@ import time
 from collections.abc import Callable
 from typing import Any, TypeVar
 
-from . import boardcolumns, changes, conf, images, measure, paint, popups, reads, rexio, system, term, workboard
+from . import boardcolumns, changes, conf, images, keyhints, measure, paint, popups, reads, rexio, system, term, workboard
 
 T = TypeVar("T")
 
@@ -67,6 +67,7 @@ def wait_for(screen: curses.window, board: "workboard.Board", note: str, work: C
     animated = not result
     if animated:  # still running: animate until it ends
         screen.timeout(100)
+        keyhints.push(keyhints.fixed(" esc stops waiting"))
         try:
             while not result:
                 board.msg = f"{term.spinner(time.monotonic())} {note}"
@@ -74,6 +75,7 @@ def wait_for(screen: curses.window, board: "workboard.Board", note: str, work: C
                 if screen.getch() == 27 and popups.read_mouse(screen) is None:
                     raise RuntimeError("cancelled")
         finally:
+            keyhints.pop()
             screen.timeout(-1)
     kind, value = result[0]
     if kind == "err":
@@ -330,6 +332,7 @@ def search_board(screen: curses.window, board: "workboard.Board") -> tuple[str, 
     board can be clicked while the search is open."""
     before, text = board.search, board.search
     cursor = len(text)
+    keyhints.push(keyhints.fixed(" type to filter the board · enter keeps the search · esc restores the old one · click a ticket"))
     curses.curs_set(1)
     try:
         while True:
@@ -358,6 +361,7 @@ def search_board(screen: curses.window, board: "workboard.Board") -> tuple[str, 
             elif (edited := popups.edit_line(text, cursor, keypress)) is not None:
                 text, cursor = edited
     finally:
+        keyhints.pop()
         curses.curs_set(0)
 
 

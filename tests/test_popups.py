@@ -221,7 +221,7 @@ def test_a_paste_is_read_whole_and_goes_into_the_line_on_one_line():
 
 def test_a_click_in_a_text_box_places_the_cursor():
     fake = mock.MagicMock()
-    # On this 40-row, 100-column screen the popup of ask is 70 wide from column 15 and 5 high from row 17: its text is at row 19, column 19.
+    # On this 40-row, 100-column screen the popup of ask is 70 wide from column 15 and 3 high from row 18: its text is at row 19, column 19.
     with mock.patch.object(jb, "curses", fake), mock.patch.object(jb, "read_escape", lambda s: ("press", 19 + 2, 19)):
         assert jb.ask(screen(["a", "b", "c", "d", "\x1b", "X", "\n"]), "Comment") == "abXcd"
     with mock.patch.object(jb, "curses", fake), mock.patch.object(jb, "read_escape", lambda s: ("press", 19 + 2, 5)):
@@ -309,6 +309,26 @@ def test_the_label_menu_colours_each_label_as_the_board_does():
     assert seen["-web"] == jb.label_style("web") and seen["typed"] == jb.label_style("brand-new")
 
 
+def test_every_popup_puts_its_keys_on_the_bottom_row_of_the_screen_and_none_inside_itself():
+    fake = mock.MagicMock()
+    rows, inside = [], []
+
+    def watched(*keys):
+        s = screen(keys)
+        s.addstr.side_effect = lambda y, x, text, attr=0: rows.append((y, text))
+        return s
+
+    fake.newwin.return_value.addstr.side_effect = lambda y, x, text, attr=0: inside.append(text)
+    options = [("To Do", "To Do"), ("In Dev", "In Dev")]
+    with mock.patch.object(jb, "curses", fake), mock.patch.object(jb, "read_escape", lambda s: None):
+        jb.ask(watched("\n"), "Comment")
+        jb.pick(watched("\n"), "Status", options)
+        jb.pick_person(watched("\n"), "Boards", [{"value": "1", "name": "Alpha"}], allow_text=False)
+    bottom = [text.strip() for y, text in rows if y == 39]  # the last row of this 40-row screen
+    assert bottom[0].startswith("type · enter sends") and bottom[1].startswith("type to search") and bottom[2].startswith("type to search")
+    assert not any("enter" in text for text in inside)  # nothing of it inside the popups
+
+
 def test_every_list_searches_as_you_type_and_esc_clears_the_search_first():
     options = [("To Do", "To Do"), ("In Dev", "In Dev"), ("In Review", "In Review"), ("Done", "Done")]
     assert [v for _, v in jb.search_options(options, "rev")] == ["In Review"]
@@ -322,8 +342,8 @@ def test_every_list_searches_as_you_type_and_esc_clears_the_search_first():
         assert jb.pick(screen(["z", "\n"]), "Status", options) is None  # no match: nothing to choose
         assert jb.pick(screen(["x", "\x1b", "\n"]), "Status", options) == "To Do"  # Esc cleared the search
         assert jb.pick(screen(["\x1b"]), "Status", options) is None
-    # On a 40-row screen the popup of 4 options starts at row 15 and its rows at row 18, so row 19 is "In Dev".
-    with mock.patch.object(jb, "curses", fake), mock.patch.object(jb, "read_escape", lambda s: ("press", 50, 19)):
+    # On a 40-row screen the popup of 4 options starts at row 16 and its rows at row 19, so row 20 is "In Dev".
+    with mock.patch.object(jb, "curses", fake), mock.patch.object(jb, "read_escape", lambda s: ("press", 50, 20)):
         assert jb.pick(screen(["\x1b"]), "Status", options) == "In Dev"
     with mock.patch.object(jb, "curses", fake), mock.patch.object(jb, "read_escape", lambda s: ("press", 0, 0)):
         assert jb.pick(screen(["\x1b"]), "Status", options) is None  # a click outside the popup cancels

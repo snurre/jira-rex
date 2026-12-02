@@ -284,10 +284,12 @@ class Tickets:
                 self.issues[key] = {**self.issues[key], "remotelinks": links}
         return failed
 
-    def status(self, key: str) -> str:
-        """The bottom line's note about `key`: how old the copy on show is while it refreshes, or why it failed."""
-        if key in self.errors:
-            return f"refresh failed: {self.errors[key]}" if key in self.issues else ""
-        if key in self.loading and key in self.issues:
-            return f"saved {humanize.age(time.time() - self.fetched[key])} ago · refreshing…"
-        return ""
+    def problem(self, key: str) -> str:
+        """Why the refresh of `key` failed, or "". Only for a ticket that shows from its saved copy."""
+        return f"refresh failed: {self.errors[key]}" if key in self.errors and key in self.issues else ""
+
+    def refreshing(self, key: str) -> str:
+        """How old the saved copy of `key` on show is, while it refreshes, or ""."""
+        if key in self.errors or not (key in self.loading and key in self.issues):
+            return ""
+        return f"saved {humanize.age(time.time() - self.fetched[key])} ago · refreshing…"

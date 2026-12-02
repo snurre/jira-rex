@@ -12,6 +12,89 @@ class Waiting:
     """Stands in for a running fetch thread."""
 
 
+def labels(rows):
+    return [key for key, _ in rows if key]
+
+
+def test_the_key_list_of_the_board_follows_what_is_active():
+    plain = jb.board_help(True, 0, False, False, False)
+    assert plain == jb.KEYS and jb.help_columns(1, plain)[0][0] == ("", "Navigation")
+    marked = jb.board_help(True, 3, False, False, False)
+    assert marked[0] == ("", "3 marked") and ("Esc", "clear the marks") in marked and marked[4:] == jb.KEYS
+    searching = jb.board_help(True, 0, True, False, False)
+    assert searching[:3] == [("", "Search"), ("/", "edit the search"), ("Esc", "clear the search")]
+    backlog = jb.board_help(True, 0, False, True, False)
+    assert "s" not in labels(backlog) and ("b", "switch back to the board") in backlog  # the backlog has no swimlanes
+    assert ("i", "go to the coding agent session of the ticket") in jb.board_help(True, 0, False, False, True)
+    nothing = jb.board_help(False, 0, False, False, False)
+    assert not {"enter space", "x", "y", "o", "v", "i", "c"} & set(labels(nothing)) and ("", "none: no ticket is selected") in nothing
+    for rows in (plain, marked, searching, backlog, nothing):
+        assert rows.count(("", "")) == 1  # one blank row between the columns
+
+
+def test_the_key_list_of_the_details_follows_the_link_and_the_search():
+    base = jb.detail_help("", True, False)
+    assert ("enter", "open this ticket in the browser") in base and "Tab / S-Tab" in labels(base) and "/  n b" in labels(base)
+    assert ("enter", "open the ticket") in jb.detail_help("ticket", True, False)
+    assert ("enter", "open the link in the browser") in jb.detail_help("url", True, False)
+    assert ("enter", "view the file here") in jb.detail_help("file", True, False)
+    assert "Tab / S-Tab" not in labels(jb.detail_help("", False, False))  # no links to move between
+    finding = jb.detail_help("", True, True)
+    assert "/  n b" not in labels(finding) and ("n b", "next / previous match") in finding
+    assert all(rows.count(("", "")) == 1 for rows in (base, finding, jb.detail_help("file", False, True)))
+
+
+def test_the_board_opens_the_key_list_for_what_is_active():
+    b = keys_board()
+    shown = []
+    with mock.patch.object(jb, "show_help", lambda screen, keys=None: shown.append(keys)):
+        jb.handle_key(None, b, {}, ord("?"))
+        b.marked = {"A-1"}
+        jb.handle_key(None, b, {}, ord("?"))
+    assert shown[0] == jb.KEYS and shown[1][0] == ("", "1 marked")
+
+
+def test_the_bottom_line_of_the_board_lists_the_keys_of_what_is_active():
+    b = keys_board()
+    with mock.patch.dict(os.environ, {"REX_BLOCK": "block"}):
+        assert jb.key_help().endswith("N new · q hide · Q quit")  # no board: the general keys
+        selected = b.current()  # A-1, In Dev, held by someone
+        line = jb.key_help(b)
+        assert line.startswith(" ? keys · H L move · A reassign · ! flag · i agent · enter details")
+        assert "In Dev" not in line and "Triage" not in line  # the column shows the status
+        assert "s lanes · b backlog" in line and line.endswith("N new · q hide · Q quit")
+        b.row = {1: 1}  # A-2 has nobody
+        assert " A assign · " in jb.key_help(b)
+        b.row = {1: 0}
+        selected["flagged"] = True
+        assert "! unflag" in jb.key_help(b)
+        b.search = "A"
+        assert jb.key_help(b).startswith(" ? keys · Esc clear search · H L move")
+        b.search = ""
+        b.agents = {"A-1": {"app": "claude", "state": "idle"}}
+        assert "i go to agent" in jb.key_help(b) and "i go to agent" not in jb.key_help(keys_board())
+        b.agents = {"A-1": {"app": "claude", "state": "waiting"}}
+        assert "i answer the agent" in jb.key_help(b)
+        b.marked = {"A-1", "A-2"}
+        assert jb.key_help(b).startswith(" 2 marked · M move · A assign") and "Esc unmark" in jb.key_help(b)
+        b.marked = set()
+        b.flat = True
+        assert "S sprint · b board" in jb.key_help(b) and "s lanes" not in jb.key_help(b)  # the backlog has no lanes
+        assert jb.key_help(board([], layout=None)).startswith(" ? keys · r refresh")  # nothing to select
+    assert "…" in jb.help_line(30, board=b) and len(jb.help_line(30, board=b)) <= 29  # it still cuts to the width
+
+
+def test_the_bottom_line_of_the_details_follows_the_link_and_the_search():
+    link = (4, 0, 5, "A-9")
+    assert jb.detail_keys(None, True, "", 0, 0) == ["tab links", "/ find"]
+    assert jb.detail_keys(None, False, "", 0, 0) == ["/ find"]
+    assert jb.detail_keys(link, True, "", 0, 0) == ["enter open ticket", "tab next", "/ find"]
+    assert jb.detail_keys((4, 0, 5, "url:https://x.io"), True, "", 0, 0)[0] == "enter open link"
+    assert jb.detail_keys((4, 0, 5, "file:7"), True, "", 0, 0)[0] == "enter view file"
+    assert jb.detail_keys(None, True, "bug", 1, 3) == ["tab links", "/bug 2/3", "n next", "b prev", "Esc ends find"]
+    assert jb.detail_keys(None, False, "zzz", 0, 0) == ["/zzz no match", "Esc ends find"]
+
+
 def test_card_height_follows_the_whole_title():
     long_title = card("A-1", "In Dev")
     long_title["summary"] = "word " * 20

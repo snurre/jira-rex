@@ -390,7 +390,7 @@ def test_a_failed_refresh_keeps_the_saved_copy_and_says_why():
         tickets = jb.Tickets("me@example.com")
         tickets.open("AB-1")  # the test module's acli fails
         assert tickets.apply() == ["AB-1"] and tickets.issues["AB-1"] == ISSUE
-        assert tickets.status("AB-1").startswith("refresh failed")
+        assert tickets.problem("AB-1").startswith("refresh failed") and tickets.refreshing("AB-1") == ""
 
 
 def test_a_refresh_that_ended_behind_a_popup_is_not_reported_as_working():

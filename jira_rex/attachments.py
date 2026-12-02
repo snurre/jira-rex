@@ -7,7 +7,7 @@ import struct
 import subprocess
 from typing import TYPE_CHECKING, Any
 
-from . import actions, adf, cache, images, jira, markdown, measure, paint, popups, system, term, textlayout, ticketfiles
+from . import actions, adf, cache, images, jira, keyhints, markdown, measure, paint, popups, system, term, textlayout, ticketfiles
 
 if TYPE_CHECKING:
     from . import workboard
@@ -120,6 +120,7 @@ def show_attachment(screen: curses.window, board: "workboard.Board", attachment:
         board.msg = f"{name}: this terminal cannot show images; press o in the details to open it in the browser"
         return
     top = 0
+    keyhints.push(keyhints.fixed(" o open in the browser · q close" + (" · j k scroll" if kind == "text" else "")))
     try:
         while True:
             h, w = screen.getmaxyx()
@@ -144,8 +145,8 @@ def show_attachment(screen: curses.window, board: "workboard.Board", attachment:
                 more = f" {top + 1}-{min(top + page, len(lines))} of {len(lines)} " if len(lines) > page else ""
             else:
                 lines, more = [], ""
-            hint = f" o open in the browser · q close {more}"
-            term.put(win, ph - 1, 2, measure.clip(hint, pw - 4), curses.A_DIM)
+            term.put(win, ph - 1, 2, measure.clip(more, pw - 4), curses.A_DIM)
+            keyhints.paint(screen)
             term.show(win)
             if kind == "image":
                 cols, rows = images.fit_image(*png_size(content), pw - 4, ph - 2)
@@ -173,5 +174,6 @@ def show_attachment(screen: curses.window, board: "workboard.Board", attachment:
             elif keypress == curses.KEY_PPAGE:
                 top -= page
     finally:
+        keyhints.pop()
         if images.KITTY:
             images.kitty_clear()

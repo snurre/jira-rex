@@ -277,6 +277,7 @@ def test_find_in_the_ticket_jumps_to_a_match_cycles_with_n_and_b_and_ends_with_e
     fake = mock.MagicMock()
     fake.newwin.return_value.addstr.side_effect = lambda y, x, text, attr=0: drawn.append(text)
     s = screen([*"word150", "\n"])
+    s.addstr.side_effect = lambda y, x, text, attr=0: drawn.append(text)  # the bottom row of the screen
     keys = [ord("/"), ord("n"), ord("b"), 27, 27]
     s.getch.side_effect = keys
     with (
@@ -297,6 +298,7 @@ def test_n_without_a_search_says_how_to_start_one():
     fake = mock.MagicMock()
     fake.newwin.return_value.addstr.side_effect = lambda y, x, text, attr=0: drawn.append(text)
     s = screen()
+    s.addstr.side_effect = lambda y, x, text, attr=0: drawn.append(text)
     s.getch.side_effect = [ord("n"), ord("q")]
     with mock.patch.object(jb, "curses", fake), mock.patch.object(jb, "acli", lambda *a: json.dumps(issue)):
         jb.show_details(s, b, b.cards[0]["key"])
@@ -758,11 +760,19 @@ def test_a_ticket_opened_before_shows_from_the_cache_while_it_refreshes():
         tickets = jb.Tickets("me@example.com")
         with mock.patch.object(jb, "background", queued.append):
             tickets.open("AB-1")
-        assert tickets.issues["AB-1"]["fields"]["summary"] == "old summary" and "refreshing" in tickets.status("AB-1")
+        assert (
+            tickets.issues["AB-1"]["fields"]["summary"] == "old summary"
+            and "refreshing" in tickets.refreshing("AB-1")
+            and tickets.problem("AB-1") == ""
+        )
         with mock.patch.object(jb, "acli", lambda *a: json.dumps(ISSUE)):
             queued.pop()()
         assert tickets.apply() == [] and tickets.issues["AB-1"]["fields"]["summary"] == "Fix the login page"
-        assert jb.read_ticket("AB-1")[0]["fields"]["summary"] == "Fix the login page" and tickets.status("AB-1") == ""
+        assert (
+            jb.read_ticket("AB-1")[0]["fields"]["summary"] == "Fix the login page"
+            and tickets.refreshing("AB-1") == ""
+            and tickets.problem("AB-1") == ""
+        )
         tickets.open("AB-1")  # loaded once per popup
         assert not tickets.loading
 
@@ -829,7 +839,7 @@ def test_the_ticket_keys_work_in_the_details_view_on_the_ticket_on_show():
         details_with([ord("M"), ord("?"), ord("U"), ord("q")], b, issue, extra)
     assert moved[0] == [("AB-1", "Triage")]  # the board's own card moved
     assert b.cards[0]["status"] == "In Dev"  # and U moved it back
-    assert helps == [jb.DETAIL_KEYS]
+    assert helps == [jb.detail_help("", True, False)]
 
 
 def test_the_details_view_acts_on_a_ticket_that_is_not_on_the_board():

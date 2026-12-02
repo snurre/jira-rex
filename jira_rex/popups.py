@@ -6,7 +6,7 @@ import time
 from collections.abc import Callable, Iterable, Mapping
 from typing import TYPE_CHECKING, Any, Generic, Literal, NamedTuple, TypeVar, cast, overload
 
-from . import conf, images, keymap, measure, term
+from . import conf, images, keyhints, keymap, measure, term
 
 if TYPE_CHECKING:
     from . import workboard
@@ -210,6 +210,8 @@ def list_popup(
     query, cursor, idx, ticked = "", 0, 0, set(chosen)
     indent = images.avatar_indent() if avatars else 0
     marks = 4 if multi else 0
+    action = "space ticks · enter applies" if multi else "enter chooses"
+    keyhints.push(keyhints.fixed(f" type to search · ↑↓ move · {action} · esc"))
     screen.timeout(-1)
     curses.curs_set(1)
     try:
@@ -220,14 +222,12 @@ def list_popup(
             idx = max(0, min(idx, len(shown) - 1))
             h, w = screen.getmaxyx()
             rows = [(f"[{'x' if value in ticked else ' '}] " if multi else "") + " " * indent + label for label, value in shown]
-            action = "space ticks · enter applies" if multi else "enter chooses"
-            hint = f"type to search · ↑↓ move · {action} · esc"
             # The size comes from every option, not the matches, so the popup keeps its size while you type and no old frame shows.
-            ph = min(max(len(options) + (1 if typed else 0), 1) + 5, h - 2)
+            ph = min(max(len(options) + (1 if typed else 0), 1) + 4, h - 2)
             widest = [measure.text_width(label) + marks + indent for label, _ in options]
-            pw = min(max([*widest, measure.text_width(title) + 10, len(hint), 24]) + 4, w - 2)
+            pw = min(max([*widest, measure.text_width(title) + 10, 24]) + 4, w - 2)
             y0, x0 = (h - ph) // 2, (w - pw) // 2
-            page = max(ph - 5, 1)
+            page = max(ph - 4, 1)
             top = max(0, idx - page + 1)
             win = popup(h, w, ph, pw, y0, x0)
             win.box()
@@ -246,7 +246,7 @@ def list_popup(
                     images.want_avatar(account_id, win_top + 3 + n, win_left + 2 + marks)
             if not rows:
                 term.put(win, 3, 2, "no match", curses.A_DIM)
-            term.put(win, ph - 2, 2, hint[: pw - 4], curses.A_DIM)
+            keyhints.paint(screen)
             win.move(1, min(4 + column, pw - 2))
             term.show(win)
             keypress = read_key(screen)
@@ -296,6 +296,7 @@ def list_popup(
             elif (edited := edit_line(query, cursor, keypress)) is not None:
                 (query, cursor), idx = edited, 0
     finally:
+        keyhints.pop()
         curses.curs_set(0)
 
 
@@ -402,13 +403,22 @@ def menu_popup(screen: curses.window, title: str, rows: list[MenuRow[T]], at: tu
     A menu beside a row closes when the pointer moves to another row or off the menus. Enter or a click chooses a row and
     returns its value, or opens its menu. The right arrow and `l` open it, and the left arrow, `h` and Esc close it, or close the
     menu when it is the only one. A click outside the menus returns None. A right click raises `ContextClickError`."""
+    keyhints.push(keyhints.fixed(" ↑↓ move · → open a menu beside · enter chooses · esc closes · right-click elsewhere moves it"))
+    try:
+        return run_menus(screen, title, rows, at)
+    finally:
+        keyhints.pop()
+
+
+def run_menus(screen: curses.window, title: str, rows: list[MenuRow[T]], at: tuple[int, int]) -> T | None:
+    """The loop of `menu_popup`: draws the menus and reads the keys until a row is chosen or the menus close."""
     levels = [_MenuLevel()]
     screen.timeout(-1)
     while True:
         h, w = screen.getmaxyx()
         loading, windows = False, []
         screen.touchwin()  # puts the board back under the menus, which takes a menu that closed off the screen
-        screen.noutrefresh()
+        keyhints.paint(screen)
         for depth, level in enumerate(levels):
             level.rows, waiting = menu_rows(level, rows)
             loading |= waiting
@@ -536,6 +546,7 @@ def pick_person(
         ]
         return list_popup(screen, title, options, typed=typed if allow_text else None, colors=colors)
     query, cursor, idx, top = "", 0, 0, 0
+    keyhints.push(keyhints.fixed(" type to search · ↑↓ move · enter chooses · esc"))
     screen.timeout(-1)
     curses.curs_set(1)
     try:
@@ -570,6 +581,7 @@ def pick_person(
                 if e.get("person") and images.KITTY:
                     win_top, win_left = win.getbegyx()
                     images.want_avatar(e["person"]["accountId"], win_top + y, win_left + 2, (AVATAR_COLS, PERSON_ROWS))
+            keyhints.paint(screen)
             win.move(1, min(4 + column, pw - 2))
             term.show(screen, win)
             keypress = read_key(screen)
@@ -613,6 +625,7 @@ def pick_person(
             elif (edited := edit_line(query, cursor, keypress)) is not None:
                 (query, cursor), idx, top = edited, 0, 0
     finally:
+        keyhints.pop()
         curses.curs_set(0)
         images.hide_avatars()  # the avatars of the list go; the next frame of the screen under it shows its own again
 
@@ -620,20 +633,21 @@ def pick_person(
 def ask(screen: curses.window, title: str, initial: str = "") -> str | None:
     """Single-line input popup. Returns the text, or None when cancelled."""
     text, cursor = initial, len(initial)
+    keyhints.push(keyhints.fixed(" type · enter sends · esc cancels"))
     screen.timeout(-1)
     curses.curs_set(1)
     try:
         while True:
             h, w = screen.getmaxyx()
             pw = min(max(70, len(title) + 6), w - 2)
-            y0, x0 = (h - 5) // 2, (w - pw) // 2
-            win = popup(h, w, 5, pw, y0, x0)
+            y0, x0 = (h - 3) // 2, (w - pw) // 2
+            win = popup(h, w, 3, pw, y0, x0)
             win.box()
             term.put(win, 0, 2, frame_title(title, pw))
             shown, column, shown_start = view_text(text, cursor, pw - 6)
-            term.put(win, 2, 2, "> " + shown)
-            term.put(win, 3, 2, "enter send · esc cancel", curses.A_DIM)
-            win.move(2, 4 + column)
+            term.put(win, 1, 2, "> " + shown)
+            keyhints.paint(screen)
+            win.move(1, 4 + column)
             term.show(win)
             keypress = read_key(screen)
             if keypress in ("\n", "\r"):
@@ -644,11 +658,12 @@ def ask(screen: curses.window, title: str, initial: str = "") -> str | None:
                     return None
                 if isinstance(event, str):
                     text, cursor = edit_line(text, cursor, event) or (text, cursor)
-                elif event[0] == "press" and event[2] == y0 + 2 and event[1] >= x0 + 4:
+                elif event[0] == "press" and event[2] == y0 + 1 and event[1] >= x0 + 4:
                     cursor = click_cursor(text, shown_start, event[1] - x0 - 4)
             elif (edited := edit_line(text, cursor, keypress)) is not None:
                 text, cursor = edited
     finally:
+        keyhints.pop()
         curses.curs_set(0)
 
 
@@ -666,7 +681,17 @@ def show_help(screen: curses.window, keys: list[tuple[str, str]] | None = None) 
     other key or click closes it. Mouse moves and the wheel do not, because the details view reports every move."""
     keys = keymap.KEYS if keys is None else keys
     top = 0
+    scrolling = [False]
+    keyhints.push(lambda width: " j k scroll · any other key closes" if scrolling[0] else " any key closes")
     screen.timeout(-1)
+    try:
+        show_keys(screen, keys, top, scrolling)
+    finally:
+        keyhints.pop()
+
+
+def show_keys(screen: curses.window, keys: list[tuple[str, str]], top: int, scrolling: list[bool]) -> None:
+    """The loop of `show_help`. `scrolling` tells the bottom row whether the list is taller than the popup."""
     while True:
         h, w = screen.getmaxyx()
         label = max(len(k) for k, _ in keys) + 2  # the key column fits the longest key label
@@ -674,8 +699,8 @@ def show_help(screen: curses.window, keys: list[tuple[str, str]] | None = None) 
         groups = help_columns(column if 2 * column + 4 <= w - 2 else 0, keys)
         tallest = max(len(g) for g in groups)
         width = min(column * len(groups) + 4, w - 2)
-        height = min(tallest + 4, h - 2)
-        page = height - 4
+        height = min(tallest + 2, h - 2)
+        page = height - 2
         top = max(0, min(top, tallest - page))
         win = popup(h, w, height, width, (h - height) // 2, (w - width) // 2)
         win.box()
@@ -689,7 +714,8 @@ def show_help(screen: curses.window, keys: list[tuple[str, str]] | None = None) 
                 else:
                     term.put(win, 1 + n, x, text[: width - x - 2], curses.A_UNDERLINE)
         scrolls = tallest > page
-        term.put(win, height - 2, 2, ("j/k scroll · any other key closes" if scrolls else "any key closes")[: width - 4], curses.A_DIM)
+        scrolling[0] = scrolls
+        keyhints.paint(screen)
         term.show(win)
         keypress = read_key(screen, wide=False)
         if scrolls and keypress in (ord("j"), curses.KEY_DOWN, ord("k"), curses.KEY_UP):

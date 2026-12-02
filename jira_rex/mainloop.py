@@ -202,7 +202,8 @@ def handle_key(screen: curses.window, board: "workboard.Board", boards: "project
     elif name in ("next_project", "previous_project") and len(conf.PROJECTS) > 1:
         return projects.show_project(boards, (conf.CURRENT + (1 if name == "next_project" else -1)) % len(conf.PROJECTS))
     elif name == "help":
-        popups.show_help(screen)
+        agent = bool(card and board.agents.get(card["key"]))
+        popups.show_help(screen, keymap.board_help(bool(card), len(board.marked), bool(board.search), board.flat, agent))
     elif name == "refresh":
         board.start_fetch()
     elif name == "toggle_unassigned":

@@ -145,3 +145,50 @@ DETAIL_KEYS = [
     ("", "Actions on this ticket"),
     *action_rows(True),
 ]
+
+
+CARD_ROWS = {"enter space", "x", "y", "u", "o", "v", "i", "c", "rest on a card"}  # the rows of KEYS that need a selected ticket
+
+
+def board_help(has_card: bool, marked: int, searching: bool, flat: bool, has_agent: bool) -> list[tuple[str, str]]:
+    """The keys of the `?` popup on the board, for what is active: the ticket selected (or none), the marked tickets, a search,
+    the backlog, and whether the ticket has an agent session. Same shape as KEYS: navigation, one blank row, actions."""
+    split = KEYS.index(("", ""))
+    navigation, actions = list(KEYS[:split]), list(KEYS[split + 1 :])
+    if not has_card:
+        navigation = [row for row in navigation if row[0] not in CARD_ROWS]
+        actions = [("", "Actions"), ("", "none: no ticket is selected")]
+    if flat:
+        navigation = [row for row in navigation if row[0] != "s"]
+        navigation = [(key, "switch back to the board" if key == "b" else text) for key, text in navigation]
+    if has_agent:
+        navigation = [(key, "go to the coding agent session of the ticket" if key == "i" else text) for key, text in navigation]
+    if marked:
+        context = [
+            ("", f"{marked} marked"),
+            ("M A P T S ! H L", "change all of them"),
+            ("x", "mark or unmark the selected ticket"),
+            ("Esc", "clear the marks"),
+        ]
+    elif searching:
+        context = [("", "Search"), ("/", "edit the search"), ("Esc", "clear the search")]
+    else:
+        context = []
+    return [*context, *navigation, ("", ""), *actions]
+
+
+def detail_help(link: str, has_links: bool, finding: bool) -> list[tuple[str, str]]:
+    """The keys of the `?` popup in the ticket details, for what is active: the kind of the selected link ("ticket", "url",
+    "file" or ""), whether the ticket has links, and whether a search is on. Same shape as DETAIL_KEYS."""
+    opens = {"ticket": "open the ticket", "url": "open the link in the browser", "file": "view the file here"}
+    rows = []
+    for key, text in DETAIL_KEYS:
+        if key == "Tab / S-Tab" and not has_links:
+            continue
+        if key == "enter":
+            rows.append((key, opens[link] if link else "open this ticket in the browser"))
+        elif key == "/  n b" and finding:
+            rows += [("/", "change the text to find"), ("n b", "next / previous match"), ("Esc", "end the search, then close the ticket")]
+        else:
+            rows.append((key, text))
+    return rows
