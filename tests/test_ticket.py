@@ -1,8 +1,9 @@
 """A ticket as plain data: what the details view holds, before any frontend lays it out."""
 
 import copy
+from unittest import mock
 
-from support import ISSUE, ME, OTHER, jb, run
+from support import ISSUE, ME, OTHER, isolated, jb, run
 
 
 def test_a_ticket_holds_the_facts_of_the_issue_as_plain_data():
@@ -63,6 +64,34 @@ def test_a_picture_is_linked_to_the_newest_image_attachment_of_its_file_name():
         {"key": "A-1", "fields": {"description": {"type": "doc", "content": [{"type": "mediaSingle", "content": [odd]}]}}}
     )
     assert "attachment" not in jb.pictures_in(unmatched.description)[0].attrs
+
+
+def test_the_tickets_a_ticket_links_to_load_into_the_cache_ahead_and_fail_silently():
+    loaded = []
+
+    def load_issue(key, email="", saved_id=""):
+        loaded.append(key)
+        if key == "AB-4":
+            raise RuntimeError("no such ticket")
+        return {"key": key, "fields": {"summary": f"about {key}"}}
+
+    tickets = jb.Tickets("me@example.com")
+    fresh = {"key": "AB-3", "fields": {}}
+    with isolated(), mock.patch.object(jb, "load_issue", load_issue):
+        jb.write_ticket("AB-3", fresh)  # saved a moment ago: not loaded again
+        tickets.preload(["AB-2", "AB-2", "AB-3", "AB-4"])
+        assert sorted(loaded) == ["AB-2", "AB-4"]
+        assert jb.read_ticket("AB-2")[0]["fields"]["summary"] == "about AB-2" and jb.read_ticket("AB-4") is None
+        tickets.preload(["AB-2", "AB-4"])
+        assert sorted(loaded) == ["AB-2", "AB-4"]  # not again in the same popup
+        assert tickets.errors == {} and "AB-4" not in tickets.loaded  # opening AB-4 later loads it as usual
+        tickets.open("AB-2")
+        assert tickets.issues["AB-2"]["fields"]["summary"] == "about AB-2"  # shows at once, from the cache
+    many = [f"AB-{n}" for n in range(100, 140)]
+    loaded.clear()
+    with isolated(), mock.patch.object(jb, "load_issue", load_issue):
+        jb.Tickets("me@example.com").preload(many)
+    assert len(loaded) == jb.PRELOAD_MOST
 
 
 if __name__ == "__main__":

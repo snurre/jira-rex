@@ -279,6 +279,11 @@ def details_row(
     return " " + " · ".join(filter(None, [said, *nav]))
 
 
+def ticket_key_of(target: str) -> str:
+    """The ticket key of a link target of the details lines, or "" for a web link or an attachment."""
+    return "" if target.startswith(("url:", "file:")) else target
+
+
 def selection_span(lines: list["adf.Line"], selection: Selection | None, n: int) -> tuple[int, int] | None:
     """The characters [a, b) of details line `n` inside `selection`, a pair of (line, column) points in either order, both
     included. None when line `n` is outside it."""
@@ -449,6 +454,8 @@ def show_details(screen: curses.window, board: "workboard.Board", ticket_key: st
             item = ticket.of_issue(issue)
             fetch_avatars(board, item.people)
             fetch_pictures(board, item)
+            linked = (ticket_key_of(target) for _, _, _, target in line_links(rendered[2]) if target)
+            tickets.preload([other for other in linked if other and other != key])
         lines = rendered[2] if issue else waiting_lines(tickets, key, time.monotonic(), pw - 4, ph - 3)
         links = line_links(lines)
         page = ph - 3

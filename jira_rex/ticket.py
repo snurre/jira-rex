@@ -173,6 +173,10 @@ def of_issue(issue: dict[str, Any]) -> Ticket:
     )
 
 
+PRELOAD_MOST = 12  # the most tickets that one ticket makes the popup load ahead
+PRELOAD_FRESH = 300  # seconds: a saved ticket this young is not loaded ahead again
+
+
 class Tickets:
     """The tickets of one details popup. A ticket shows at once from the cache when it was opened before, and loads in
     the background once per popup to bring it up to date. Results arrive in `arrived`, which `apply` takes in the main
@@ -193,6 +197,7 @@ class Tickets:
         self.preview_errors = {}
         self.preview_loading = set()
         self.previews_arrived = {}
+        self.preloads = set()  # tickets that this popup loaded ahead, or looked at, so it does not do it again
 
     def open_preview(self, url: str) -> None:
         """Shows the saved web preview of `url` at once, and loads it in the background, once per popup."""
@@ -247,6 +252,27 @@ class Tickets:
                 self.links_arrived[key] = links
 
             conf.background(work)
+
+    def preload(self, keys: list[str]) -> None:
+        """Loads the tickets of `keys`, the ones the ticket on show links to, into the cache in the background, so that opening
+        one shows its saved copy at once. Skips what this popup has loaded, is loading or looked at, and what the cache saved
+        in the last PRELOAD_FRESH seconds, and loads at most PRELOAD_MOST of them, a few at a time. A load that fails is
+        dropped: opening that ticket later loads it as usual, and shows the error then."""
+        wanted = [k for k in dict.fromkeys(keys) if k not in self.preloads and k not in self.loading and k not in self.loaded]
+        self.preloads.update(wanted)
+        saved = {k: cache.read_ticket(k) for k in wanted[:PRELOAD_MOST]}
+        todo = [k for k, copy in saved.items() if not copy or time.time() - copy[1] >= PRELOAD_FRESH]
+        if not todo:
+            return
+
+        def load(key: str) -> None:
+            try:
+                copy = saved[key]
+                cache.write_ticket(key, reads.load_issue(key, self.email, str((copy[0] if copy else {}).get("id") or "")))
+            except Exception:  # noqa: S110
+                pass
+
+        conf.background(lambda: conf.side_by_side(load, todo))
 
     def reload(self, key: str) -> None:
         """Loads `key` again, for example after a subtask was added to it."""

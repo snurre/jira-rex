@@ -461,7 +461,7 @@ def test_n_in_the_details_view_creates_a_subtask_and_reloads_the_ticket():
             mock.patch.object(b, "start_fetch", lambda note="", keep=False: None),
         ):
             jb.show_details(s, b, b.cards[0]["key"])
-    assert views == ["A-1", "A-1"]
+    assert views.count("A-1") == 2 and set(views) == {"A-1", "A-2", "A-3", "A-9"}  # the linked tickets load ahead, once each
     assert created[0][:9] == ("jira", "workitem", "create", "--project", "A", "--type", "Sub-task", "--summary", "Write tests")
     assert created[0][9:11] == ("--parent", "A-1") and b.msg == "Created A-10"
 
