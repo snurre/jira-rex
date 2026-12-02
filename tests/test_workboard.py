@@ -240,7 +240,7 @@ def test_search_needs_every_word_and_ignores_case():
 
 def test_search_board_keeps_the_search_on_enter_and_restores_it_on_esc():
     b = board([card("A-1", "In Dev")])
-    with mock.patch.object(jb, "curses", mock.MagicMock()), mock.patch.object(jb, "read_mouse", lambda s: None):
+    with mock.patch.object(jb, "curses", mock.MagicMock()), mock.patch.object(jb, "read_escape", lambda s: None):
         jb.search_board(screen(["l", "o", "x", "\x7f", "\n"]), b)
         assert b.search == "lo" and b.msg == ""
         jb.search_board(screen(["z", "\x1b"]), b)
@@ -250,7 +250,7 @@ def test_search_board_keeps_the_search_on_enter_and_restores_it_on_esc():
 def test_a_click_while_searching_keeps_the_search_and_is_handed_back_but_a_move_is_not():
     b = board([card("A-1", "In Dev")])
     events = [("move", 3, 4), ("press", 5, 6)]
-    with mock.patch.object(jb, "curses", mock.MagicMock()), mock.patch.object(jb, "read_mouse", lambda s: events.pop(0)):
+    with mock.patch.object(jb, "curses", mock.MagicMock()), mock.patch.object(jb, "read_escape", lambda s: events.pop(0)):
         assert jb.search_board(screen(["l", "\x1b", "o", "\x1b"]), b) == ("press", 5, 6)
     assert b.search == "lo" and b.msg == "" and not events
 

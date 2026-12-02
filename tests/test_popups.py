@@ -107,12 +107,132 @@ def test_the_checklist_ticks_rows_with_space_and_applies_with_enter():
     options = [("Mine  (1)", "me"), ("Unassigned  (2)", "unassigned"), ("Other  (1)", "a2")]
     fake = mock.MagicMock()
     down = fake.KEY_DOWN
-    with mock.patch.object(jb, "curses", fake), mock.patch.object(jb, "read_mouse", lambda s: None):
+    with mock.patch.object(jb, "curses", fake), mock.patch.object(jb, "read_escape", lambda s: None):
         assert jb.pick_many(screen([" ", down, " ", down, down, " ", " ", "\n"]), "Assignee", options, []) == ["me", "unassigned"]
         assert jb.pick_many(screen([down, " ", "\x1b"]), "Assignee", options, ["me"]) is None  # Esc cancels
         assert jb.pick_many(screen([" ", "\n"]), "Assignee", options, ["me", "a2"]) == ["a2"]
         # Typing searches; Space then ticks the best match, not the row that was there before.
         assert jb.pick_many(screen(["o", "t", "h", " ", "\n"]), "Assignee", options, []) == ["a2"]
+
+
+class EscapeScreen:
+    """Feeds read_escape the bytes that follow an ESC."""
+
+    def __init__(self, text):
+        self.keys = [ord(ch) for ch in text]
+
+    def timeout(self, ms):
+        pass
+
+    def getch(self):
+        return self.keys.pop(0) if self.keys else -1
+
+    def get_wch(self):
+        if not self.keys:
+            raise curses.error("no input")
+        return chr(self.keys.pop(0))
+
+
+def test_edit_text_moves_by_character_and_word_and_deletes_a_character_a_word_or_a_side():
+    edit = jb.edit_line
+    text = "fix the login bug"
+    assert edit(text, 17, "\x02") == (text, 16) and edit(text, 0, "\x02") == (text, 0)  # Ctrl-B stops at the start
+    assert edit(text, 16, "\x06") == (text, 17) and edit(text, 17, "\x06") == (text, 17)
+    assert edit(text, 7, "\x01") == (text, 0) and edit(text, 7, "\x05") == (text, 17)
+    assert [edit(text, 17, "word_left")[1], edit(edit(text, 17, "word_left")[0], 14, "word_left")[1]] == [14, 8]
+    assert edit(text, 0, "word_right")[1] == 3 and edit(text, 3, "word_right")[1] == 7
+    assert edit(text, 8, "\x7f") == ("fix thelogin bug", 7) and edit(text, 0, "\x7f") == (text, 0)
+    assert edit(text, 3, "\x04") == ("fixthe login bug", 3) and edit(text, 17, "\x04") == (text, 17)
+    assert edit(text, 17, "\x17") == ("fix the login ", 14) and edit(text, 11, "\x17") == ("fix the in bug", 8)
+    assert edit("a  ", 3, "\x17") == ("", 0)  # blanks before the word go with it
+    assert edit(text, 7, "delete_word_right") == ("fix the bug", 7)
+    assert edit(text, 7, "\x15") == (" login bug", 0) and edit(text, 7, "\x0b") == ("fix the", 7)
+    assert edit("ab", 1, "X") == ("aXb", 2) and edit("ab", 1, "\t") is None and edit("ab", 1, "\x1b") is None
+
+
+def test_view_text_keeps_the_cursor_in_view_in_a_line_that_is_too_long():
+    assert jb.view_text("hello", 2, 20) == ("hello", 2, 0)
+    assert jb.view_text("0123456789", 10, 5) == ("56789", 5, 5)  # the end, up to the cursor, which starts at character 5
+    assert jb.view_text("0123456789", 4, 6) == ("012345", 4, 0)  # the cursor is at 4, and the rest fills the room
+
+
+def test_read_escape_names_the_editing_keys_and_still_reads_mouse_reports():
+    read = lambda text: jb.read_escape(EscapeScreen(text))  # noqa: E731
+    assert read("") is None
+    assert (
+        read("b") == "word_left" and read("f") == "word_right" and read("d") == "delete_word_right" and read("\x7f") == "delete_word_left"
+    )
+    assert read("[1;5D") == "word_left" and read("[1;3C") == "word_right" and read("[3~") == "delete" and read("[H") == "home"
+    assert read("[<0;31;6M") == ("press", 30, 5) and read("[<64;5;6M") == ("up", 4, 5)
+    assert read("x") == ("other", 0, 0) and read("[99~") == ("other", 0, 0)
+    leftover = EscapeScreen("[1;5Dabc")
+    jb.read_escape(leftover)
+    assert leftover.keys == [ord(c) for c in "abc"]  # the sequence is read to its end, so no stray characters are typed
+
+
+def test_a_text_box_edits_in_the_middle_of_the_line():
+    fake = mock.MagicMock()
+    keys = ["h", "e", "l", "l", "o", " ", "w", "o", "r", "l", "d", "\x01", "X", "\x05", "\x17", "!", "\n"]
+    with mock.patch.object(jb, "curses", fake):
+        assert jb.ask(screen(keys), "Comment") == "Xhello !"
+        assert jb.ask(screen(["a", "b", "c", fake.KEY_LEFT, fake.KEY_LEFT, "X", fake.KEY_DC, "\n"]), "Comment") == "aXc"
+        assert jb.ask(screen(["a", " ", "b", "\x15", "c", "\n"]), "Comment") == "c"  # Ctrl-U deletes what is before the cursor
+        assert jb.ask(screen(["a", "b", "c", "\x02", "\x0b", "\n"]), "Comment") == "ab"
+    words = iter(["word_left", "delete_word_right", None])
+    with mock.patch.object(jb, "curses", fake), mock.patch.object(jb, "read_escape", lambda s: next(words)):
+        assert jb.ask(screen([*"ab cd", "\x1b", "\x1b", "\n"]), "Comment") == "ab"  # Alt-b, Alt-d, then a plain Esc cancels
+        assert jb.ask(screen(["x", "\x1b"]), "Comment") is None
+
+
+def test_the_other_text_boxes_edit_too_and_a_search_keeps_its_cursor():
+    fake = mock.MagicMock()
+    options = [("To Do", "To Do"), ("In Dev", "In Dev"), ("In Review", "In Review")]
+    with mock.patch.object(jb, "curses", fake):
+        assert jb.pick(screen(["x", "d", "e", "v", "\x01", fake.KEY_DC, "\n"]), "Status", options) == "In Dev"  # "xdev" -> "dev"
+    entries = [{"value": "1", "name": "Alpha board"}, {"value": "2", "name": "Beta board"}]
+    with mock.patch.object(jb, "curses", fake), mock.patch.object(jb, "KITTY", False):
+        assert jb.pick_person(screen(["b", "z", "\x7f", "e", "\n"]), "Boards", entries, allow_text=False) == "2"
+    b = board([card("A-1", "In Dev"), card("A-2", "In Dev")])
+    with mock.patch.object(jb, "curses", fake), mock.patch.object(jb, "read_escape", lambda s: "home"):
+        jb.search_board(screen(["2", "\x1b", "A", "-", "\n"]), b)
+    assert b.search == "A-2"  # Home, then "A-" in front of the 2
+
+
+def test_a_click_in_a_line_points_at_the_character_under_it():
+    assert jb.click_cursor("hello world", 0, 0) == 0 and jb.click_cursor("hello world", 0, 5) == 5
+    assert jb.click_cursor("hello world", 0, 99) == 11  # past the end: the end
+    assert jb.click_cursor("0123456789", 5, 2) == 7  # the shown part starts at character 5
+    assert jb.click_cursor("ab", 0, -3) == 0
+    assert jb.click_cursor("日本語", 0, 3) == 1  # a wide character takes two cells
+
+
+def test_a_paste_is_read_whole_and_goes_into_the_line_on_one_line():
+    assert jb.read_escape(EscapeScreen("[200~one\ntwo\x1b[201~")) == "paste:one\ntwo"
+    after = EscapeScreen("[200~ab\x1b[201~cd")
+    assert jb.read_escape(after) == "paste:ab" and after.keys == [ord("c"), ord("d")]  # what follows the paste is not eaten
+    assert jb.read_escape(EscapeScreen("[200~cut off")) == "paste:cut off"  # no end marker: it ends when the input does
+    assert jb.read_escape(EscapeScreen("[200~ñ日\x1b[201~")) == "paste:ñ日"
+    assert jb.edit_line("ab", 1, "paste:x\ny\r\nz\t") == ("ax y z b", 7)
+    assert jb.edit_line("", 0, "paste:") == ("", 0)
+    fake = mock.MagicMock()
+    with mock.patch.object(jb, "curses", fake), mock.patch.object(jb, "read_escape", lambda s: "paste:line one\nline two"):
+        assert jb.ask(screen(["a", "\x1b", "\n"]), "Comment") == "aline one line two"  # Enter after the paste sends it once
+
+
+def test_a_click_in_a_text_box_places_the_cursor():
+    fake = mock.MagicMock()
+    # On this 40-row, 100-column screen the popup of ask is 70 wide from column 15 and 5 high from row 17: its text is at row 19, column 19.
+    with mock.patch.object(jb, "curses", fake), mock.patch.object(jb, "read_escape", lambda s: ("press", 19 + 2, 19)):
+        assert jb.ask(screen(["a", "b", "c", "d", "\x1b", "X", "\n"]), "Comment") == "abXcd"
+    with mock.patch.object(jb, "curses", fake), mock.patch.object(jb, "read_escape", lambda s: ("press", 19 + 2, 5)):
+        assert jb.ask(screen(["a", "b", "c", "d", "\x1b", "X", "\n"]), "Comment") == "abcdX"  # a click on another row does not move it
+    options = [("To Do", "To Do"), ("In Dev", "In Dev"), ("In Review", "In Review")]
+    with mock.patch.object(jb, "curses", fake), mock.patch.object(jb, "read_escape", lambda s: ("press", 0, 0)):
+        assert jb.pick(screen(["\x1b"]), "Status", options) is None  # a click outside still cancels
+    b = board([card("A-1", "In Dev"), card("A-2", "In Dev")])
+    with mock.patch.object(jb, "curses", fake), mock.patch.object(jb, "read_escape", lambda s: ("press", 1 + 2, 38)):
+        assert jb.search_board(screen(["A", "-", "2", "\x1b", "X", "\n"]), b) is None  # a click in the search line stays in it
+    assert b.search == "A-X2"
 
 
 def test_every_list_searches_as_you_type_and_esc_clears_the_search_first():
@@ -121,7 +241,7 @@ def test_every_list_searches_as_you_type_and_esc_clears_the_search_first():
     assert [v for _, v in jb.search_options(options, "")] == ["To Do", "In Dev", "In Review", "Done"]
     assert jb.search_options(options, "zzz") == []
     fake = mock.MagicMock()
-    with mock.patch.object(jb, "curses", fake), mock.patch.object(jb, "read_mouse", lambda s: None):
+    with mock.patch.object(jb, "curses", fake), mock.patch.object(jb, "read_escape", lambda s: None):
         assert jb.pick(screen(["d", "e", "v", "\n"]), "Status", options) == "In Dev"
         assert jb.pick(screen([fake.KEY_DOWN, fake.KEY_DOWN, "\n"]), "Status", options) == "In Review"
         assert jb.pick(screen(["j", "\n"]), "Status", options) is None  # j is a letter now: it searches, and nothing has a j
@@ -129,9 +249,9 @@ def test_every_list_searches_as_you_type_and_esc_clears_the_search_first():
         assert jb.pick(screen(["x", "\x1b", "\n"]), "Status", options) == "To Do"  # Esc cleared the search
         assert jb.pick(screen(["\x1b"]), "Status", options) is None
     # On a 40-row screen the popup of 4 options starts at row 15 and its rows at row 18, so row 19 is "In Dev".
-    with mock.patch.object(jb, "curses", fake), mock.patch.object(jb, "read_mouse", lambda s: ("press", 50, 19)):
+    with mock.patch.object(jb, "curses", fake), mock.patch.object(jb, "read_escape", lambda s: ("press", 50, 19)):
         assert jb.pick(screen(["\x1b"]), "Status", options) == "In Dev"
-    with mock.patch.object(jb, "curses", fake), mock.patch.object(jb, "read_mouse", lambda s: ("press", 0, 0)):
+    with mock.patch.object(jb, "curses", fake), mock.patch.object(jb, "read_escape", lambda s: ("press", 0, 0)):
         assert jb.pick(screen(["\x1b"]), "Status", options) is None  # a click outside the popup cancels
 
 

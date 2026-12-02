@@ -9,7 +9,7 @@ import time
 from collections.abc import Callable
 from typing import Any, TypeVar
 
-from . import boardcolumns, changes, conf, images, paint, popups, reads, rexio, system, term, workboard
+from . import boardcolumns, changes, conf, images, measure, paint, popups, reads, rexio, system, term, workboard
 
 T = TypeVar("T")
 
@@ -302,13 +302,14 @@ def search_board(screen: curses.window, board: "workboard.Board") -> tuple[str, 
     one. A click keeps the search too, and is returned as (kind, x, y) for the caller to act on, so a ticket on the filtered
     board can be clicked while the search is open."""
     before, text = board.search, board.search
+    cursor = len(text)
     curses.curs_set(1)
     try:
         while True:
             board.search, board.msg = text, f"/{text}"
             paint.draw(screen, board, flush=False)
             h, w = screen.getmaxyx()
-            screen.move(h - 2, min(len(board.msg), w - 1))
+            screen.move(h - 2, min(1 + measure.text_width(text[:cursor]), w - 1))
             term.show(screen)
             screen.timeout(-1)
             keypress = popups.read_key(screen)
@@ -316,19 +317,19 @@ def search_board(screen: curses.window, board: "workboard.Board") -> tuple[str, 
                 board.msg = ""
                 return None
             if keypress == "\x1b":
-                event = popups.read_mouse(screen)
+                event = popups.read_escape(screen)
                 if event is None:
                     board.search, board.msg = before, ""
                     return None
-                if event[0] in ("press", "context"):
+                if isinstance(event, str):
+                    text, cursor = popups.edit_line(text, cursor, event) or (text, cursor)
+                elif event[0] == "press" and event[2] == h - 2:  # a click in the search line moves the cursor
+                    cursor = popups.click_cursor(text, 0, event[1] - 1)
+                elif event[0] in ("press", "context"):
                     board.msg = ""
                     return event
-            elif keypress in ("\x7f", "\b", curses.KEY_BACKSPACE):
-                text = text[:-1]
-            elif keypress == "\x15":
-                text = ""
-            elif isinstance(keypress, str) and keypress.isprintable():
-                text += keypress
+            elif (edited := popups.edit_line(text, cursor, keypress)) is not None:
+                text, cursor = edited
     finally:
         curses.curs_set(0)
 

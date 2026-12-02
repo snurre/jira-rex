@@ -27,11 +27,12 @@ FLAG = "⚑"  # marks a ticket that Jira shows as flagged
 PRIORITIES = {"Highest": ("▲▲", 2), "High": ("▲", 2), "Low": ("▼", 6), "Lowest": ("▼▼", 6)}
 
 
-# 1002 reports drags (text selection), 1003 also moves without a button (previews on hover).
-MOUSE_ON = b"\033[?1000h\033[?1002h\033[?1003h\033[?1006h"
+# 1002 reports drags (text selection), 1003 also moves without a button (previews on hover). 2004 wraps pasted text in
+# markers, so a paste is not taken for keys.
+MOUSE_ON = b"\033[?1000h\033[?1002h\033[?1003h\033[?1006h\033[?2004h"
 
 
-MOUSE_OFF = b"\033[?1006l\033[?1003l\033[?1002l\033[?1000l"
+MOUSE_OFF = b"\033[?2004l\033[?1006l\033[?1003l\033[?1002l\033[?1000l"
 
 
 @contextlib.contextmanager

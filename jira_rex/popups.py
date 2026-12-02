@@ -25,6 +25,80 @@ def idle_work(board: "workboard.Board") -> bool:
     return board.tick(time.time(), popup_open=True)
 
 
+def word_start(text: str, cursor: int) -> int:
+    """Where the word before `cursor` starts: the blanks before the cursor are skipped, then the letters."""
+    start = cursor
+    while start > 0 and text[start - 1].isspace():
+        start -= 1
+    while start > 0 and not text[start - 1].isspace():
+        start -= 1
+    return start
+
+
+def word_end(text: str, cursor: int) -> int:
+    """Where the word after `cursor` ends: the blanks after the cursor are skipped, then the letters."""
+    end = cursor
+    while end < len(text) and text[end].isspace():
+        end += 1
+    while end < len(text) and not text[end].isspace():
+        end += 1
+    return end
+
+
+def edit_line(text: str, cursor: int, keypress: str | int) -> tuple[str, int] | None:
+    """The line of text, with the cursor in it, after an editing key. None when the key edits nothing. Keys: a printable
+    character inserts at the cursor; Left, Right, Home, End (or Ctrl-B, Ctrl-F, Ctrl-A, Ctrl-E) move; Alt or Ctrl with
+    Left or Right (or Alt-b, Alt-f) move by a word; Backspace and Delete (Ctrl-D) delete a character; Ctrl-W or
+    Alt-Backspace delete the word before the cursor, Alt-D the word after it, Ctrl-U everything before it and Ctrl-K
+    everything after it. The names that `read_escape` gives for the keys that follow an ESC work too, and so does "paste:<text>",
+    which inserts the text on one line: a line break or other control character becomes a space."""
+    before, after = text[:cursor], text[cursor:]
+    if keypress in (curses.KEY_LEFT, "\x02", "left"):
+        return text, max(cursor - 1, 0)
+    if keypress in (curses.KEY_RIGHT, "\x06", "right"):
+        return text, min(cursor + 1, len(text))
+    if keypress in (curses.KEY_HOME, "\x01", "home"):
+        return text, 0
+    if keypress in (curses.KEY_END, "\x05", "end"):
+        return text, len(text)
+    if keypress in (curses.KEY_SLEFT, "word_left"):
+        return text, word_start(text, cursor)
+    if keypress in (curses.KEY_SRIGHT, "word_right"):
+        return text, word_end(text, cursor)
+    if keypress in ("\x7f", "\b", curses.KEY_BACKSPACE):
+        return before[:-1] + after, max(cursor - 1, 0)
+    if keypress in (curses.KEY_DC, "\x04", "delete"):
+        return before + after[1:], cursor
+    if keypress in ("\x17", "delete_word_left"):
+        start = word_start(text, cursor)
+        return text[:start] + after, start
+    if keypress == "delete_word_right":
+        return before + text[word_end(text, cursor) :], cursor
+    if keypress == "\x15":
+        return after, 0
+    if keypress == "\x0b":
+        return before, cursor
+    if isinstance(keypress, str) and keypress.startswith("paste:"):
+        pasted = "".join(ch if ch.isprintable() else " " for ch in keypress[6:].replace("\r\n", " ").replace("\n", " ").replace("\r", " "))
+        return before + pasted + after, cursor + len(pasted)
+    if isinstance(keypress, str) and keypress.isprintable():
+        return before + keypress + after, cursor + len(keypress)
+    return None
+
+
+def view_text(text: str, cursor: int, room: int) -> tuple[str, int, int]:
+    """The part of `text` that fits in `room` cells with the cursor in view, the cell of the cursor in it, and where in `text`
+    the part starts. A line that is too long shows its end up to the cursor, and what follows the cursor as far as it fits."""
+    before = measure.clip_end(text[:cursor], room)
+    start = cursor - len(before)
+    return before + measure.clip(text[cursor:], room - measure.text_width(before)), measure.text_width(before), start
+
+
+def click_cursor(text: str, start: int, cells: int) -> int:
+    """The place in `text` that a click `cells` cells into the shown part, which starts at character `start`, points to."""
+    return start + len(measure.clip(text[start:], max(cells, 0)))
+
+
 def read_key(screen: curses.window, wide: bool = True, redraw: bool = False) -> str | int:
     """Waits for a key in a popup and returns it: a str or a key code from get_wch, or a key code from getch when not
     `wide`. Every IDLE_MS without a key, the board does its idle work, so it never stops refreshing behind a popup. With
@@ -124,7 +198,7 @@ def list_popup(
     `avatars` maps option values to account IDs. When it has any and the terminal shows images, every row leaves room before
     its label, and the rows of those people show their avatar there.
     """
-    query, idx, ticked = "", 0, set(chosen)
+    query, cursor, idx, ticked = "", 0, 0, set(chosen)
     indent = images.avatar_indent() if avatars else 0
     marks = 4 if multi else 0
     screen.timeout(-1)
@@ -148,7 +222,8 @@ def list_popup(
             win.box()
             count = f" {len(shown)}/{len(options)}" if query else ""
             term.put(win, 0, 2, frame_title(f"{title}{count}", pw))
-            term.put(win, 1, 2, measure.clip_end("> " + query, pw - 4))
+            line, column, line_start = view_text(query, cursor, pw - 6)
+            term.put(win, 1, 2, "> " + line)
             rule(win, 2, pw)
             for n, row in enumerate(rows[top : top + page]):
                 term.put(win, 3 + n, 2, measure.fit(row, pw - 4), curses.A_REVERSE if top + n == idx else 0)
@@ -158,7 +233,7 @@ def list_popup(
             if not rows:
                 term.put(win, 3, 2, "no match", curses.A_DIM)
             term.put(win, ph - 2, 2, hint[: pw - 4], curses.A_DIM)
-            win.move(1, min(4 + measure.text_width(query), pw - 2))
+            win.move(1, min(4 + column, pw - 2))
             term.show(win)
             keypress = read_key(screen)
             if keypress in ("\n", "\r"):
@@ -166,15 +241,21 @@ def list_popup(
                     return [value for _, value in options if value in ticked]
                 return shown[idx][1] if shown else None
             if keypress == "\x1b":
-                event = read_mouse(screen)
+                event = read_escape(screen)
                 if event is None:
                     if not query:
                         return None
-                    query, idx = "", 0
+                    query, cursor, idx = "", 0, 0
+                    continue
+                if isinstance(event, str):
+                    query, cursor = edit_line(query, cursor, event) or (query, cursor)
+                    idx = 0
                     continue
                 kind, mx, my = event
                 if kind in ("up", "down"):
                     idx += 1 if kind == "down" else -1
+                elif kind == "press" and my == y0 + 1 and x0 + 4 <= mx < x0 + pw:
+                    cursor = click_cursor(query, line_start, mx - x0 - 4)
                 elif kind == "press":
                     if not (y0 <= my < y0 + ph and x0 <= mx < x0 + pw):
                         return None
@@ -195,12 +276,8 @@ def list_popup(
             elif keypress == " " and multi:
                 if shown:
                     ticked ^= {shown[idx][1]}
-            elif keypress in ("\x7f", "\b", curses.KEY_BACKSPACE):
-                query, idx = query[:-1], 0
-            elif keypress == "\x15":
-                query, idx = "", 0
-            elif isinstance(keypress, str) and keypress.isprintable():
-                query, idx = query + keypress, 0
+            elif (edited := edit_line(query, cursor, keypress)) is not None:
+                (query, cursor), idx = edited, 0
     finally:
         curses.curs_set(0)
 
@@ -425,7 +502,7 @@ def pick_person(
     is the name and detail of that last entry, with {} for the text. Keys: type to search, up/down or Ctrl-N/Ctrl-P to
     move, Return to choose, Esc to clear the search and then to cancel.
     """
-    query, idx, top = "", 0, 0
+    query, cursor, idx, top = "", 0, 0, 0
     screen.timeout(-1)
     curses.curs_set(1)
     try:
@@ -443,7 +520,8 @@ def pick_person(
             win = popup(h, w, ph, pw, y0, x0)
             win.box()
             term.put(win, 0, 2, frame_title(title, pw))
-            term.put(win, 1, 2, measure.clip_end("> " + query, pw - 4))
+            line, column, line_start = view_text(query, cursor, pw - 6)
+            term.put(win, 1, 2, "> " + line)
             rule(win, 2, pw)
             text_x = 2 + AVATAR_COLS + 1
             visible = shown[top : top + per]
@@ -459,23 +537,29 @@ def pick_person(
                 if e.get("person") and images.KITTY:
                     win_top, win_left = win.getbegyx()
                     images.want_avatar(e["person"]["accountId"], win_top + y, win_left + 2, (AVATAR_COLS, PERSON_ROWS))
-            win.move(1, min(4 + measure.text_width(query), pw - 2))
+            win.move(1, min(4 + column, pw - 2))
             term.show(screen, win)
             keypress = read_key(screen)
             if keypress in ("\n", "\r"):
                 return shown[idx]["value"] if shown else None
             if keypress == "\x1b":
-                event = read_mouse(screen)
+                event = read_escape(screen)
                 if event is None:
                     if not query:
                         return None
-                    query, idx, top = "", 0, 0
+                    query, cursor, idx, top = "", 0, 0, 0
+                    continue
+                if isinstance(event, str):
+                    query, cursor = edit_line(query, cursor, event) or (query, cursor)
+                    idx, top = 0, 0
                     continue
                 kind, mx, my = event
                 if kind == "up":
                     idx = max(idx - 1, 0)
                 elif kind == "down":
                     idx = min(idx + 1, len(shown) - 1)
+                elif kind == "press" and my == y0 + 1 and x0 + 4 <= mx < x0 + pw:
+                    cursor = click_cursor(query, line_start, mx - x0 - 4)
                 elif kind == "press":
                     row = (my - y0 - 3) // PERSON_STRIDE
                     on_person = (my - y0 - 3) % PERSON_STRIDE < PERSON_ROWS
@@ -490,12 +574,8 @@ def pick_person(
                 idx = max(idx - 1, 0)
             elif keypress in (curses.KEY_NPAGE, curses.KEY_PPAGE):  # as in every other list
                 idx = max(0, min(idx + (per if keypress == curses.KEY_NPAGE else -per), len(shown) - 1))
-            elif keypress in ("\x7f", "\b", curses.KEY_BACKSPACE):
-                query, idx, top = query[:-1], 0, 0
-            elif keypress == "\x15":
-                query, idx, top = "", 0, 0
-            elif isinstance(keypress, str) and keypress.isprintable():
-                query, idx, top = query + keypress, 0, 0
+            elif (edited := edit_line(query, cursor, keypress)) is not None:
+                (query, cursor), idx, top = edited, 0, 0
     finally:
         curses.curs_set(0)
         images.hide_avatars()  # the avatars of the list go; the next frame of the screen under it shows its own again
@@ -503,33 +583,35 @@ def pick_person(
 
 def ask(screen: curses.window, title: str, initial: str = "") -> str | None:
     """Single-line input popup. Returns the text, or None when cancelled."""
-    text = initial
+    text, cursor = initial, len(initial)
     screen.timeout(-1)
     curses.curs_set(1)
     try:
         while True:
             h, w = screen.getmaxyx()
             pw = min(max(70, len(title) + 6), w - 2)
-            win = popup(h, w, 5, pw, (h - 5) // 2, (w - pw) // 2)
+            y0, x0 = (h - 5) // 2, (w - pw) // 2
+            win = popup(h, w, 5, pw, y0, x0)
             win.box()
             term.put(win, 0, 2, frame_title(title, pw))
-            shown = measure.clip_end(text, pw - 6)
+            shown, column, shown_start = view_text(text, cursor, pw - 6)
             term.put(win, 2, 2, "> " + shown)
             term.put(win, 3, 2, "enter send · esc cancel", curses.A_DIM)
-            win.move(2, 4 + measure.text_width(shown))
+            win.move(2, 4 + column)
             term.show(win)
             keypress = read_key(screen)
             if keypress in ("\n", "\r"):
                 return text.strip()
             if keypress == "\x1b":
-                if read_mouse(screen) is None:
+                event = read_escape(screen)
+                if event is None:
                     return None
-            elif keypress in ("\x7f", "\b", curses.KEY_BACKSPACE):
-                text = text[:-1]
-            elif keypress == "\x15":
-                text = ""
-            elif isinstance(keypress, str) and keypress.isprintable():
-                text += keypress
+                if isinstance(event, str):
+                    text, cursor = edit_line(text, cursor, event) or (text, cursor)
+                elif event[0] == "press" and event[2] == y0 + 2 and event[1] >= x0 + 4:
+                    cursor = click_cursor(text, shown_start, event[1] - x0 - 4)
+            elif (edited := edit_line(text, cursor, keypress)) is not None:
+                text, cursor = edited
     finally:
         curses.curs_set(0)
 
@@ -610,6 +692,90 @@ def preview_window(title: str, rows: list[tuple[str, str] | list[tuple[str, str]
     return tip
 
 
+ESCAPE_KEYS = {  # what follows an ESC (after "[" for the second table), by the name of the editing key it is
+    "b": "word_left",
+    "f": "word_right",
+    "d": "delete_word_right",
+    "\x7f": "delete_word_left",
+}
+CSI_KEYS = {  # (parameters, last byte) of an ESC [ sequence, by the name of the editing key it is
+    ("1;5", "D"): "word_left",
+    ("1;3", "D"): "word_left",
+    ("1;5", "C"): "word_right",
+    ("1;3", "C"): "word_right",
+    ("3;5", "~"): "delete_word_right",
+    ("3", "~"): "delete",
+    ("1", "~"): "home",
+    ("7", "~"): "home",
+    ("4", "~"): "end",
+    ("8", "~"): "end",
+    ("", "H"): "home",
+    ("", "F"): "end",
+    ("", "D"): "left",
+    ("", "C"): "right",
+}
+
+
+PASTE_END = "\x1b[201~"
+PASTE_MOST = 100_000  # the most characters of one paste that the board reads; the rest is dropped
+
+
+def read_paste(screen: curses.window) -> str:
+    """After the marker that starts a paste, reads the pasted text up to the marker that ends it, and returns it as
+    "paste:<text>" for `edit_line`. A paste that ends without its marker, or runs past `PASTE_MOST`, ends there."""
+    screen.timeout(500)
+    text = ""
+    try:
+        while not text.endswith(PASTE_END):
+            try:
+                ch = screen.get_wch()
+            except CURSES_ERROR:  # no more input
+                break
+            if isinstance(ch, str) and len(text) < PASTE_MOST + len(PASTE_END):
+                text += ch
+    finally:
+        screen.timeout(-1)
+    return "paste:" + text.removesuffix(PASTE_END)
+
+
+def read_escape(screen: curses.window) -> tuple[str, int, int] | str | None:
+    """After an ESC, reads what follows. Returns None for a plain Esc, which nothing followed; a mouse event as (kind, x, y)
+    (see read_mouse); the name of an editing key for Alt or Ctrl with a letter or an arrow, such as "word_left" (see
+    edit_line); or ("other", 0, 0) for any other sequence, which is read to its end."""
+    screen.timeout(30)
+    try:
+        first = screen.getch()
+        if first == -1:
+            return None
+        if first != ord("["):
+            return ESCAPE_KEYS.get(chr(first) if isinstance(first, int) and 0 <= first < 256 else "", ("other", 0, 0))
+        params = ""
+        while True:
+            ch = screen.getch()
+            if ch == -1 or len(params) > 16:
+                return ("other", 0, 0)
+            if 0x40 <= ch <= 0x7E:  # the last byte of a CSI sequence
+                break
+            params += chr(ch)
+    finally:
+        screen.timeout(-1)
+    final = chr(ch)
+    if (params, final) == ("200", "~"):
+        return read_paste(screen)
+    if not params.startswith("<"):
+        return CSI_KEYS.get((params, final), ("other", 0, 0))
+    try:
+        button, x, y = (int(v) for v in params[1:].split(";"))
+    except ValueError:
+        return ("other", 0, 0)
+    kind = {32: "drag", 35: "move", 64: "up", 65: "down", 66: "left", 67: "right"}.get(button) or {
+        (0, "M"): "press",
+        (0, "m"): "release",
+        (2, "M"): "context",
+    }.get((button, final))
+    return (kind or "other", x - 1, y - 1)
+
+
 def read_mouse(screen: curses.window) -> tuple[str, int, int] | None:
     """After an ESC, reads an SGR mouse report (ESC [ < button ; x ; y M|m).
 
@@ -617,28 +783,8 @@ def read_mouse(screen: curses.window) -> tuple[str, int, int] | None:
     release, context (a right click), drag (a move with the left button held), move (a move without a button), up, down, left or
     right, or "other" for a report or key sequence that nothing here uses (Alt plus a key).
     """
-    screen.timeout(30)
-    try:
-        first = screen.getch()
-        if first == -1:
-            return None
-        if first != ord("[") or screen.getch() != ord("<"):
-            return ("other", 0, 0)
-        raw = ""
-        while (ch := screen.getch()) not in (-1, ord("M"), ord("m")):
-            raw += chr(ch)
-    finally:
-        screen.timeout(-1)
-    try:
-        button, x, y = (int(v) for v in raw.split(";"))
-    except ValueError:
-        return ("other", 0, 0)
-    kind = {32: "drag", 35: "move", 64: "up", 65: "down", 66: "left", 67: "right"}.get(button) or {
-        (0, ord("M")): "press",
-        (0, ord("m")): "release",
-        (2, ord("M")): "context",
-    }.get((button, ch))
-    return (kind or "other", x - 1, y - 1)
+    event = read_escape(screen)
+    return ("other", 0, 0) if isinstance(event, str) else event
 
 
 def pick_many(

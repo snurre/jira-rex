@@ -130,6 +130,8 @@ There is one rule for the keys: **lowercase keys never change Jira, and uppercas
 | `Q` | Quit the board |
 | `?` | All keys of this view |
 
+In a text box, such as the search, a comment or the filter of a list, the arrow keys move the cursor and `Home` and `End` jump to the ends of the line. Alt or Ctrl with `←` or `→`, and Alt-`b` and Alt-`f`, move by a word. `Backspace` and `Delete` remove a character, `Ctrl-W` or Alt-`Backspace` the word before the cursor, Alt-`d` the word after it, `Ctrl-U` everything before it and `Ctrl-K` everything after it. A click in the text places the cursor, and pasted text goes in on one line, with each line break turned into a space.
+
 With the API token, `M`, `H`, `L` and a drag offer only the statuses that the ticket's workflow allows from its status now. Tickets of one project, issue type and status share a workflow step, so the board asks Jira once for each such group, and keeps the answer in its cache for 24 hours. Without the token, they offer every status, and Jira refuses a move that its workflow does not allow.
 
 The mouse works too. Click to select, double-click to open, right-click for a menu of the commands that act on the ticket (a command with choices, such as the status or the priority, opens a menu of them beside it), drag a card to move it, and rest on a card or a link to see a preview. In the ticket details, drag over text to copy it.
