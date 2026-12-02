@@ -255,6 +255,18 @@ def test_the_summary_stays_on_top_while_the_details_scroll():
     assert any(set(text) == {"─"} for _, text in drawn)  # the rule under the pinned title
 
 
+def test_space_at_the_end_of_a_ticket_does_not_close_it():
+    issue = json.loads(json.dumps(ISSUE))
+    issue["fields"]["description"] = "\n".join(f"word{n}" for n in range(200))
+    b = board([card("A-1", "In Dev")])
+    s = screen()
+    keys = [ord(" ")] * 30 + [ord("q")]  # far more pages than the ticket has
+    s.getch.side_effect = keys
+    with mock.patch.object(jb, "curses", mock.MagicMock()), mock.patch.object(jb, "acli", lambda *a: json.dumps(issue)):
+        jb.show_details(s, b, b.cards[0]["key"])
+    assert s.getch.call_count == len(keys)  # only q ended it
+
+
 def test_home_and_end_scroll_the_details_to_the_top_and_the_bottom():
     issue = json.loads(json.dumps(ISSUE))
     issue["fields"]["description"] = "\n".join(f"word{n}" for n in range(200))

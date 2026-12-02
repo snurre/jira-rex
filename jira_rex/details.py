@@ -461,7 +461,7 @@ def show_details(screen: curses.window, board: "workboard.Board", ticket_key: st
         dirty, note, target = True, "", None
         if keypress != 27:
             anchor, selection, hover = None, None, None
-        if keypress == ord("q") or (keypress == ord(" ") and top + page >= len(lines)):
+        if keypress == ord("q"):
             break
         if keypress in (ord(" "), curses.KEY_NPAGE):
             tops[key], focus = top + page - pin, None

@@ -124,7 +124,7 @@ KEYS = [
 DETAIL_KEYS = [
     ("", "Navigation"),
     ("j k  ↑ ↓", "scroll a line"),
-    ("space  PgDn PgUp", "scroll a page; space at the end closes"),
+    ("space  PgDn PgUp", "scroll a page"),
     ("Home End", "scroll to the top / bottom"),
     ("Tab / S-Tab", "select the next / previous link"),
     ("enter", "open the selected link, else the browser"),
