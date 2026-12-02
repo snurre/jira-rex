@@ -10,7 +10,8 @@ IMAGE_TYPES = {"image/png", "image/jpeg", "image/gif", "image/webp", "image/bmp"
 TEXT_ENDINGS = (".md", ".markdown", ".txt", ".text", ".log")
 
 
-MAX_BYTES = {"image": 20_000_000, "text": 2_000_000}  # larger files open in the browser
+MAX_BYTES = {"image": 10_000_000, "text": 2_000_000}  # larger files are not downloaded: they open in the browser
+AUTO_BYTES = 2_000_000  # the most that the board downloads by itself, for the pictures of a ticket; a click or a hover loads more
 
 
 def kind_of(attachment: dict[str, Any]) -> str | None:

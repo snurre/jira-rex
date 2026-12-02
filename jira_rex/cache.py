@@ -48,39 +48,68 @@ def take_board_lock(identify: Callable[[], str] = lambda: "", rex_bin: str = "")
 
 
 CACHE_DAYS = 30  # days a saved ticket, avatar, board file, view or board setting stays in the cache without use
+SHORTER_LIFE = ((10_000_000, 1), (1_000_000, 7))  # (size in bytes, days): a file this big or bigger stays at most that long
+MAX_CACHE_BYTES = 100_000_000  # the most that the saved tickets, avatars, board files, attachments and previews hold together
+PRUNE_EVERY = 86400  # seconds between prunes, which `prune_daily` keeps even across restarts
+
+
+def lifetime_days(size: int, days: int = CACHE_DAYS) -> int:
+    """How many days a file of `size` bytes stays in the cache without use: `days`, or fewer for a big file."""
+    return min([days, *(shorter for big, shorter in SHORTER_LIFE if size >= big)])
 
 
 def prune_cache(
-    now: float | None = None, days: int = CACHE_DAYS, tickets: int = 500, avatars: int = 500, attachments: int = 50, previews: int = 200
+    now: float | None = None,
+    days: int = CACHE_DAYS,
+    tickets: int = 500,
+    avatars: int = 500,
+    attachments: int = 50,
+    previews: int = 200,
+    max_bytes: int = MAX_CACHE_BYTES,
 ) -> int:
     """Removes what the cache no longer needs: saved tickets, avatars, attachments, web previews and board files not used
-    for `days`, the oldest tickets, avatars, attachments and previews beyond their counts, and the temporary files of
-    writes that a crash cut short.
+    for `days` (fewer for a big file, see `lifetime_days`), the oldest tickets, avatars, attachments and previews beyond their
+    counts, the oldest of them again while they hold more than `max_bytes` together, and the temporary files of writes
+    that a crash cut short.
     Only inside cache_dir(). Returns how many files it removed. The JSON files prune their own entries when they are
     written (save_view, cached_board_settings), so this thread never writes a file that the board writes too."""
     now = time.time() if now is None else now
     removed = 0
 
-    def files(folder: str, pattern: str) -> list[tuple[float, str]]:
-        try:
-            names = os.listdir(folder)
-        except OSError:
-            return []
-        return sorted((os.path.getmtime(os.path.join(folder, n)), os.path.join(folder, n)) for n in names if re.fullmatch(pattern, n))
+    def files(folder: str, pattern: str) -> list[tuple[float, int, str]]:
+        """The (last use, size, path) of the files of `folder` whose names match `pattern`, the oldest first."""
+        found = []
+        for name in os.listdir(folder) if os.path.isdir(folder) else []:
+            if re.fullmatch(pattern, name):
+                with contextlib.suppress(OSError):
+                    info = os.stat(os.path.join(folder, name))
+                    found.append((info.st_mtime, info.st_size, os.path.join(folder, name)))
+        return sorted(found)
 
-    old = now - days * 86400
-    saved = files(os.path.join(cache_dir(), "tickets"), r"[A-Z][A-Z0-9_]+-\d+\.json")
-    gone = [path for at, path in saved if at < old] + [path for _, path in saved[: max(len(saved) - tickets, 0)]]
-    faces = files(os.path.join(cache_dir(), "avatars"), r"[0-9a-f]{16}\.png")
-    gone += [path for at, path in faces if at < old] + [path for _, path in faces[: max(len(faces) - avatars, 0)]]
-    gone += [path for at, path in files(cache_dir(), r"[0-9a-f]{12}\.json") if at < old]
-    downloads = files(os.path.join(cache_dir(), "attachments"), r"\d+\.(bin|png)")
-    gone += [path for at, path in downloads if at < old] + [path for _, path in downloads[: max(len(downloads) - attachments, 0)]]
-    pages = files(os.path.join(cache_dir(), "previews"), r"[0-9a-f]{16}\.json")
-    gone += [path for at, path in pages if at < old] + [path for _, path in pages[: max(len(pages) - previews, 0)]]
+    # (files, how many to keep): the oldest beyond that go. A board file has no limit of its own.
+    kinds = [
+        (files(os.path.join(cache_dir(), "tickets"), r"[A-Z][A-Z0-9_]+-\d+\.json"), tickets),
+        (files(os.path.join(cache_dir(), "avatars"), r"[0-9a-f]{16}\.png"), avatars),
+        (files(cache_dir(), r"[0-9a-f]{12}\.json"), 10**9),
+        (files(os.path.join(cache_dir(), "attachments"), r"\d+\.(bin|png)"), attachments),
+        (files(os.path.join(cache_dir(), "previews"), r"[0-9a-f]{16}\.json"), previews),
+    ]
+    gone: list[str] = []
+    kept: list[tuple[float, int, str]] = []
+    for saved, most in kinds:
+        stale = {path for at, size, path in saved if at < now - lifetime_days(size, days) * 86400}
+        fresh = [entry for entry in saved if entry[2] not in stale]
+        gone += [*stale, *(path for _, _, path in fresh[: max(len(fresh) - most, 0)])]
+        kept += fresh[max(len(fresh) - most, 0) :]
+    total = sum(size for _, size, _ in kept)
+    for _, size, path in sorted(kept):  # over the size limit: the oldest of all go first
+        if total <= max_bytes:
+            break
+        gone.append(path)
+        total -= size
     for folder in [cache_dir(), *(os.path.join(cache_dir(), name) for name in ("tickets", "avatars", "attachments", "previews"))]:
         # A write in progress has a fresh temporary file, so only day-old ones are left over from a crash.
-        gone += [path for at, path in files(folder, r".+\.(tmp|part|bmp)") if at < now - 86400]
+        gone += [path for at, _, path in files(folder, r".+\.(tmp|part|bmp)") if at < now - 86400]
     for path in dict.fromkeys(gone):
         try:
             os.remove(path)
@@ -88,6 +117,27 @@ def prune_cache(
         except OSError:
             pass
     return removed
+
+
+def prune_daily(now: float | None = None) -> int:
+    """Runs `prune_cache` when the last prune is more than `PRUNE_EVERY` seconds old, which the `pruned` file in the cache
+    tells, so a board that restarts often does not prune each time. Says nothing and does nothing when it cannot write that
+    file. Returns how many files it removed."""
+    now = time.time() if now is None else now
+    stamp = os.path.join(cache_dir(), "pruned")
+    try:
+        if now - os.path.getmtime(stamp) < PRUNE_EVERY:
+            return 0
+    except OSError:
+        pass
+    try:
+        private_dir()
+        with open(stamp, "w"):
+            pass
+        os.utime(stamp, (now, now))
+    except OSError:
+        return 0
+    return prune_cache(now)
 
 
 def crash_log() -> str:

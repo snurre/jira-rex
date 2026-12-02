@@ -1045,5 +1045,16 @@ def test_the_hover_preview_of_an_attachment_shows_text_an_image_a_spinner_or_the
             assert any("could not load: no token" in jb.plain(row) for row in shown[-1][1])
 
 
+def test_pictures_bigger_than_the_automatic_limit_are_not_downloaded_by_themselves():
+    big = json.loads(json.dumps(PICTURE_ISSUE))
+    big["fields"]["attachment"][0]["size"] = jb.AUTO_BYTES + 1
+    b = board([card("A-1", "In Dev")])
+    asked = []
+    with isolated(KITTY=True, FILES={}, LOADING=set()), mock.patch.object(jb, "fetch_files", lambda board, wanted: asked.append(wanted)):
+        jb.fetch_pictures(b, jb.of_issue(big))
+        jb.fetch_pictures(b, jb.of_issue(PICTURE_ISSUE))
+    assert [[a["id"] for a in wanted] for wanted in asked] == [[], ["51"]]
+
+
 if __name__ == "__main__":
     run(globals())

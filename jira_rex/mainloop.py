@@ -35,6 +35,8 @@ from . import (
     workboard,
 )
 
+PRUNE_CHECK_EVERY = 3600  # seconds between looks at whether the cache is due to be pruned (see cache.prune_daily)
+
 
 def mouse(screen: curses.window, board: "workboard.Board", kind: str, x: int, y: int) -> None:
     if kind == "move":
@@ -266,7 +268,7 @@ def run(screen: curses.window) -> None:
     boards: projects.OpenBoards = {}
     configured = [dict(cfg) for cfg in conf.PROJECTS]
     first_run = not os.path.exists(os.path.join(cache.cache_dir(), "last-project"))
-    conf.background(cache.prune_cache)
+    conf.background(cache.prune_daily)
     conf.background(cache.load_project_keys)
     conf.background(cache.remember_site)
     board = projects.show_project(boards, projects.last_project(), backlog=projects.last_backlog())
@@ -280,7 +282,7 @@ def run(screen: curses.window) -> None:
         paint.draw(screen, board)
         board = handle_request(screen, board, boards, request)
     seen = cache.clear_marker()
-    dirty, drawn_at = True, 0.0
+    dirty, drawn_at, prune_at = True, 0.0, time.monotonic() + PRUNE_CHECK_EVERY
     while True:
         popups.LIVE_BOARD[:] = [board]  # for the idle work while a popup is open
         if should_draw(dirty, board, time.monotonic(), drawn_at):
@@ -300,6 +302,9 @@ def run(screen: curses.window) -> None:
             dirty = True
             continue
         dirty |= board.tick(time.time())
+        if time.monotonic() >= prune_at:  # a board that stays open for days prunes too
+            prune_at = time.monotonic() + PRUNE_CHECK_EVERY
+            conf.background(cache.prune_daily)
         if board.failed:
             board.failed = False
             auth = jira.auth_kind(board.msg) or jira.check_login()

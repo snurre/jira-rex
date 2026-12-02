@@ -95,10 +95,10 @@ def fetch_files(board: "workboard.Board", wanted: list[dict[str, Any]]) -> None:
 
 
 def fetch_pictures(board: "workboard.Board", item: "ticket.Ticket") -> None:
-    """Loads the pictures in the description and comments of `item`. A picture that cannot load stays a caption. Does nothing
-    when the terminal cannot show images."""
+    """Loads the pictures in the description and comments of `item`. A picture that cannot load, or is bigger than
+    `ticketfiles.AUTO_BYTES`, stays a caption. Does nothing when the terminal cannot show images."""
     if images.KITTY:
-        fetch_files(board, ticket.picture_files(item))
+        fetch_files(board, [a for a in ticket.picture_files(item) if (a.get("size") or 0) <= ticketfiles.AUTO_BYTES])
 
 
 def place_pictures(rows: list[int], lines: list["adf.Line"], y0: int, x0: int) -> set[int]:

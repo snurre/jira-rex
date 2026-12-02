@@ -112,6 +112,51 @@ def test_downloaded_attachments_are_pruned_like_the_rest_of_the_cache():
         assert sorted(os.listdir(folder)) == ["0.bin", "1.bin", "2.bin"]
 
 
+def test_a_bigger_file_stays_in_the_cache_for_fewer_days():
+    assert [jb.lifetime_days(size) for size in (0, 999_999, 1_000_000, 9_999_999, 10_000_000)] == [30, 30, 7, 7, 1]
+    assert jb.lifetime_days(5_000_000, days=3) == 3  # never longer than the limit given
+    with isolated():
+        folder = os.path.join(jb.cache_dir(), "attachments")
+        os.makedirs(folder, exist_ok=True)
+        now = 2_000_000_000.0
+        for name, size, age in (("1.bin", 10, 20), ("2.bin", 2_000_000, 20), ("3.bin", 2_000_000, 5), ("4.bin", 11_000_000, 2)):
+            path = os.path.join(folder, name)
+            with open(path, "wb") as f:
+                f.write(b"x" * size)
+            os.utime(path, (now - age * 86400, now - age * 86400))
+        jb.prune_cache(now)
+        assert sorted(os.listdir(folder)) == ["1.bin", "3.bin"]  # 20 days is old for 2 MB, 2 days for 11 MB
+
+
+def test_the_cache_drops_its_oldest_files_while_it_holds_more_than_the_size_limit():
+    with isolated():
+        folder = os.path.join(jb.cache_dir(), "attachments")
+        os.makedirs(folder, exist_ok=True)
+        now = 2_000_000_000.0
+        for n in range(4):
+            path = os.path.join(folder, f"{n}.bin")
+            with open(path, "wb") as f:
+                f.write(b"x" * 100)
+            os.utime(path, (now - (4 - n) * 3600, now - (4 - n) * 3600))
+        assert jb.prune_cache(now, max_bytes=250) == 2
+        assert sorted(os.listdir(folder)) == ["2.bin", "3.bin"]
+
+
+def test_the_cache_prunes_once_a_day_even_when_the_board_restarts():
+    with isolated():
+        now = 2_000_000_000.0
+        folder = os.path.join(jb.cache_dir(), "tickets")
+        os.makedirs(folder, exist_ok=True)
+        old = os.path.join(folder, "AB-1.json")
+        open(old, "w").write("{}")
+        os.utime(old, (now - 40 * 86400, now - 40 * 86400))
+        assert jb.prune_daily(now) == 1 and not os.path.exists(old)
+        open(old, "w").write("{}")
+        os.utime(old, (now - 40 * 86400, now - 40 * 86400))
+        assert jb.prune_daily(now + 3600) == 0 and os.path.exists(old)  # pruned an hour ago
+        assert jb.prune_daily(now + 86400 + 1) == 1 and not os.path.exists(old)
+
+
 def test_every_folder_the_board_makes_in_the_cache_is_private():
     with isolated():
         if os.path.isdir(jb.cache_dir()):
