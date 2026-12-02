@@ -105,6 +105,7 @@ TICKET_HANDLERS: dict[str, TicketHandler] = {
     "description": lambda screen, board, card, many, keypress: actions.edit_description(screen, board, card),
     "watch": lambda screen, board, card, many, keypress: changes.toggle_watch(board, card),
     "link": lambda screen, board, card, many, keypress: actions.link_ticket(screen, board, card),
+    "unlink": lambda screen, board, card, many, keypress: actions.unlink_ticket(screen, board, card),
 }
 
 

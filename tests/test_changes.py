@@ -229,14 +229,16 @@ def test_the_loaders_use_what_the_board_holds_and_say_why_they_cannot_load():
             raise AssertionError("expected RuntimeError")
         except RuntimeError as e:
             assert "values" in str(e)
-    b.priorities, b.link_types, b.project_info = ["High"], ["Blocks"], {"issueTypes": []}
+    b.priorities, b.link_types, b.project_info = ["High"], [{"name": "Blocks"}], {"issueTypes": []}
     asked = []
     with (
         mock.patch.object(jb, "load_priorities", lambda email: asked.append("p")),
         mock.patch.object(jb, "load_project", lambda key: asked.append("j")),
     ):
         assert (
-            jb.load_priority_names(b) == ["High"] and jb.load_link_kinds(b) == ["Blocks"] and jb.load_project_info(b) == {"issueTypes": []}
+            jb.load_priority_names(b) == ["High"]
+            and jb.load_link_kinds(b) == [{"name": "Blocks"}]
+            and jb.load_project_info(b) == {"issueTypes": []}
         )
     assert asked == []  # nothing is loaded twice
 

@@ -137,6 +137,14 @@ def link_tickets(out_key: str, in_key: str, link_type: str) -> None:
     jira.rest(jira.my_email(), "POST", "/rest/api/3/issueLink", body)
 
 
+def delete_link(link_id: str) -> None:
+    """Removes the link with the id `link_id`. Through the REST API or `acli`, see write_via_rest()."""
+    if not jira.write_via_rest():
+        jira.acli("jira", "workitem", "link", "delete", "--id", link_id, "--yes")
+        return
+    jira.rest(jira.my_email(), "DELETE", f"/rest/api/3/issueLink/{urllib.parse.quote(link_id)}")
+
+
 def text_doc(text: str) -> dict[str, Any] | None:
     """Plain text as an ADF document: a paragraph for each block between blank lines, and a hard break for each line break
     inside a block, as the details view draws a description. None for empty text, which clears the description."""

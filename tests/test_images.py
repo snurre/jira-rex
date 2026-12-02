@@ -174,6 +174,28 @@ def test_a_popup_without_a_frame_of_its_own_starts_from_the_avatars_kept_for_the
         assert jb._wanted == [board_avatars[0]]
 
 
+def test_a_popup_after_another_keeps_the_avatars_off_the_area_that_the_first_one_left():
+    with isolated(KITTY=True), terminal_output():
+        board_avatars = [("above", 2, 0, 2, 1), ("first", 8, 12, 2, 1), ("second", 20, 12, 2, 1), ("beside", 8, 60, 2, 1)]
+        jb.begin_avatars()
+        jb._wanted[:] = board_avatars
+        jb.keep_avatars()
+        jb.show_avatars()
+        jb.under_popup((5, 10, 10, 40))  # the first popup covers the avatar "first"
+        assert [a[0] for a in jb._wanted] == ["above", "second", "beside"]
+        jb.show_avatars()
+        jb.under_popup((15, 10, 10, 40))  # the second one is lower: the first one's text is still on the screen
+        assert [a[0] for a in jb._wanted] == ["above", "beside"]
+        jb.under_popup((15, 10, 10, 40))  # a later frame of the same popup changes nothing
+        assert [a[0] for a in jb._wanted] == ["above", "beside"]
+        jb.begin_avatars()  # the screen draws a frame again: the old popups are gone
+        jb._wanted[:] = board_avatars
+        jb.keep_avatars()
+        jb.show_avatars()
+        jb.under_popup((15, 10, 10, 40))
+        assert [a[0] for a in jb._wanted] == ["above", "first", "beside"]
+
+
 def test_avatars_need_a_terminal_that_shows_images():
     with isolated(KITTY=False), terminal_output() as sent:
         cached_avatar("a1")

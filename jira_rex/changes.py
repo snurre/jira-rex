@@ -282,10 +282,15 @@ def label_entries(board: "workboard.Board", cards: list[conf.Card]) -> list[dict
     return rows
 
 
+def label_of(chosen: str) -> str:
+    """The label that a row of label_entries() or a typed "text:label" stands for."""
+    return chosen[5:].strip() if chosen.startswith("text:") else chosen[1:]
+
+
 def change_labels(board: "workboard.Board", cards: list[conf.Card], chosen: str) -> None:
     """Adds or removes one label on `cards`, in the background. `chosen` is a row of label_entries(): "-label" removes it,
     "+label" adds it, and "text:label" adds a label that was typed."""
-    label = chosen[5:].strip() if chosen.startswith("text:") else chosen[1:]
+    label = label_of(chosen)
     remove = chosen.startswith("-")
     if not label or " " in label:
         board.notify("A label cannot be empty or contain spaces")
@@ -332,25 +337,43 @@ def toggle_watch(board: "workboard.Board", card: conf.Card) -> None:
     change_in_background(board, [card], {}, work, None, f"Watching {key}")
 
 
-def link_entries(types: list[str], key: str) -> list[dict[str, str]]:
-    """The rows of the link picker: each link type in both directions, as "out|Type" (this ticket first) or "in|Type"."""
+def is_ticket_key(text: str) -> bool:
+    """Whether `text`, in any case and with blanks around it, is a ticket key such as ABC-123."""
+    return bool(re.fullmatch(adf.KEY_PATTERN, text.strip().upper()))
+
+
+def link_entries(types: list[dict[str, str]], key: str, other: str = "other") -> list[dict[str, str]]:
+    """The rows of the link type picker: each link type in both directions between `key` and `other`, as "out|Type" (`key`
+    first) or "in|Type". A row says it as Jira does, such as "A-1 blocks B-2" or "A-1 is blocked by B-2". A type whose two
+    phrases are the same has one row, and a type with no phrases (see reads.load_link_types) reads "Blocks: A-1 → B-2"."""
     rows = []
-    for name in types:
-        rows.append({"value": f"out|{name}", "name": f"{name}: {key} → other", "detail": f"{key} is the outward ticket"})
-        rows.append({"value": f"in|{name}", "name": f"{name}: other → {key}", "detail": f"{key} is the inward ticket"})
+    for kind in types:
+        name, outward, inward = kind["name"], kind.get("outward", ""), kind.get("inward", "")
+        rows.append({"value": f"out|{name}", "name": f"{key} {outward} {other}" if outward else f"{name}: {key} → {other}"})
+        if inward != outward or not inward:
+            rows.append({"value": f"in|{name}", "name": f"{key} {inward} {other}" if inward else f"{name}: {other} → {key}"})
     return rows
 
 
 def add_link(board: "workboard.Board", card: conf.Card, chosen: str, other: str) -> None:
-    """Links the ticket to the ticket with the key `other`, in the background. `chosen` is a row of link_entries()."""
+    """Links the ticket to the ticket with the key `other`, in the background. `chosen` is a row of link_entries(): "out|Type"
+    when the ticket takes the type's outward phrase ("clones") and "in|Type" when it takes the inward one ("is cloned by").
+    Jira calls the ticket that takes the outward phrase the inward ticket of the link, and the other one the outward ticket."""
     direction, name = chosen.split("|", 1)
     other = other.strip().upper()
-    if not re.fullmatch(adf.KEY_PATTERN, other):
+    if not is_ticket_key(other):
         board.notify(f"“{other}” is not a ticket key" if other else "")
         return
-    out_key, in_key = (card["key"], other) if direction == "out" else (other, card["key"])
+    out_key, in_key = (other, card["key"]) if direction == "out" else (card["key"], other)
     work = lambda: writes.link_tickets(out_key, in_key, name)  # noqa: E731
-    change_in_background(board, [card], {}, work, f"Linked {out_key} → {in_key} ({name})", f"Linking {out_key} → {in_key}")
+    change_in_background(board, [card], {}, work, f"Linked {card['key']} and {other} ({name})", f"Linking {card['key']} and {other}")
+
+
+def remove_link(board: "workboard.Board", card: conf.Card, link: dict[str, Any]) -> None:
+    """Removes a link of the ticket in the background. `link` is a row of reads.link_rows()."""
+    work = lambda: writes.delete_link(link["id"])  # noqa: E731
+    what = f"{card['key']} {link['verb']} {link['key']}"
+    change_in_background(board, [card], {}, work, f"Removed the link: {what}", f"Removing the link: {what}")
 
 
 def toggle_flag(board: "workboard.Board", cards: list[conf.Card]) -> None:
@@ -575,7 +598,7 @@ def load_priority_names(board: "workboard.Board") -> list[str]:
         raise RuntimeError(str(e)) from e
 
 
-def load_link_kinds(board: "workboard.Board") -> list[str]:
+def load_link_kinds(board: "workboard.Board") -> list[dict[str, str]]:
     """The link types of the site: `board.link_types` when it holds them, else loaded. The caller keeps them in
     `board.link_types`. Waits for Jira. Raises RuntimeError."""
     return board.link_types or reads.load_link_types()

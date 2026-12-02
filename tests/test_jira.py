@@ -612,7 +612,9 @@ def test_the_board_list_the_filters_and_my_tickets_come_from_rest_without_acli()
 def test_link_types_descriptions_projects_and_the_project_list_come_from_rest_without_acli():
     doc = {"type": "doc", "version": 1, "content": []}
     answers = {
-        ("GET", "/rest/api/3/issueLinkType"): {"issueLinkTypes": [{"name": "Blocks"}, {"name": "Relates"}]},
+        ("GET", "/rest/api/3/issueLinkType"): {
+            "issueLinkTypes": [{"name": "Blocks", "inward": "is blocked by", "outward": "blocks"}, {"name": "Relates"}]
+        },
         ("GET", "/rest/api/3/issue/AB-1"): {"fields": {"description": doc}},
         ("GET", "/rest/api/3/issue/AB-2"): {"fields": {"description": None}},
         ("GET", "/rest/api/3/project/AB"): {"key": "AB", "issueTypes": [{"name": "Task"}, {"name": "Sub-task", "subtask": True}]},
@@ -623,7 +625,10 @@ def test_link_types_descriptions_projects_and_the_project_list_come_from_rest_wi
         isolated(_email=["me@example.com"], rest=fake_rest(answers, calls), PROJECT_KEYS=frozenset()),
         mock.patch.dict(os.environ, {"JIRA_BOARD_AUTH": "token"}),
     ):
-        assert jb.load_link_types() == ["Blocks", "Relates"]
+        assert jb.load_link_types() == [
+            {"name": "Blocks", "inward": "is blocked by", "outward": "blocks"},
+            {"name": "Relates", "inward": "", "outward": ""},
+        ]
         assert jb.load_description("AB-1") == doc and jb.load_description("AB-2") is None
         assert jb.ticket_types(jb.load_project("AB"), "Task") == ["Task"]
         assert jb.ticket_types(jb.load_project("AB"), "Task", subtasks=True) == ["Sub-task"]
@@ -651,6 +656,41 @@ def test_a_link_and_a_description_are_written_through_rest_without_acli_and_thro
             jb.link_tickets("AB-1", "AB-2", "Blocks")
             jb.save_description("AB-1", text)
         assert ran[0][:3] == ("jira", "workitem", "link") and ran[1][:3] == ("jira", "workitem", "edit") and len(calls) == 3
+
+
+def test_the_links_of_a_ticket_read_as_jira_words_them_and_a_link_is_removed_through_rest_or_acli():
+    links = [
+        {
+            "id": "10",
+            "type": {"inward": "is blocked by", "outward": "blocks"},
+            "inwardIssue": {"key": "AB-2", "fields": {"summary": "Two"}},
+        },
+        {
+            "id": "11",
+            "type": {"inward": "is cloned by", "outward": "clones"},
+            "outwardIssue": {"key": "AB-3", "fields": {"summary": "Three"}},
+        },
+    ]
+    rows = jb.link_rows(links)
+    assert [(r["id"], r["verb"], r["key"], r["summary"]) for r in rows] == [
+        ("10", "is blocked by", "AB-2", "Two"),
+        ("11", "clones", "AB-3", "Three"),
+    ]
+    assert jb.link_rows([]) == []
+    calls, ran = [], []
+    answers = {("GET", "/rest/api/3/issue/AB-1"): {"fields": {"issuelinks": links}}, ("DELETE", "/rest/api/3/issueLink/10"): {}}
+    with (
+        isolated(_email=["me@example.com"], rest=fake_rest(answers, calls), has_token=lambda email: True),
+        mock.patch.dict(os.environ, {"JIRA_BOARD_AUTH": "token"}),
+    ):
+        assert [r["id"] for r in jb.load_issue_links("AB-1")] == ["10", "11"]
+        jb.delete_link("10")
+        assert calls[-1] == ("DELETE", "/rest/api/3/issueLink/10", None)
+    listed = {"issueLinks": [{"id": "60531", "outwardIssueKey": "AB-9", "typeName": "Blocks"}]}
+    with isolated(_email=["me@example.com"], has_token=lambda email: False, acli=lambda *a: ran.append(a) or json.dumps(listed)):
+        assert jb.load_issue_links("AB-1") == [{"id": "60531", "verb": "Blocks", "key": "AB-9", "summary": "", "status": None}]
+        jb.delete_link("60531")
+    assert ran[-1] == ("jira", "workitem", "link", "delete", "--id", "60531", "--yes")
 
 
 def test_a_description_written_as_a_document_reads_back_as_the_same_text():

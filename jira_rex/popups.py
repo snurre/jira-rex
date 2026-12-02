@@ -4,7 +4,7 @@ import contextlib
 import curses
 import time
 from collections.abc import Callable, Iterable, Mapping
-from typing import TYPE_CHECKING, Any, Generic, Literal, NamedTuple, TypeVar, overload
+from typing import TYPE_CHECKING, Any, Generic, Literal, NamedTuple, TypeVar, cast, overload
 
 from . import conf, images, keymap, measure, term
 
@@ -167,6 +167,8 @@ def list_popup(
     multi: Literal[False] = False,
     chosen: Iterable[T] = (),
     avatars: Mapping[T, str] | None = None,
+    typed: tuple[str, str] | None = None,
+    colors: Callable[[T], str] | None = None,
 ) -> T | None: ...
 
 
@@ -178,6 +180,8 @@ def list_popup(
     multi: Literal[True],
     chosen: Iterable[T] = (),
     avatars: Mapping[T, str] | None = None,
+    typed: tuple[str, str] | None = None,
+    colors: Callable[[T], str] | None = None,
 ) -> list[T] | None: ...
 
 
@@ -188,6 +192,8 @@ def list_popup(
     multi: bool = False,
     chosen: Iterable[T] = (),
     avatars: Mapping[T, str] | None = None,
+    typed: tuple[str, str] | None = None,
+    colors: Callable[[T], str] | None = None,
 ) -> T | list[T] | None:
     """The list popup that every list on the board uses. Type to search (fuzzy, best match first), move with the arrow
     keys, Ctrl-N/Ctrl-P, Page Up/Down or the mouse wheel. Esc clears the search, and a second Esc cancels.
@@ -197,6 +203,9 @@ def list_popup(
 
     `avatars` maps option values to account IDs. When it has any and the terminal shows images, every row leaves room before
     its label, and the rows of those people show their avatar there.
+
+    `typed` is the label and the detail of a last row that offers the typed text itself, while there is any, as "text:<typed
+    text>", with {} in the label for the text. For a list that also takes what is not in it, such as a new label.
     """
     query, cursor, idx, ticked = "", 0, 0, set(chosen)
     indent = images.avatar_indent() if avatars else 0
@@ -206,13 +215,15 @@ def list_popup(
     try:
         while True:
             shown = search_options(options, query)
+            if query and typed:
+                shown = [*shown, cast("tuple[str, T]", (f"{typed[0].format(query)}  {typed[1]}".rstrip(), f"text:{query}"))]
             idx = max(0, min(idx, len(shown) - 1))
             h, w = screen.getmaxyx()
             rows = [(f"[{'x' if value in ticked else ' '}] " if multi else "") + " " * indent + label for label, value in shown]
             action = "space ticks · enter applies" if multi else "enter chooses"
             hint = f"type to search · ↑↓ move · {action} · esc"
             # The size comes from every option, not the matches, so the popup keeps its size while you type and no old frame shows.
-            ph = min(max(len(options), 1) + 5, h - 2)
+            ph = min(max(len(options) + (1 if typed else 0), 1) + 5, h - 2)
             widest = [measure.text_width(label) + marks + indent for label, _ in options]
             pw = min(max([*widest, measure.text_width(title) + 10, len(hint), 24]) + 4, w - 2)
             y0, x0 = (h - ph) // 2, (w - pw) // 2
@@ -226,7 +237,10 @@ def list_popup(
             term.put(win, 1, 2, "> " + line)
             rule(win, 2, pw)
             for n, row in enumerate(rows[top : top + page]):
-                term.put(win, 3 + n, 2, measure.fit(row, pw - 4), curses.A_REVERSE if top + n == idx else 0)
+                attr = curses.A_REVERSE if top + n == idx else 0
+                if colors:
+                    attr |= term.style_attr(colors(shown[top + n][1]))
+                term.put(win, 3 + n, 2, measure.fit(row, pw - 4), attr)
                 if avatars and (account_id := avatars.get(shown[top + n][1])) and images.KITTY:
                     win_top, win_left = win.getbegyx()
                     images.want_avatar(account_id, win_top + 3 + n, win_left + 2 + marks)
@@ -455,9 +469,16 @@ def menu_popup(screen: curses.window, title: str, rows: list[MenuRow[T]], at: tu
             deepest.idx -= 1
 
 
-def pick(screen: curses.window, title: str, options: list[tuple[str, T]], avatars: Mapping[T, str] | None = None) -> T | None:
+def pick(
+    screen: curses.window,
+    title: str,
+    options: list[tuple[str, T]],
+    avatars: Mapping[T, str] | None = None,
+    typed: tuple[str, str] | None = None,
+    colors: Callable[[T], str] | None = None,
+) -> T | None:
     """A list popup with one choice: returns the chosen option's value, or None. See `list_popup`."""
-    return list_popup(screen, title, options, avatars=avatars)
+    return list_popup(screen, title, options, avatars=avatars, typed=typed, colors=colors)
 
 
 def fuzzy_score(query: str, text: str) -> int | None:
@@ -497,6 +518,7 @@ def pick_person(
     entries: list[dict[str, Any]],
     allow_text: bool = True,
     typed: tuple[str, str] = ("Assign to “{}”", "Use this as an email or account ID"),
+    colors: Callable[[str], str] | None = None,
 ) -> str | None:
     """Popup for choosing who to assign to (or any other fuzzy list): three rows and an avatar per entry, fuzzy search as
     you type.
@@ -504,7 +526,15 @@ def pick_person(
     Returns an entry's value, "text:<typed text>" for the last entry offered while typing, or None when cancelled. `typed`
     is the name and detail of that last entry, with {} for the text. Keys: type to search, up/down or Ctrl-N/Ctrl-P to
     move, Return to choose, Esc to clear the search and then to cancel.
+
+    The tall rows are for people: when no entry has a `person`, there is no avatar to make room for, so the entries are
+    one line each, as in any other list: the name, then the email and the detail.
     """
+    if not any(entry.get("person") for entry in entries):
+        options: list[tuple[str, str]] = [
+            ("  ".join(filter(None, (e["name"], e.get("email"), e.get("detail")))), e["value"]) for e in entries
+        ]
+        return list_popup(screen, title, options, typed=typed if allow_text else None, colors=colors)
     query, cursor, idx, top = "", 0, 0, 0
     screen.timeout(-1)
     curses.curs_set(1)

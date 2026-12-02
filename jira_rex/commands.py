@@ -66,6 +66,7 @@ COMMANDS = [
     Command("sprint", "move to a sprint or the backlog", ticket=True, changes_jira=True, many=True, menu="Move to a sprint"),
     Command("watch", "watch / stop watching", ticket=True, changes_jira=True, menu="Watch / stop watching"),
     Command("link", "link to another ticket", ticket=True, changes_jira=True, menu="Link to another ticket"),
+    Command("unlink", "remove a link", ticket=True, changes_jira=True, menu="Remove a link"),
     Command("new_ticket", "new ticket, with its fields", in_details=True, needs_card=False, details_help="new subtask"),
     Command("undo", "undo the last move or assignment", in_details=True, needs_card=False),
 ]

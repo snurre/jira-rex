@@ -5,7 +5,7 @@ import os
 from pathlib import Path
 from unittest import mock
 
-from support import ME, OTHER, PEOPLE, board, card, isolated, jb, run, screen
+from support import ME, OTHER, PEOPLE, board, card, isolated, jb, keys_board, run, screen
 
 
 def test_fuzzy_score_accepts_subsequences_and_prefers_tight_matches():
@@ -252,6 +252,61 @@ def test_ctrl_home_and_ctrl_end_jump_to_the_first_and_last_entry_of_a_list():
     with mock.patch.object(jb, "curses", fake), mock.patch.object(jb, "read_escape", lambda s: "last"):
         assert jb.pick(screen(["z", "z", "\x1b", "\n"]), "Status", options) is None  # nothing matches: nothing to jump to
     assert jb.read_escape(EscapeScreen("[1;5F")) == "last" and jb.read_escape(EscapeScreen("[1;5H")) == "first"
+
+
+def test_pick_person_uses_tall_rows_only_when_an_entry_has_an_avatar_to_show():
+    fake = mock.MagicMock()
+    plain = [{"value": "a", "name": "Blocks: A-1 → other", "detail": "A-1 blocks it"}, {"value": "b", "name": "Relates: A-1 → other"}]
+    tall = [*plain, {"value": "c", "name": "Zed", "person": {"accountId": "z"}}]
+    options = []
+    with (
+        mock.patch.object(jb, "curses", fake),
+        mock.patch.object(jb, "list_popup", lambda s, title, opts, **k: options.append((opts, k)) or "b"),
+    ):
+        assert jb.pick_person(screen(), "Link", plain, allow_text=False) == "b"
+        assert jb.pick_person(screen(), "Label", plain, typed=("Add “{}”", "new")) == "b"
+    assert options[0] == ([("Blocks: A-1 → other  A-1 blocks it", "a"), ("Relates: A-1 → other", "b")], {"typed": None, "colors": None})
+    assert options[1][1] == {"typed": ("Add “{}”", "new"), "colors": None}  # the list takes what is typed, as a new label
+    with (
+        mock.patch.object(jb, "curses", fake),
+        mock.patch.object(jb, "KITTY", False),
+        mock.patch.object(jb, "read_escape", lambda s: None),
+    ):
+        assert jb.pick_person(screen(["\x1b"]), "Assign", tall, allow_text=False) is None  # the tall list is not the compact one
+    assert len(options) == 2  # so it never reached list_popup
+
+
+def test_a_list_can_offer_the_typed_text_as_its_last_row():
+    options = [("Alpha", "a"), ("Beta", "b")]
+    fake = mock.MagicMock()
+    with mock.patch.object(jb, "curses", fake):
+        assert jb.pick(screen(["z", "q", "\n"]), "Pick", options, typed=("Add “{}”", "new")) == "text:zq"  # nothing matches: the typed row
+        assert jb.pick(screen(["a", fake.KEY_DOWN, fake.KEY_DOWN, "\n"]), "Pick", options, typed=("Add “{}”", "new")) == "text:a"
+        assert jb.pick(screen(["z", "\n"]), "Pick", options) is None  # without it, nothing to choose
+        assert jb.pick(screen(["\n"]), "Pick", options, typed=("Add “{}”", "new")) == "a"  # nothing typed: no typed row
+
+
+def test_a_list_colours_its_rows():
+    fake = mock.MagicMock()
+    options = [("Alpha", "a"), ("Beta", "b")]
+    asked = []
+    with mock.patch.object(jb, "curses", fake), mock.patch.object(jb, "style_attr", lambda style: asked.append(style) or 0):
+        assert jb.pick(screen(["\n"]), "Pick", options, colors=lambda value: f"style-{value}") == "a"
+    assert {"style-a", "style-b"} <= set(asked)
+
+
+def test_the_label_menu_colours_each_label_as_the_board_does():
+    b = keys_board()
+    b.cards[0]["labels"] = ["web"]
+    seen = {}
+
+    def pick_person(screen, title, entries, **k):
+        seen.update({entry["value"]: k["colors"](entry["value"]) for entry in entries}, typed=k["colors"]("text:brand-new"))
+        return
+
+    with mock.patch.object(jb, "pick_person", pick_person):
+        jb.edit_labels(None, b, [b.cards[0]])
+    assert seen["-web"] == jb.label_style("web") and seen["typed"] == jb.label_style("brand-new")
 
 
 def test_every_list_searches_as_you_type_and_esc_clears_the_search_first():

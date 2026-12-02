@@ -315,16 +315,68 @@ def load_priorities(email: str) -> list[str]:
     return [p["name"] for p in json.loads(jira.rest(email, "GET", "/rest/api/3/priority"))]
 
 
-def load_link_types() -> list[str]:
-    """The names of the site's link types, such as "Blocks"."""
+def load_link_types() -> list[dict[str, str]]:
+    """The site's link types as {"name", "inward", "outward"}: "Blocks", "is blocked by", "blocks". With the API token, the
+    REST API gives the two phrases that Jira shows. `acli` gives only the names, so then the phrases are empty."""
+    email = jira.my_email()
     try:
-        answer = jira.either(
-            lambda: jira.acli("jira", "workitem", "link", "type", "--json"),
-            lambda: jira.rest(jira.my_email(), "GET", "/rest/api/3/issueLinkType"),
-        )
-        return [t["name"] for t in json.loads(answer)["issueLinkTypes"]]
+        if jira.has_token(email):
+            answer = jira.rest(email, "GET", "/rest/api/3/issueLinkType")
+        else:
+            answer = jira.either(
+                lambda: jira.acli("jira", "workitem", "link", "type", "--json"),
+                lambda: jira.rest(email, "GET", "/rest/api/3/issueLinkType"),
+            )
+        return [
+            {"name": t["name"], "inward": t.get("inward") or "", "outward": t.get("outward") or ""}
+            for t in json.loads(answer)["issueLinkTypes"]
+        ]
     except (ValueError, KeyError, TypeError) as e:
         raise RuntimeError(f"could not read the link types: {e}") from e
+
+
+def link_rows(links: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The links of a ticket, from the `issuelinks` of an issue, as {id, verb, key, summary, status} of the ticket at the other
+    end. The verb says how this ticket stands to it, as Jira does: "blocks" or "is blocked by"."""
+    rows = []
+    for link in links or []:
+        outward = "outwardIssue" in link
+        other = link.get("outwardIssue" if outward else "inwardIssue") or {}
+        fields = other.get("fields") or {}
+        verb = (link.get("type") or {}).get("outward" if outward else "inward", "relates to")
+        rows.append(
+            {
+                "id": str(link.get("id", "")),
+                "verb": verb,
+                "key": other.get("key", ""),
+                "summary": fields.get("summary", ""),
+                "status": fields.get("status"),
+            }
+        )
+    return rows
+
+
+def load_issue_links(key: str) -> list[dict[str, Any]]:
+    """The links of the ticket `key` as `link_rows` gives them. With the API token, through the REST API, which has the phrase
+    and the summary of each link. Without it, through `acli`, which gives the type name and the other key only."""
+    email = jira.my_email()
+    try:
+        if jira.has_token(email):
+            fields = json.loads(jira.rest(email, "GET", f"/rest/api/3/issue/{urllib.parse.quote(key)}?fields=issuelinks"))["fields"]
+            return link_rows(fields.get("issuelinks") or [])
+        answer = json.loads(jira.acli("jira", "workitem", "link", "list", "--key", key, "--json"))
+        return [
+            {
+                "id": str(link["id"]),
+                "verb": link.get("typeName", "links"),
+                "key": link.get("outwardIssueKey") or link.get("inwardIssueKey") or "",
+                "summary": "",
+                "status": None,
+            }
+            for link in answer.get("issueLinks") or []
+        ]
+    except (ValueError, KeyError, TypeError) as e:
+        raise RuntimeError(f"could not read the links: {e}") from e
 
 
 def load_description(key: str) -> dict[str, Any] | None:

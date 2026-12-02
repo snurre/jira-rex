@@ -118,13 +118,7 @@ def of_issue(issue: dict[str, Any]) -> Ticket:
         tf = task.get("fields") or {}
         category = ((tf.get("status") or {}).get("statusCategory") or {}).get("key", "new")
         subtasks.append(Subtask(task.get("key", ""), tf.get("summary", ""), tf.get("status"), category))
-    links = []
-    for link in f.get("issuelinks") or []:
-        outward = "outwardIssue" in link
-        other = link.get("outwardIssue" if outward else "inwardIssue") or {}
-        of = other.get("fields") or {}
-        verb = (link.get("type") or {}).get("outward" if outward else "inward", "relates to")
-        links.append(IssueLink(verb, other.get("key", ""), of.get("summary", ""), of.get("status")))
+    links = [IssueLink(row["verb"], row["key"], row["summary"], row["status"]) for row in reads.link_rows(f.get("issuelinks") or [])]
     development = issue.get("development") or {}
     pulls = [
         PullRequest(

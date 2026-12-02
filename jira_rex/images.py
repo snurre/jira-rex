@@ -26,6 +26,7 @@ _wanted: list[Placement] = []
 _placed: list[Placement] = []
 _base: list[Placement] = []
 _fresh = False  # whether a frame began after the last time avatars were shown
+_covered: list[tuple[int, int, int, int]] = []  # the areas of the popups drawn since that frame, which still show their text
 
 
 def kitty_supported() -> bool:
@@ -112,6 +113,7 @@ def begin_avatars() -> None:
     view, calls it before it draws the names that have avatars."""
     global _fresh
     _wanted.clear()
+    _covered.clear()
     _fresh = True
 
 
@@ -181,11 +183,16 @@ def drop_avatars_under(areas: Iterable[tuple[int, int, int, int]]) -> None:
 def under_popup(*areas: tuple[int, int, int, int]) -> None:
     """Leaves the avatars of the screen that the popups in `areas` do not cover. Popups that show together, such as a menu and the
     menus beside it, give all their areas in one call. A popup that draws no frame of the screen under it starts from the
-    avatars that the last frame of that screen kept (`keep_avatars`), so what an earlier frame of the popup asked for goes."""
+    avatars that the last frame of that screen kept (`keep_avatars`), so what an earlier frame of the popup asked for goes.
+
+    A popup that closed leaves its text on the screen until the screen draws a frame again, so the areas of the popups so far
+    stay free of avatars too. Else a second popup, such as the link type list after the ticket list, would bring back the
+    avatars where the first one was."""
+    _covered.extend(area for area in areas if area not in _covered)
     if _fresh:
-        drop_avatars_under(areas)
+        drop_avatars_under(_covered)
     else:
-        _wanted[:] = [placement for placement in _base if not covers(areas, placement)]
+        _wanted[:] = [placement for placement in _base if not covers(_covered, placement)]
 
 
 def keep_avatars() -> None:

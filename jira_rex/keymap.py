@@ -56,6 +56,7 @@ BINDINGS: dict[str, tuple[tuple[int, ...], str]] = {
     "sprint": (codes("S"), "S"),
     "watch": (codes("W"), "W"),
     "link": (codes("X"), "X"),
+    "unlink": (codes("Z"), "Z"),
     "new_ticket": (codes("N"), "N"),
     "undo": (codes("U"), "U"),
 }

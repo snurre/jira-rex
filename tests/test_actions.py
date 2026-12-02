@@ -214,26 +214,103 @@ def test_toggle_watch_adds_or_removes_me():
         assert calls[-1][:2] == ("DELETE", "/rest/api/3/issue/A-1/watchers?accountId=acc-1") and b.msg == "Stopped watching A-1"
 
 
-def test_link_ticket_checks_the_key_and_passes_the_direction():
+def test_link_ticket_asks_for_the_ticket_and_then_for_the_link_type():
     calls = []
 
     def fake_acli(*args):
         calls.append(args)
-        return json.dumps({"issueLinkTypes": [{"name": "Blocks"}]}) if args[2:4] == ("link", "type") else ""
+        return json.dumps({"issueLinkTypes": [{"name": "Blocks"}, {"name": "Relates"}]}) if args[2:4] == ("link", "type") else ""
+
+    said = [
+        {"name": "Blocks", "inward": "is blocked by", "outward": "blocks"},
+        {"name": "Relates", "inward": "relates to", "outward": "relates to"},
+        {"name": "Cloners", "inward": "is cloned by", "outward": "clones"},
+    ]
 
     b = board([card("A-1", "To Do")])
-    assert [e["value"] for e in jb.link_entries(["Blocks"], "A-1")] == ["out|Blocks", "in|Blocks"]
+    b.cards.append(card("AB-2", "To Do"))
+    named = jb.link_entries([{"name": "Blocks"}], "A-1", "AB-2")  # acli knows no phrases: the type name and arrows
+    assert [e["name"] for e in named] == ["Blocks: A-1 → AB-2", "Blocks: AB-2 → A-1"]
+    assert [(e["value"], e["name"]) for e in jb.link_entries(said, "A-1", "AB-2")] == [
+        ("out|Blocks", "A-1 blocks AB-2"),
+        ("in|Blocks", "A-1 is blocked by AB-2"),
+        ("out|Relates", "A-1 relates to AB-2"),  # the same phrase both ways: one row
+        ("out|Cloners", "A-1 clones AB-2"),
+        ("in|Cloners", "A-1 is cloned by AB-2"),
+    ]
+    assert [e["value"] for e in jb.link_entries([{"name": "Blocks"}], "A-1")] == ["out|Blocks", "in|Blocks"]
+    asked = []
+
+    def answer(*replies):
+        replies = iter(replies)
+
+        def pick(screen, title, options, **k):
+            asked.append((title, options, k.get("typed")))
+            return next(replies)
+
+        return pick
+
     with (
         mock.patch.object(jb, "acli", fake_acli),
         mock.patch.object(jb, "_email", ["me@example.com"]),  # known, so that choosing the way to write does not ask acli
         mock.patch.object(jb, "draw", lambda s, b: None),
     ):
-        with mock.patch.object(jb, "pick_person", lambda *a, **k: "in|Blocks"), mock.patch.object(jb, "ask", lambda *a, **k: " bb-2 "):
+        with mock.patch.object(jb, "pick", answer("text: bb-2 ", "in|Blocks")):
             jb.link_ticket(None, b, b.cards[0])
-        assert calls[-1] == ("jira", "workitem", "link", "create", "--out", "BB-2", "--in", "A-1", "--type", "Blocks")
-        with mock.patch.object(jb, "pick_person", lambda *a, **k: "out|Blocks"), mock.patch.object(jb, "ask", lambda *a, **k: "nope"):
+        (first, others, typed), (second, kinds, _) = asked
+        assert first == "A-1: link to" and typed[1] == "A ticket key" and [value for _, value in others] == ["AB-2"]
+        assert second == "A-1 and BB-2: link type"
+        assert [label for label, _ in kinds] == [
+            "Blocks: A-1 → BB-2",
+            "Blocks: BB-2 → A-1",
+            "Relates: A-1 → BB-2",
+            "Relates: BB-2 → A-1",
+        ]  # no phrases
+        assert calls[-1] == ("jira", "workitem", "link", "create", "--out", "A-1", "--in", "BB-2", "--type", "Blocks")
+        b.apply_finished()
+        with mock.patch.object(jb, "pick", answer("AB-2", "out|Relates")):
             jb.link_ticket(None, b, b.cards[0])
-        assert "not a ticket key" in b.msg and calls[-1][4] == "--out" and len(calls) == 2
+        assert calls[-1] == ("jira", "workitem", "link", "create", "--out", "AB-2", "--in", "A-1", "--type", "Relates")
+        b.apply_finished()
+        count = len(calls)
+        with mock.patch.object(jb, "pick", answer("text:nope")):
+            jb.link_ticket(None, b, b.cards[0])
+        assert "not a ticket key" in b.msg and len(asked) == 5  # a bad key is refused before the link type is asked
+        with mock.patch.object(jb, "pick", answer(None)):
+            jb.link_ticket(None, b, b.cards[0])  # cancelled at the first step
+        with mock.patch.object(jb, "pick", answer("AB-2", None)):
+            jb.link_ticket(None, b, b.cards[0])  # cancelled at the second
+        assert len(calls) == count
+
+
+def test_unlink_lists_the_links_in_jiras_words_and_removes_the_one_chosen():
+    b = keys_board()
+    links = [
+        {"id": "10", "verb": "blocks", "key": "AB-2", "summary": "Two", "status": None},
+        {"id": "11", "verb": "is cloned by", "key": "AB-3", "summary": "", "status": None},
+    ]
+    removed, asked = [], []
+
+    def pick(screen, title, options, **k):
+        asked.append((title, options))
+        return "11"
+
+    with (
+        mock.patch.object(jb, "load_issue_links", lambda key: links),
+        mock.patch.object(jb, "delete_link", lambda link_id: removed.append(link_id)),
+        mock.patch.object(jb, "pick", pick),
+        mock.patch.object(jb, "draw", lambda *a, **k: None),
+    ):
+        jb.unlink_ticket(None, b, b.cards[0])
+        assert asked == [("A-1: remove a link", [("blocks AB-2  Two", "10"), ("is cloned by AB-3", "11")])] and removed == ["11"]
+        assert "Removed the link: A-1 is cloned by AB-3" in b.msg
+        b.apply_finished()
+    with mock.patch.object(jb, "load_issue_links", lambda key: []), mock.patch.object(jb, "pick", pick):
+        jb.unlink_ticket(None, b, b.cards[0])
+        assert b.msg == "A-1 has no links" and len(asked) == 1
+    with mock.patch.object(jb, "load_issue_links", lambda key: links), mock.patch.object(jb, "pick", lambda *a, **k: None):
+        jb.unlink_ticket(None, b, b.cards[0])
+        assert removed == ["11"]  # cancelled: nothing is removed
 
 
 def test_edit_description_asks_before_losing_formatting_and_saves_what_changed():

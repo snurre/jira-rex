@@ -133,7 +133,9 @@ def edit_summary(screen: curses.window, board: "workboard.Board", card: conf.Car
 def edit_labels(screen: curses.window, board: "workboard.Board", cards: list[conf.Card]) -> None:
     """Adds or removes one label on `cards`. Typing a name that is not listed adds it as a new label."""
     title = f"{cards[0]['key']} labels" if len(cards) == 1 else f"Labels of {len(cards)} tickets"
-    chosen = popups.pick_person(screen, title, changes.label_entries(board, cards), typed=("Add the label “{}”", "A new label"))
+    entries = changes.label_entries(board, cards)
+    colors = lambda value: term.label_style(changes.label_of(value))  # noqa: E731
+    chosen = popups.pick_person(screen, title, entries, typed=("Add the label “{}”", "A new label"), colors=colors)
     if chosen:
         changes.change_labels(board, cards, chosen)
 
@@ -156,18 +158,43 @@ def move_to_sprint(screen: curses.window, board: "workboard.Board", cards: list[
 
 
 def link_ticket(screen: curses.window, board: "workboard.Board", card: conf.Card) -> None:
-    """Links the ticket to another one: choose the link type and direction, then type the other ticket's key."""
+    """Links the ticket to another one in two steps: search the tickets of the board, or type a key that is not on it, then
+    search the link types and directions between the two tickets."""
     if not board.link_types:
         link_types = try_wait_for(screen, board, "Loading link types…", lambda: changes.load_link_kinds(board))
         if link_types is None:
             return
         board.link_types = link_types
-    chosen = popups.pick_person(screen, f"{card['key']}: link type", changes.link_entries(board.link_types, card["key"]), allow_text=False)
-    if not chosen:
+    if not board.link_types:
+        board.notify("The site has no link types")
         return
-    name = chosen.split("|", 1)[1]
-    other = popups.ask(screen, f"{card['key']} {name}: the other ticket's key") or ""
-    changes.add_link(board, card, chosen, other)
+    others = [(f"{c['key']}  {c['summary']}", c["key"]) for c in board.cards if c["key"] != card["key"]]
+    other = popups.pick(screen, f"{card['key']}: link to", others, typed=("Link to “{}”", "A ticket key"))
+    if not other:
+        return
+    other = other.removeprefix("text:").strip().upper()
+    if not changes.is_ticket_key(other):
+        board.notify(f"“{other}” is not a ticket key")
+        return
+    kinds = changes.link_entries(board.link_types, card["key"], other)
+    chosen = popups.pick(screen, f"{card['key']} and {other}: link type", [(kind["name"], kind["value"]) for kind in kinds])
+    if chosen:
+        changes.add_link(board, card, chosen, other)
+
+
+def unlink_ticket(screen: curses.window, board: "workboard.Board", card: conf.Card) -> None:
+    """Removes one link of the ticket: lists its links as Jira words them ("blocks B-2") and removes the one chosen."""
+    key = card["key"]
+    links = try_wait_for(screen, board, f"Loading the links of {key}…", lambda: reads.load_issue_links(key))
+    if links is None:
+        return
+    if not links:
+        board.notify(f"{key} has no links")
+        return
+    rows = [(f"{link['verb']} {link['key']}  {link['summary']}".rstrip(), link["id"]) for link in links]
+    chosen = popups.pick(screen, f"{key}: remove a link", rows)
+    if chosen:
+        changes.remove_link(board, card, next(link for link in links if link["id"] == chosen))
 
 
 def edit_description(screen: curses.window, board: "workboard.Board", card: conf.Card) -> None:
