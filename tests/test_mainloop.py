@@ -56,6 +56,35 @@ def test_handle_key_moves_the_selection_and_quits():
     assert jb.handle_key(None, empty, {}, ord("Q")) is None
 
 
+def test_the_search_is_forgotten_when_the_board_ends_or_the_user_leaves_it_but_not_when_it_only_hides():
+    b = keys_board()
+    b.row = {1: 1}
+    b.search = "A-2"
+    assert [c["key"] for c in b.columns()[b.ci].cards] == ["A-2"] and b.current()["key"] == "A-2"
+    with mock.patch.object(jb, "rex", lambda *a: ""), mock.patch.dict(os.environ, {"REX_BLOCK": "board-block"}):
+        assert jb.handle_key(None, b, {}, ord("q")) is b and b.search == "A-2"  # hiding keeps it
+        assert jb.handle_key(None, b, {}, ord("Q")) is None
+    assert b.search == "" and b.current()["key"] == "A-2"  # the selected card stays selected in the full list
+    b.search = "A-2"
+    with mock.patch.dict(os.environ, {"REX_BLOCK": ""}):
+        assert jb.handle_key(None, b, {}, ord("q")) is None and b.search == ""  # without Rex, q ends the board
+    for key in ("o", "i", "v", "c"):
+        b.search = "A-2"
+        with (
+            mock.patch.object(jb, "open_url"),
+            mock.patch.object(jb, "ticket_url", lambda key: "https://x/" + key),
+            mock.patch.object(jb, "start_agent"),
+            mock.patch.object(jb, "open_in_pane"),
+            mock.patch.object(jb, "try_wait_for", lambda *a: []),
+        ):
+            jb.handle_key(None, b, {}, ord(key))
+        assert b.search == "" and b.current()["key"] == "A-2", key
+    b.search = "A"
+    with mock.patch.object(jb, "copy"), mock.patch.object(jb, "ticket_url", lambda key: "https://x/" + key):
+        jb.handle_key(None, b, {}, ord("u"))
+    assert b.search == "A"  # a key that stays on the board keeps it
+
+
 def test_in_rex_q_and_esc_hide_the_window_and_only_big_q_quits():
     calls = []
 

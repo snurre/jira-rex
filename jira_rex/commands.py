@@ -14,6 +14,7 @@ class Command(NamedTuple):
     needs_card: bool = True  # needs a selected ticket; False: works on an empty board too
     details_help: str = ""  # its help text in the details view when that differs
     menu: str = ""  # its row in the context menu of a card, or "" when it has none
+    leaves: bool = False  # takes the user away from the board (the browser, a pane, an agent), so the search is forgotten
 
 
 COMMANDS = [
@@ -39,10 +40,10 @@ COMMANDS = [
     Command("open_details", menu="Open details"),
     Command("copy_menu", ticket=True, menu="Copy…"),
     Command("copy_url", ticket=True, menu="Copy the URL"),
-    Command("open_in_browser", ticket=True, menu="Open in the browser"),
-    Command("open_in_pane", ticket=True, menu="Show in a pane"),
-    Command("start_agent", ticket=True, menu="Start a coding agent"),
-    Command("review_pr", ticket=True, menu="Review the pull request"),
+    Command("open_in_browser", ticket=True, leaves=True, menu="Open in the browser"),
+    Command("open_in_pane", ticket=True, leaves=True, menu="Show in a pane"),
+    Command("start_agent", ticket=True, leaves=True, menu="Start a coding agent"),
+    Command("review_pr", ticket=True, leaves=True, menu="Review the pull request"),
     Command(
         "step_status",
         "move to the previous / next status (or drag)",

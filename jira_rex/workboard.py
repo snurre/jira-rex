@@ -172,6 +172,13 @@ class Board:
         items = cols[self.ci].cards
         return items[min(self.row.get(self.ci, 0), len(items) - 1)] if items else None
 
+    def forget_search(self) -> None:
+        """Clears the search, and keeps the selected card selected, which has another place in the unfiltered columns."""
+        card = self.current() if self.search else None
+        self.search = ""
+        if card:
+            self.select(card["key"])
+
     def select(self, key: str) -> bool:
         """Selects the card with `key`. Returns whether the board shows it."""
         for i, col in enumerate(self.columns()):

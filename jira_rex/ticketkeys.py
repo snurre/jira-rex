@@ -111,7 +111,8 @@ TICKET_HANDLERS: dict[str, TicketHandler] = {
 def ticket_action(screen: curses.window, board: "workboard.Board", card: conf.Card, many: list[conf.Card], keypress: int) -> bool:
     """The keys that act on a ticket, the same on the board and in the details view: copy (y, u), open in the browser (o),
     start the agent (i), and the uppercase keys that change it in Jira. `many` is what the commands with `many` change: the
-    marked cards on the board, or just `card`. Returns whether `keypress` is one of these keys.
+    marked cards on the board, or just `card`. Returns whether `keypress` is one of these keys. A key that takes the user
+    away from the board (`Command.leaves`) clears the search, so the board is as new when the user comes back.
 
     A key that changes Jira does nothing while Jira still works on every card it would change, and says so, before it
     asks anything, so that no text the user types is thrown away."""
@@ -121,4 +122,6 @@ def ticket_action(screen: curses.window, board: "workboard.Board", card: conf.Ca
     if command.changes_jira and changes.refuse_while_busy(board, many if command.many else [card]):
         return True
     TICKET_HANDLERS[command.name](screen, board, card, many, keypress)
+    if command.leaves:
+        board.forget_search()
     return True

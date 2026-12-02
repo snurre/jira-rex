@@ -146,9 +146,11 @@ def handle_key(screen: curses.window, board: "workboard.Board", boards: "project
     many = boardcolumns.targets(board, card) if card else []
     # Commands that select, filter and show views change nothing in Jira.
     if name == "quit":
+        board.forget_search()
         return None
     if name == "hide":
         if not os.environ.get("REX_BLOCK"):
+            board.forget_search()
             return None  # without Rex there is no window to hide
         hide_window(board)
         return board

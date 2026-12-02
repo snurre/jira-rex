@@ -118,7 +118,7 @@ There is one rule for the keys: **lowercase keys never change Jira, and uppercas
 | `Enter` | Open the ticket details |
 | `v` | Hide the board and show the ticket details in a new pane to the right of the pane you were in. The focus stays on the pane you were in. `q` closes the pane. Needs Rex. |
 | `g` | Go to a ticket by its key, such as `ABC-123`. A bare number uses the project on show. |
-| `/` and `f` | Search and filter. While you type a search, click a ticket to select it and keep the search. |
+| `/` and `f` | Search and filter. While you type a search, click a ticket to select it and keep the search. Hiding the board keeps the search. It is forgotten when the board ends, and when a key takes you away from the board (`o`, `v`, `i`, `c`). |
 | `p` | Go to another project, board or saved filter |
 | `z` | Hide or show the "unassigned" line of tickets that nobody holds. It lasts until the board ends; the `hide_unassigned` option sets the start. |
 | `H` `L` | Move the ticket to the previous or next status |
