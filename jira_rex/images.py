@@ -180,14 +180,17 @@ def drop_avatars_under(areas: Iterable[tuple[int, int, int, int]]) -> None:
     _wanted[:] = [placement for placement in _wanted if not covers(areas, placement)]
 
 
-def under_popup(*areas: tuple[int, int, int, int]) -> None:
+def under_popup(*areas: tuple[int, int, int, int], repaint: bool = False) -> None:
     """Leaves the avatars of the screen that the popups in `areas` do not cover. Popups that show together, such as a menu and the
     menus beside it, give all their areas in one call. A popup that draws no frame of the screen under it starts from the
     avatars that the last frame of that screen kept (`keep_avatars`), so what an earlier frame of the popup asked for goes.
 
     A popup that closed leaves its text on the screen until the screen draws a frame again, so the areas of the popups so far
     stay free of avatars too. Else a second popup, such as the link type list after the ticket list, would bring back the
-    avatars where the first one was."""
+    avatars where the first one was. A popup that puts the screen under it back on every frame, as the menus do, says so with
+    `repaint`: the area of a menu that closed holds the board again, so only the areas of this frame are kept free."""
+    if repaint:
+        _covered.clear()
     _covered.extend(area for area in areas if area not in _covered)
     if _fresh:
         drop_avatars_under(_covered)

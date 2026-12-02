@@ -424,7 +424,9 @@ def run_menus(screen: curses.window, title: str, rows: list[MenuRow[T]], at: tup
             loading |= waiting
             place_menu(level, levels[depth - 1] if depth else None, at, title if not depth else "", h, w)
             windows.append(fitted_window(h, w, level.ph, level.pw, level.y0, level.x0))
-        images.under_popup(*term.areas(*windows))  # all the menus at once: one at a time, each would bring back the avatars under the last
+        images.under_popup(
+            *term.areas(*windows), repaint=True
+        )  # all the menus at once: one at a time, each would bring back the avatars under the last
         for depth, (level, win) in enumerate(zip(levels, windows, strict=True)):
             draw_menu(level, title if not depth else "", win)
         term.show(*windows)

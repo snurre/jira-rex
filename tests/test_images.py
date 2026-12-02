@@ -196,6 +196,23 @@ def test_a_popup_after_another_keeps_the_avatars_off_the_area_that_the_first_one
         assert [a[0] for a in jb._wanted] == ["above", "first", "beside"]
 
 
+def test_avatars_come_back_under_a_menu_that_closed_while_the_menus_put_the_board_back_on_every_frame():
+    with isolated(KITTY=True), terminal_output():
+        board_avatars = [("under_menu", 8, 12, 2, 1), ("under_submenu", 8, 60, 2, 1), ("beside", 30, 0, 2, 1)]
+        jb.begin_avatars()
+        jb._wanted[:] = board_avatars
+        jb.keep_avatars()
+        jb.show_avatars()
+        jb.under_popup((5, 10, 10, 20), (5, 55, 10, 20), repaint=True)  # the menu and a submenu beside it
+        assert [a[0] for a in jb._wanted] == ["beside"]
+        jb.show_avatars()
+        jb.under_popup((5, 10, 10, 20), repaint=True)  # the submenu closed, and the board is under its area again
+        assert [a[0] for a in jb._wanted] == ["under_submenu", "beside"]
+        jb.show_avatars()
+        jb.under_popup((5, 10, 10, 20))  # a list that opens next still keeps the menu's area free, which shows its text
+        assert [a[0] for a in jb._wanted] == ["under_submenu", "beside"]
+
+
 def test_avatars_need_a_terminal_that_shows_images():
     with isolated(KITTY=False), terminal_output() as sent:
         cached_avatar("a1")
