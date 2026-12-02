@@ -18,7 +18,7 @@ def labels(rows):
 
 def test_the_key_list_of_the_board_follows_what_is_active():
     plain = jb.board_help(True, 0, False, False, False)
-    assert plain == jb.KEYS and jb.help_columns(1, plain)[0][0] == ("", "Navigation")
+    assert plain == jb.KEYS and jb.help_columns(1, plain)[0][0] == ("", "Move")
     marked = jb.board_help(True, 3, False, False, False)
     assert marked[0] == ("", "3 marked") and ("Esc", "clear the marks") in marked and marked[4:] == jb.KEYS
     searching = jb.board_help(True, 0, True, False, False)

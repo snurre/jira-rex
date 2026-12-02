@@ -83,38 +83,47 @@ def menu_rows() -> list[tuple[str, str, str]]:
 
 
 def action_rows(in_details: bool) -> list[tuple[str, str]]:
-    """The rows of the actions list of the help, as (key label, what it does), for the board or the details view."""
-    rows = []
+    """The rows of the actions list of the help, as (key label, what it does), for the board or the details view. A row
+    ("", group) heads the rows of each group."""
+    rows: list[tuple[str, str]] = []
+    group = ""
     for command in commands.COMMANDS:
         text = (command.details_help if in_details else "") or command.help
         if text and (not in_details or command.ticket or command.in_details):
+            if command.group != group:
+                group = command.group
+                rows.append(("", group))
             rows.append((BINDINGS[command.name][1], text))
     return rows
 
 
 KEYS = [
-    ("", "Navigation"),
+    ("", "Move"),
     ("arrows h j k l", "select a column / card"),
     ("Home End", "select the first / last card of the column"),
-    ("enter space", "ticket details (also a double-click)"),
     ("g", "go to a ticket by its key, such as ABC-123"),
+    ("Tab / S-Tab", "next / previous project"),
+    ("", "Find and show"),
     ("/", "search the key, summary and assignee; Esc clears"),
     ("f", "filter: assignee, type, priority, label, epic"),
     ("s", "swimlanes: none / by epic / by assignee"),
+    ("z", 'hide / show the "unassigned" line'),
     ("b", "switch between the board and its backlog"),
     ("p", "projects: a board, my work or a saved filter"),
-    ("Tab / S-Tab", "next / previous project"),
+    ("rest on a card", "preview the ticket"),
+    ("", "Select"),
     ("x", "mark a card; M A P T S ! H L then change all"),
     ("Esc", "clear the marks, then the search, then hide the board"),
+    ("", "Ticket"),
+    ("enter space", "ticket details (also a double-click)"),
+    ("v", "show the ticket in a pane to the right and hide the board (Rex)"),
+    ("o", "open in the browser"),
     ("y", "copy: key, URL, branch name, Markdown link"),
     ("u", "copy the URL"),
-    ("o", "open in the browser"),
-    ("v", "show the ticket in a pane to the right and hide the board (Rex)"),
     ("i", "start a coding agent on the ticket"),
     ("c", "start a code review agent when the ticket has an open pull request"),
+    ("", "Board"),
     ("r", f"refresh (also every {conf.REFRESH} s by itself)" if conf.REFRESH else "refresh"),
-    ("z", 'hide / show the "unassigned" line'),
-    ("rest on a card", "preview the ticket"),
     ("q", "hide the board, which keeps running (without Rex: quit)"),
     ("Q", "quit the board"),
     ("", ""),
@@ -123,23 +132,26 @@ KEYS = [
 ]
 
 DETAIL_KEYS = [
-    ("", "Navigation"),
+    ("", "Move"),
     ("j k  ↑ ↓", "scroll a line"),
     ("space  PgDn PgUp", "scroll a page"),
     ("Home End", "scroll to the top / bottom"),
+    ("[ / ]", "back / forward through the tickets opened"),
+    ("", "Links and text"),
     ("Tab / S-Tab", "select the next / previous link"),
-    ("/  n b", "find text in the ticket; next / previous match; Esc ends the search"),
     ("enter", "open the selected link, else the browser"),
     ("click", "open a link: a ticket here, others in the browser"),
     ("click a file", "view an image or Markdown attachment here"),
-    ("drag", "copy the text you drag over"),
     ("rest on a link", "preview a ticket, Confluence page or pull request"),
-    ("[ / ]", "back / forward through the tickets opened"),
-    ("y / u", "copy menu / copy the URL"),
-    ("o", "open in the browser"),
+    ("/  n b", "find text in the ticket; next / previous match; Esc ends the search"),
+    ("drag", "copy the text you drag over"),
+    ("", "Ticket"),
     ("v", "show the ticket in a pane to the right and hide the board (Rex)"),
+    ("o", "open in the browser"),
+    ("y / u", "copy menu / copy the URL"),
     ("i", "start a coding agent on the ticket"),
     ("c", "start a code review agent when the ticket has an open pull request"),
+    ("", "Board"),
     ("q Esc", "close"),
     ("", ""),
     ("", "Actions on this ticket"),
@@ -155,7 +167,7 @@ def board_help(
 ) -> list[tuple[str, str]]:
     """The keys of the `?` popup on the board, for what is active: the ticket selected (or none), the marked tickets, a search,
     the backlog, and whether the ticket has an agent session. The rows of the commands in `off` (see available.unavailable) are left
-    out. Same shape as KEYS: navigation, one blank row, actions."""
+    out, and so are the group headings left with no rows. Same shape as KEYS: navigation, one blank row, actions."""
     split = KEYS.index(("", ""))
     navigation, actions = list(KEYS[:split]), list(KEYS[split + 1 :])
     if not has_card:
@@ -177,7 +189,7 @@ def board_help(
         context = [("", "Search"), ("/", "edit the search"), ("Esc", "clear the search")]
     else:
         context = []
-    navigation, actions = without(navigation, off), without(actions, off)
+    navigation, actions = without(navigation, off), without(actions, off) if has_card else actions
     return [*context, *navigation, ("", ""), *actions]
 
 
@@ -185,7 +197,15 @@ def without(rows: list[tuple[str, str]], off: frozenset[str] | set[str]) -> list
     """`rows` of a key list without the rows of the commands in `off`. A row is the command's when its key label is the
     command's label in BINDINGS, or one of the navigation labels in NAVIGATION_ROWS."""
     labels = {label: name for name, (_, label) in BINDINGS.items() if label} | NAVIGATION_ROWS
-    return [(key, text) for key, text in rows if labels.get(key) not in off]
+    kept = [(key, text) for key, text in rows if labels.get(key) not in off]
+
+    def empty_group(n: int) -> bool:
+        """Whether row n is a group heading with no row under it. The heading that starts a column stays."""
+        heading = not kept[n][0] and bool(kept[n][1])
+        starts_column = n == 0 or not kept[n - 1][1]
+        return heading and not starts_column and (n + 1 == len(kept) or not kept[n + 1][0])
+
+    return [row for n, row in enumerate(kept) if not empty_group(n)]
 
 
 NAVIGATION_ROWS = {"v": "open_in_pane", "b": "backlog", "s": "lanes"}  # rows of the lists above that name a command

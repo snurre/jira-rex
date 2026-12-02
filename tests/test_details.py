@@ -859,7 +859,7 @@ def test_the_details_view_acts_on_a_ticket_that_is_not_on_the_board():
 
 def test_the_details_keys_are_listed_once_and_split_into_two_columns():
     navigation, actions = jb.help_columns(40, jb.DETAIL_KEYS)
-    assert navigation[0] == ("", "Navigation") and actions[0] == ("", "Actions on this ticket")
+    assert navigation[0] == ("", "Move") and actions[0] == ("", "Actions on this ticket")
     labels = [k for k, _ in jb.DETAIL_KEYS if k]
     assert len(labels) == len(set(labels))
     assert jb.TICKET_KEYS >= jb.CHANGING_KEYS and ord("y") in jb.TICKET_KEYS and ord("y") not in jb.CHANGING_KEYS

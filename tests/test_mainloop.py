@@ -9,6 +9,8 @@ from unittest import mock
 
 from support import agent, board, isolated, jb, keys_board, run, screen
 
+from jira_rex import keymap
+
 
 class Screen:
     """Feeds read_mouse the bytes that follow an ESC."""
@@ -312,6 +314,26 @@ def test_the_help_lists_the_actions_of_the_commands_and_the_details_view_leaves_
     assert board_rows["J K  S-↓ ↑"] == "move down / up in the column (or drag)" and "J K  S-↓ ↑" not in details_rows
     assert details_rows["N"] == "new subtask" and board_rows["N"] == "new ticket, with its fields"
     assert details_rows["H L  S-← →"] == "move to the previous / next status"
+
+
+def test_the_commands_of_a_group_sit_together_in_the_menu_and_the_help():
+    shown = [command for command in jb.COMMANDS if command.menu or command.help]
+    assert all(command.group for command in shown)
+    groups = [command.group for command in shown]
+    assert [g for n, g in enumerate(groups) if n == 0 or g != groups[n - 1]] == list(dict.fromkeys(groups))  # no group comes back
+    menu_groups = [jb.BY_NAME[name].group for _, _, name in keymap.menu_rows()]
+    assert menu_groups == [command.group for command in jb.COMMANDS if command.menu]
+    assert menu_groups == sorted(menu_groups, key=list(dict.fromkeys(menu_groups)).index)
+    headings = [text for key, text in jb.action_rows(False) if not key]
+    assert headings == ["Status and place", "People and state", "Content", "Links", "New and undo"]
+    assert next(text for key, text in jb.action_rows(True) if not key) == "Status and place"
+
+
+def test_a_group_heading_with_no_rows_left_is_dropped_from_the_help():
+    rows = [("", "Actions"), ("", "Content"), ("C", "comment"), ("", "Links"), ("X", "link"), ("Z", "unlink")]
+    assert jb.without(rows, frozenset({"link", "unlink"})) == rows[:3]
+    assert jb.without(rows, frozenset({"comment"})) == [rows[0], *rows[3:]]
+    assert jb.without(rows, frozenset({"comment", "link", "unlink"})) == rows[:1]
 
 
 def test_z_hides_and_shows_the_unassigned_line_and_the_palette_asks_for_the_same():

@@ -110,22 +110,69 @@ For the ticket type icons, use a [Nerd Font](https://www.nerdfonts.com), for exa
 
 ## Use it
 
-There is one rule for the keys: **lowercase keys never change Jira, and uppercase keys do.** So you can look around, search and filter without any risk. Some keys to start with:
+There is one rule for the keys: **lowercase keys never change Jira, and uppercase keys do.** So you can look around, search and filter without any risk. The keys come in groups. The right-click menu of a card and the `?` list use the same groups, in the same order.
+
+**Move**
 
 | Key | Action |
 | --- | --- |
 | Arrow keys or `h` `j` `k` `l` | Select a card. `Home` and `End` select the first and the last card of the column. |
+| `g` | Go to a ticket by its key, such as `ABC-123`. A bare number uses the project on show. |
+| `Tab` `Shift-Tab` | Go to the next or the previous project |
+
+**Find and show**
+
+| Key | Action |
+| --- | --- |
+| `/` and `f` | Search and filter. While you type a search, click a ticket to select it and keep the search. Hiding the board keeps the search. It is forgotten when the board ends, and when a key takes you away from the board (`o`, `v`, `i`, `c`). |
+| `s` | Group the cards in swimlanes: none, by epic or by assignee |
+| `z` | Hide or show the "unassigned" line of tickets that nobody holds. It lasts until the board ends; the `hide_unassigned` option sets the start. |
+| `b` | Switch between the board and its backlog |
+| `p` | Go to another project, board or saved filter |
+
+**Select**
+
+| Key | Action |
+| --- | --- |
+| `x` | Mark a card. `M` `A` `P` `T` `S` `!` `H` `L` then change every marked card. |
+| `Esc` | Clear the marks, then the search, then hide the board |
+
+**Ticket**
+
+| Key | Action |
+| --- | --- |
 | `Enter` | Open the ticket details |
 | `v` | Hide the board and show the ticket details in a new pane to the right of the pane you were in. The focus stays on the pane you were in. `q` closes the pane. Needs Rex. |
-| `g` | Go to a ticket by its key, such as `ABC-123`. A bare number uses the project on show. |
-| `/` and `f` | Search and filter. While you type a search, click a ticket to select it and keep the search. Hiding the board keeps the search. It is forgotten when the board ends, and when a key takes you away from the board (`o`, `v`, `i`, `c`). |
-| `p` | Go to another project, board or saved filter |
-| `z` | Hide or show the "unassigned" line of tickets that nobody holds. It lasts until the board ends; the `hide_unassigned` option sets the start. |
-| `H` `L` | Move the ticket to the previous or next status |
-| `A` `C` `N` | Assign, comment, create a ticket |
-| `!` | Flag a ticket as an impediment, or remove the flag. A red `⚑` shows on flagged tickets. Needs the API token. |
+| `o` | Open the ticket in the browser |
+| `y` and `u` | Copy the key, the URL, the branch name or a Markdown link, or only the URL |
 | `i` | Start a coding agent on the ticket. In Rex, a new session also shows the ticket details in a pane to the right of the agent, as `v` does. The focus stays on the agent. |
 | `c` | Start a Claude Code session that runs `/code-review <pull request link>` in the local clone of the pull request's repository (see `repos`), when the ticket has an open pull request. The session is named after the ticket and `-review`. Needs the API token. |
+
+**Change a ticket** (uppercase keys)
+
+| Key | Action |
+| --- | --- |
+| `M` | Move to any status |
+| `H` `L` | Move to the previous or next status |
+| `J` `K` | Move down or up in the column, which changes the rank |
+| `S` | Move to a sprint, or to the backlog |
+| `A` | Assign, or unassign |
+| `P` | Set the priority |
+| `!` | Flag a ticket as an impediment, or remove the flag. A red `⚑` shows on flagged tickets. Needs the API token. |
+| `T` | Add or remove a label |
+| `W` | Watch, or stop watching |
+| `C` | Comment |
+| `E` | Edit the summary |
+| `D` | Edit the description in your editor |
+| `X` `Z` | Link to another ticket, or remove a link |
+| `N` | Create a ticket (a subtask in the ticket details) |
+| `U` | Undo the last move or assignment |
+
+**Board**
+
+| Key | Action |
+| --- | --- |
+| `r` | Refresh |
 | `q` or `Esc` | Hide the board. It keeps running, so it opens again at once, as it was. `Esc` first clears the marks and then the search. Without Rex, `q` quits, and `Esc` does nothing more. |
 | `Q` | Quit the board |
 | `?` | All keys of this view |

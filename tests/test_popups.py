@@ -352,7 +352,7 @@ def test_every_list_searches_as_you_type_and_esc_clears_the_search_first():
 def test_help_has_two_columns_when_there_is_room():
     assert jb.help_columns(0) == [jb.KEYS]
     navigation, actions = jb.help_columns(40)
-    assert navigation[0] == ("", "Navigation") and actions[0] == ("", "Actions")
+    assert navigation[0] == ("", "Move") and actions[0] == ("", "Actions")
     keys = [k for k, _ in jb.KEYS if k]
     assert len(keys) == len(set(keys))
 
