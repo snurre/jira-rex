@@ -127,6 +127,7 @@ DETAIL_KEYS = [
     ("space  PgDn PgUp", "scroll a page"),
     ("Home End", "scroll to the top / bottom"),
     ("Tab / S-Tab", "select the next / previous link"),
+    ("/  n b", "find text in the ticket; next / previous match; Esc ends the search"),
     ("enter", "open the selected link, else the browser"),
     ("click", "open a link: a ticket here, others in the browser"),
     ("click a file", "view an image or Markdown attachment here"),

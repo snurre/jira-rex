@@ -1,6 +1,7 @@
 """The ticket details view."""
 
 import curses
+import re
 import struct
 import time
 from typing import Any
@@ -226,6 +227,23 @@ def line_links(lines: list["adf.Line"]) -> list[tuple[int, int, int, str | None]
     return links
 
 
+def find_matches(lines: list["adf.Line"], query: str) -> list[tuple[int, int, int]]:
+    """Where `query` occurs in the details lines, ignoring case, as (line, start, end) in characters of the line's text, in
+    reading order. A match is found within one line only, so a phrase that wraps is not found."""
+    if not query:
+        return []
+    needle = re.compile(re.escape(query), re.IGNORECASE)
+    return [(n, hit.start(), hit.end()) for n, line in enumerate(lines) for hit in needle.finditer(adf.plain(line))]
+
+
+def scroll_to(line: int, pin: int, top: int, page: int) -> int:
+    """The scroll position (`top`) that shows details line `line` when it is not on show now, a third of a page from the top.
+    The first `pin` lines never scroll."""
+    if line < pin or pin + top <= line < top + page:
+        return top
+    return max(0, line - pin - page // 3)
+
+
 def selection_span(lines: list["adf.Line"], selection: Selection | None, n: int) -> tuple[int, int] | None:
     """The characters [a, b) of details line `n` inside `selection`, a pair of (line, column) points in either order, both
     included. None when line `n` is outside it."""
@@ -361,6 +379,7 @@ def show_details(screen: curses.window, board: "workboard.Board", ticket_key: st
     # board under it, not on every mouse move or idle wake-up.
     dirty, drawn_at, tip_drawn, was_loading = True, 0.0, False, False
     hits: list[tuple[int, int, int, str | None]] = []  # the links drawn last, as (y, x0, x1, link)
+    find, found = "", 0  # the text searched for in the ticket, and which of its matches is the current one
     while True:
         if board.apply_finished():
             dirty = True
@@ -402,6 +421,8 @@ def show_details(screen: curses.window, board: "workboard.Board", ticket_key: st
         top = tops[key] = max(0, min(tops.get(key, 0), len(lines) - page))
         rows = view_rows(len(lines), pin, top, page)
         selected = links[focus] if focus is not None else None
+        matches = find_matches(lines, find) if issue else []
+        found = min(found, len(matches) - 1) if matches else 0
         now = time.monotonic()
         resting = hover is not None and now - hover[3] >= conf.HOVER_DELAY
         files_loading = bool(LOADING)
@@ -440,8 +461,14 @@ def show_details(screen: curses.window, board: "workboard.Board", ticket_key: st
                 if span:
                     text = adf.plain(line)
                     term.put(win, 1 + n, 2 + measure.text_width(text[: span[0]]), text[span[0] : span[1]], curses.A_REVERSE)
+                for number, (match_line, start, end) in enumerate(matches):
+                    if match_line == index:
+                        text = adf.plain(line)
+                        attr = curses.A_REVERSE if number == found else curses.A_BOLD | curses.A_UNDERLINE
+                        term.put(win, 1 + n, 2 + measure.text_width(text[:start]), text[start:end], attr)
             more = f" {pin + top + 1 if top else 1}-{rows[-1] + 1} of {len(lines)} " if len(lines) > page else ""
-            nav = ("[ back" if at else "", "] forward" if at < len(history) - 1 else "", "tab links", "? keys", "q close")
+            searching = f"/{find} {found + 1}/{len(matches)}" if matches else f"/{find} no match" if find else "/ find"
+            nav = ("[ back" if at else "", "] forward" if at < len(history) - 1 else "", "tab links", searching, "? keys", "q close")
             hint = note or tickets.status(key) or "click a link to open it, drag to copy text"
             term.put(win, ph - 1, 2, f" {hint} · {' · '.join(x for x in nav if x)} {more}"[: pw - 4], curses.A_DIM)
             windows = [win]
@@ -471,6 +498,19 @@ def show_details(screen: curses.window, board: "workboard.Board", ticket_key: st
             tops[key], focus = top + 1, None
         elif keypress in (ord("k"), curses.KEY_UP):
             tops[key], focus = top - 1, None
+        elif keypress == ord("/"):
+            answer = popups.ask(screen, "Find in the ticket", find)
+            if answer is not None:
+                find, found = answer, 0
+                matches = find_matches(lines, find)
+                found = next((i for i, hit in enumerate(matches) if hit[0] >= pin + top), 0)
+                if matches:
+                    tops[key] = scroll_to(matches[found][0], pin, top, page)
+        elif keypress in (ord("n"), ord("b")) and matches:
+            found = (found + (1 if keypress == ord("n") else -1)) % len(matches)
+            tops[key], focus = scroll_to(matches[found][0], pin, top, page), None
+        elif keypress in (ord("n"), ord("b")):
+            note = f"No match for {find}" if find else "Press / to find text in the ticket"
         elif keypress == curses.KEY_HOME:
             tops[key], focus = 0, None
         elif keypress == curses.KEY_END:
@@ -515,6 +555,9 @@ def show_details(screen: curses.window, board: "workboard.Board", ticket_key: st
             tickets.reload(key)
         elif keypress == 27:
             event = popups.read_mouse(screen)
+            if event is None and find:
+                find = ""  # Esc ends the search first, then it closes the view
+                continue
             if event is None:
                 break
             kind, mx, my = event

@@ -255,6 +255,54 @@ def test_the_summary_stays_on_top_while_the_details_scroll():
     assert any(set(text) == {"─"} for _, text in drawn)  # the rule under the pinned title
 
 
+def test_find_matches_ignores_case_and_finds_each_place_in_reading_order():
+    lines = [[("Fix the ", ""), ("Login", "bold")], [], [("login, then LOGIN again", "")]]
+    assert jb.find_matches(lines, "login") == [(0, 8, 13), (2, 0, 5), (2, 12, 17)]
+    assert jb.find_matches(lines, "") == [] and jb.find_matches(lines, "a.c") == []  # not a pattern
+    assert jb.find_matches(lines, "ag") == [(2, 18, 20)]
+
+
+def test_scroll_to_moves_only_when_the_line_is_off_screen_and_keeps_the_pinned_lines():
+    assert jb.scroll_to(1, pin=3, top=40, page=20) == 40  # a pinned line is always on show
+    assert jb.scroll_to(50, pin=3, top=40, page=20) == 40  # on show: lines 43 to 59
+    assert jb.scroll_to(100, pin=3, top=40, page=20) == 100 - 3 - 6
+    assert jb.scroll_to(5, pin=3, top=40, page=20) == 0  # above: a third of a page from the top, never below 0
+
+
+def test_find_in_the_ticket_jumps_to_a_match_cycles_with_n_and_b_and_ends_with_esc_before_closing():
+    issue = json.loads(json.dumps(ISSUE))
+    issue["fields"]["description"] = "\n".join(f"word{n}" for n in range(200))
+    b = board([card("A-1", "In Dev")])
+    drawn = []
+    fake = mock.MagicMock()
+    fake.newwin.return_value.addstr.side_effect = lambda y, x, text, attr=0: drawn.append(text)
+    s = screen([*"word150", "\n"])
+    keys = [ord("/"), ord("n"), ord("b"), 27, 27]
+    s.getch.side_effect = keys
+    with (
+        mock.patch.object(jb, "curses", fake),
+        mock.patch.object(jb, "acli", lambda *a: json.dumps(issue)),
+        mock.patch.object(jb, "read_mouse", lambda screen: None),
+    ):
+        jb.show_details(s, b, b.cards[0]["key"])
+    assert "word150" in drawn  # the view scrolled to the match
+    assert any("/word150 1/1" in text for text in drawn)  # the status line counts the matches
+    assert s.getch.call_count == len(keys)  # the first Esc ended the search, the second closed the ticket
+
+
+def test_n_without_a_search_says_how_to_start_one():
+    issue = json.loads(json.dumps(ISSUE))
+    b = board([card("A-1", "In Dev")])
+    drawn = []
+    fake = mock.MagicMock()
+    fake.newwin.return_value.addstr.side_effect = lambda y, x, text, attr=0: drawn.append(text)
+    s = screen()
+    s.getch.side_effect = [ord("n"), ord("q")]
+    with mock.patch.object(jb, "curses", fake), mock.patch.object(jb, "acli", lambda *a: json.dumps(issue)):
+        jb.show_details(s, b, b.cards[0]["key"])
+    assert any("Press / to find text in the ticket" in text for text in drawn)
+
+
 def test_space_at_the_end_of_a_ticket_does_not_close_it():
     issue = json.loads(json.dumps(ISSUE))
     issue["fields"]["description"] = "\n".join(f"word{n}" for n in range(200))

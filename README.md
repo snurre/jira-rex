@@ -130,7 +130,7 @@ There is one rule for the keys: **lowercase keys never change Jira, and uppercas
 | `Q` | Quit the board |
 | `?` | All keys of this view |
 
-In the ticket details and the attachment viewer, `Home` and `End` scroll to the top and the bottom. In a list, `Ctrl-Home` and `Ctrl-End` jump to the first and the last entry.
+In the ticket details and the attachment viewer, `Home` and `End` scroll to the top and the bottom. In the ticket details, `/` finds text in the ticket (ignoring case) and highlights every match, `n` and `b` go to the next and the previous match, and `Esc` ends the search before it closes the view. In a list, `Ctrl-Home` and `Ctrl-End` jump to the first and the last entry.
 
 In a text box, such as the search, a comment or the filter of a list, the arrow keys move the cursor and `Home` and `End` jump to the ends of the line. Alt or Ctrl with `←` or `→`, and Alt-`b` and Alt-`f`, move by a word. `Backspace` and `Delete` remove a character, `Ctrl-W` or Alt-`Backspace` the word before the cursor, Alt-`d` the word after it, `Ctrl-U` everything before it and `Ctrl-K` everything after it. A click in the text places the cursor, and pasted text goes in on one line, with each line break turned into a space.
 
