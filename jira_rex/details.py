@@ -10,6 +10,7 @@ from . import (
     actions,
     adf,
     attachments,
+    available,
     changes,
     conf,
     humanize,
@@ -585,7 +586,7 @@ def show_details(screen: curses.window, board: "workboard.Board", ticket_key: st
         elif keypress == ord("?"):
             target = (selected[3] or "") if selected else ""
             kind = "file" if target.startswith("file:") else "url" if target.startswith("url:") else "ticket" if target else ""
-            popups.show_help(screen, keymap.detail_help(kind, bool(links), bool(find)))
+            popups.show_help(screen, keymap.detail_help(kind, bool(links), bool(find), frozenset(available.unavailable(board))))
         elif keypress == ord("U"):
             changes.undo(board)
             note = board.msg

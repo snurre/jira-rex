@@ -840,7 +840,7 @@ def test_the_ticket_keys_work_in_the_details_view_on_the_ticket_on_show():
         details_with([ord("M"), ord("?"), ord("U"), ord("q")], b, issue, extra)
     assert moved[0] == [("AB-1", "Triage")]  # the board's own card moved
     assert b.cards[0]["status"] == "In Dev"  # and U moved it back
-    assert helps == [jb.detail_help("", True, False)]
+    assert helps == [jb.detail_help("", True, False, frozenset(jb.unavailable(b)))]
 
 
 def test_the_details_view_acts_on_a_ticket_that_is_not_on_the_board():

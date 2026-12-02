@@ -1,12 +1,15 @@
 """The context menu of a card: its rows, the menus beside them, and what the rows do."""
 
+import os
 from unittest import mock
 
 from support import ME, OTHER, jb, keys_board, run
 
 
 def rows_of(b, c):
-    return {row.label: row for row in jb.card_rows(None, b, c)}
+    """The rows of the menu of `c` in a state where every command can run: in Rex, with an API token."""
+    with mock.patch.object(jb, "has_token", lambda email: True), mock.patch.dict(os.environ, {"REX_BLOCK": "block"}):
+        return {row.label: row for row in jb.card_rows(None, b, c)}
 
 
 def test_the_commands_with_choices_open_a_menu_and_the_others_show_their_key():

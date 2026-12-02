@@ -13,6 +13,7 @@ from typing import Any, cast
 from . import (
     actions,
     adf,
+    available,
     boardcolumns,
     cache,
     changes,
@@ -203,7 +204,12 @@ def handle_key(screen: curses.window, board: "workboard.Board", boards: "project
         return projects.show_project(boards, (conf.CURRENT + (1 if name == "next_project" else -1)) % len(conf.PROJECTS))
     elif name == "help":
         agent = bool(card and board.agents.get(card["key"]))
-        popups.show_help(screen, keymap.board_help(bool(card), len(board.marked), bool(board.search), board.flat, agent))
+        popups.show_help(
+            screen,
+            keymap.board_help(
+                bool(card), len(board.marked), bool(board.search), board.flat, agent, frozenset(available.unavailable(board, card))
+            ),
+        )
     elif name == "refresh":
         board.start_fetch()
     elif name == "toggle_unassigned":
@@ -340,6 +346,16 @@ def run(screen: curses.window) -> None:
             dirty, before.view.hover = True, None
 
 
+def hard_exit(status: int) -> None:
+    """Ends the process now, without waiting for the threads that are still talking to Jira. A normal exit joins the pools of
+    `conf.side_by_side`, so closing the board would wait for the network for as long as a slow call takes. The board
+    writes its files to a temporary file and moves it into place, so a write that this cuts short leaves nothing half written."""
+    for stream in (sys.stdout, sys.stderr):
+        with contextlib.suppress(OSError, ValueError):
+            stream.flush()
+    os._exit(status)
+
+
 def main() -> None:
     """Runs a subcommand (login, logout, my-tickets, clear-cache, view KEY), or the board."""
     if sys.argv[1:] == ["login"]:
@@ -367,6 +383,7 @@ def main() -> None:
     if viewed and not cache.ticket_file(viewed):
         print(f"{viewed} is not a ticket key", file=sys.stderr)
         sys.exit(1)
+    status = 0
     try:  # everything that starts the board, so an error never closes the window with nothing on it
         alone, other = (True, "") if viewed else cache.take_board_lock(rexio.own_session, rexio.rex_binary() if rexio.in_rex() else "")
         if not alone:
@@ -386,6 +403,8 @@ def main() -> None:
         locale.setlocale(locale.LC_ALL, "")
         os.write(1, term.MOUSE_ON)
         curses.wrapper(run_details, viewed) if viewed else curses.wrapper(run)
+    except KeyboardInterrupt:
+        status = 130
     except Exception:  # the floating window would close and take the traceback with it
         log = cache.crash_log()
         os.write(1, term.MOUSE_OFF)
@@ -394,9 +413,10 @@ def main() -> None:
         print(f"\nThe board stopped because of an error. The details are in {log}.\n{last}")
         with contextlib.suppress(EOFError, KeyboardInterrupt):
             input("Press Enter to close.")
-        sys.exit(3)  # tells the plugin's start step that the error was shown already
+        status = 3  # tells the plugin's start step that the error was shown already
     finally:
         images.kitty_clear()
         os.write(1, term.MOUSE_OFF)
         if not viewed:
             rexio.report_status("idle")
+        hard_exit(status)

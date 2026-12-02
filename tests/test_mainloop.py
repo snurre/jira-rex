@@ -4,6 +4,7 @@ import curses
 import json
 import os
 import sys
+import time
 from unittest import mock
 
 from support import agent, board, isolated, jb, keys_board, run, screen
@@ -186,21 +187,65 @@ def test_v_says_it_needs_rex_and_shows_the_board_again_when_the_pane_cannot_star
 
 
 def test_view_mode_shows_one_ticket_without_the_board_lock_and_refuses_a_bad_key():
-    shown = []
+    shown, ended = [], []
     with isolated(), mock.patch.object(sys, "argv", ["jira-rex", "view", "AB-1"]):
         with (
             mock.patch.object(jb.curses, "wrapper", lambda func, *args: shown.append((func.__name__, args))),
             mock.patch.object(jb, "take_board_lock", side_effect=AssertionError("view takes no lock")),
             mock.patch.object(jb, "kitty_supported", lambda: True),
             mock.patch.object(jb.os, "write", lambda *a: 0),
+            mock.patch.object(jb, "hard_exit", lambda status: ended.append(status)),
         ):
             jb.main()
-        assert shown == [("run_details", ("AB-1",))] and not jb.KITTY  # no avatars in the pane
+        assert shown == [("run_details", ("AB-1",))] and not jb.KITTY and ended == [0]  # no avatars in the pane
         with mock.patch.object(sys, "argv", ["jira-rex", "view", "../x"]):
             try:
                 jb.main()
             except SystemExit as e:
                 assert e.code == 1
+
+
+def test_closing_the_board_does_not_wait_for_a_call_to_jira_that_is_still_running():
+    ended = []
+    with (
+        isolated(),
+        mock.patch.object(sys, "argv", ["jira-rex"]),
+        mock.patch.object(jb, "hard_exit", lambda status: ended.append(status)),
+        mock.patch.object(jb, "take_board_lock", lambda *a: (True, "")),
+        mock.patch.object(jb, "kitty_supported", lambda: False),
+        mock.patch.object(jb, "report_status", lambda *a: None),
+        mock.patch.object(jb.os, "write", lambda *a: 0),
+    ):
+        with mock.patch.object(jb.curses, "wrapper", lambda func, *args: None):
+            jb.main()
+        with mock.patch.object(jb.curses, "wrapper", side_effect=RuntimeError("boom")), mock.patch("builtins.input", lambda *a: ""):
+            jb.main()
+        with mock.patch.object(jb.curses, "wrapper", side_effect=KeyboardInterrupt):
+            jb.main()
+    assert ended == [0, 3, 130]  # every way out ends the process at once, with its own status
+
+
+def test_the_process_exits_at_once_even_while_a_pool_thread_still_waits_for_the_network():
+    import subprocess
+    import textwrap
+
+    code = textwrap.dedent(
+        """
+        import concurrent.futures, sys, time
+        sys.path.insert(0, ".")
+        from jira_rex import mainloop
+
+        pool = concurrent.futures.ThreadPoolExecutor(max_workers=1)
+        pool.submit(time.sleep, 30)  # a slow call to Jira
+        time.sleep(0.2)
+        mainloop.hard_exit(0)
+        """
+    )
+    started = time.monotonic()
+    done = subprocess.run(
+        [sys.executable, "-I", "-c", code], cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__))), check=False, timeout=20
+    )
+    assert done.returncode == 0 and time.monotonic() - started < 10
 
 
 def test_the_bottom_line_names_the_key_that_hides_in_rex_and_the_one_that_quits():

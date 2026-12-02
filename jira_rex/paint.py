@@ -8,7 +8,7 @@ import os
 import time
 from typing import Any
 
-from . import agents, boardcolumns, conf, humanize, images, keyhints, measure, popups, previews, term, workboard
+from . import agents, available, boardcolumns, conf, humanize, images, keyhints, measure, popups, previews, term, workboard
 
 
 def visible_columns(total: int, width: int, wanted: int) -> int:
@@ -319,24 +319,50 @@ def board_keys(board: "workboard.Board") -> str:
     """The keys of the bottom line for what is active on the board, the ones that matter most for it first, because a narrow
     window cuts the line at the end. With nothing to select: the keys that work. With marked tickets: what changes them all.
     With a ticket: whether `A` assigns or reassigns it, whether `!` flags or unflags it, what `i` does with its agent, and the
-    search when one is on. The status of the ticket is not there, because its column shows it."""
+    search when one is on. The status of the ticket is not there, because its column shows it. A key whose command cannot run
+    now (see available.unavailable) is left out."""
+    card = board.current() if board.columns() else None
+    off = available.unavailable(board, card)
+
+    def keys(entries: list[tuple[str, str]]) -> list[str]:
+        return [text for command, text in entries if command not in off]
+
     if not board.columns():
-        return " ? keys · r refresh · / search · f filter · p projects · b backlog"
+        return " " + " · ".join(
+            keys(
+                [
+                    ("", "? keys"),
+                    ("refresh", "r refresh"),
+                    ("", "/ search"),
+                    ("filter", "f filter"),
+                    ("projects", "p projects"),
+                    ("backlog", "b backlog"),
+                ]
+            )
+        )
     if board.marked:
-        return f" {len(board.marked)} marked · M move · A assign · P priority · T labels · S sprint · ! flag · x mark · Esc unmark · ? keys"
-    card = board.current()
-    keys = ["? keys"]
-    if board.search:
-        keys.append("Esc clear search")
+        marked = [("", f"{len(board.marked)} marked"), ("step_status", "M move"), ("assign", "A assign"), ("priority", "P priority")]
+        marked += [
+            ("labels", "T labels"),
+            ("sprint", "S sprint"),
+            ("flag", "! flag"),
+            ("mark", "x mark"),
+            ("", "Esc unmark"),
+            ("", "? keys"),
+        ]
+        return " " + " · ".join(keys(marked))
+    entries = [("", "? keys")] + ([("", "Esc clear search")] if board.search else [])
     if card:
-        keys.append("H L move")
-        keys.append("A reassign" if card["assignee"] else "A assign")
-        keys.append("! unflag" if card.get("flagged") else "! flag")
         agent = board.agents.get(card["key"])
-        keys.append("i answer the agent" if agent and agent["state"] == "waiting" else "i go to agent" if agent else "i agent")
-    keys += ["enter details", "C comment", "o open", "v pane", "/ search", "f filter", "g key"]
-    keys += ["S sprint", "b board"] if board.flat else ["s lanes", "b backlog"]
-    return " " + " · ".join([*keys, "N new"])
+        entries += [("step_status", "H L move"), ("assign", "A reassign" if card["assignee"] else "A assign")]
+        entries += [("flag", "! unflag" if card.get("flagged") else "! flag")]
+        entries += [
+            ("start_agent", "i answer the agent" if agent and agent["state"] == "waiting" else "i go to agent" if agent else "i agent")
+        ]
+    entries += [("open_details", "enter details"), ("comment", "C comment"), ("open_in_browser", "o open"), ("open_in_pane", "v pane")]
+    entries += [("", "/ search"), ("filter", "f filter"), ("go_to_ticket", "g key")]
+    entries += [("sprint", "S sprint"), ("backlog", "b board")] if board.flat else [("lanes", "s lanes"), ("backlog", "b backlog")]
+    return " " + " · ".join(keys([*entries, ("new_ticket", "N new")]))
 
 
 def key_help(board: "workboard.Board | None" = None) -> str:

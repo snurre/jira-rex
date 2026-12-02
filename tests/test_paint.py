@@ -44,10 +44,22 @@ def test_the_key_list_of_the_details_follows_the_link_and_the_search():
     assert all(rows.count(("", "")) == 1 for rows in (base, finding, jb.detail_help("file", False, True)))
 
 
+def everything_available(b):
+    """Puts `b` in a state where every command can run: in Rex, with an API token, on a project with a scrum board."""
+    b.settings = jb.ProjectSettings({"PROJECT": "A", "BOARD": "7"})
+    b.kind = "scrum"
+    b.me = "me@example.com"
+    return mock.patch.object(jb, "has_token", lambda email: True)
+
+
 def test_the_board_opens_the_key_list_for_what_is_active():
     b = keys_board()
     shown = []
-    with mock.patch.object(jb, "show_help", lambda screen, keys=None: shown.append(keys)):
+    with (
+        everything_available(b),
+        mock.patch.dict(os.environ, {"REX_BLOCK": "block"}),
+        mock.patch.object(jb, "show_help", lambda screen, keys=None: shown.append(keys)),
+    ):
         jb.handle_key(None, b, {}, ord("?"))
         b.marked = {"A-1"}
         jb.handle_key(None, b, {}, ord("?"))
@@ -56,7 +68,7 @@ def test_the_board_opens_the_key_list_for_what_is_active():
 
 def test_the_bottom_line_of_the_board_lists_the_keys_of_what_is_active():
     b = keys_board()
-    with mock.patch.dict(os.environ, {"REX_BLOCK": "block"}):
+    with everything_available(b), mock.patch.dict(os.environ, {"REX_BLOCK": "block"}):
         assert jb.key_help().endswith("N new · q hide · Q quit")  # no board: the general keys
         selected = b.current()  # A-1, In Dev, held by someone
         line = jb.key_help(b)
@@ -82,6 +94,31 @@ def test_the_bottom_line_of_the_board_lists_the_keys_of_what_is_active():
         assert "S sprint · b board" in jb.key_help(b) and "s lanes" not in jb.key_help(b)  # the backlog has no lanes
         assert jb.key_help(board([], layout=None)).startswith(" ? keys · r refresh")  # nothing to select
     assert "…" in jb.help_line(30, board=b) and len(jb.help_line(30, board=b)) <= 29  # it still cuts to the width
+
+
+def test_a_key_of_a_command_that_cannot_run_is_left_out_of_the_row_and_the_lists():
+    b = keys_board()
+    with mock.patch.dict(os.environ, {"REX_BLOCK": "block"}), everything_available(b):
+        everything = jb.key_help(b)
+        assert all(part in everything for part in ("! flag", "v pane", "b backlog", "N new"))
+    with mock.patch.dict(os.environ, {"REX_BLOCK": ""}), everything_available(b), mock.patch.object(jb, "has_token", lambda email: False):
+        line = jb.key_help(b)
+        assert "! flag" not in line and "v pane" not in line  # no token, and not in Rex
+        assert "enter details" in line and "A reassign" in line and "b backlog" in line  # the rest stays
+        off = frozenset(jb.unavailable(b))
+        assert {"flag", "open_in_pane", "priority", "watch", "sprint"} <= off
+        keys = jb.board_help(True, 0, False, False, False, off)
+        assert not {"!", "P", "W", "S", "v"} & {key for key, _ in keys}
+        assert {"A", "C", "b"} <= {key for key, _ in keys} and keys.count(("", "")) == 1
+        assert "P" not in {key for key, _ in jb.detail_help("", True, False, off)}
+    with mock.patch.dict(os.environ, {"REX_BLOCK": "block"}), everything_available(b):
+        b.settings = jb.ProjectSettings({})  # no project
+        line = jb.key_help(b)
+        assert "b backlog" not in line and "N new" not in line and "S sprint" not in jb.key_help(b)
+        b.settings = jb.ProjectSettings({"PROJECT": "A"})  # a project, but no board for sprints
+        assert jb.unavailable(b)["sprint"] == "no board set"
+        b.busy = {"A-1": "In Dev"}
+        assert jb.unavailable(b, b.current())["assign"] == "Jira is working on it" and "assign" not in jb.unavailable(b)
 
 
 def test_the_bottom_line_of_the_details_follows_the_link_and_the_search():

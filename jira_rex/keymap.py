@@ -150,9 +150,12 @@ DETAIL_KEYS = [
 CARD_ROWS = {"enter space", "x", "y", "u", "o", "v", "i", "c", "rest on a card"}  # the rows of KEYS that need a selected ticket
 
 
-def board_help(has_card: bool, marked: int, searching: bool, flat: bool, has_agent: bool) -> list[tuple[str, str]]:
+def board_help(
+    has_card: bool, marked: int, searching: bool, flat: bool, has_agent: bool, off: frozenset[str] = frozenset()
+) -> list[tuple[str, str]]:
     """The keys of the `?` popup on the board, for what is active: the ticket selected (or none), the marked tickets, a search,
-    the backlog, and whether the ticket has an agent session. Same shape as KEYS: navigation, one blank row, actions."""
+    the backlog, and whether the ticket has an agent session. The rows of the commands in `off` (see available.unavailable) are left
+    out. Same shape as KEYS: navigation, one blank row, actions."""
     split = KEYS.index(("", ""))
     navigation, actions = list(KEYS[:split]), list(KEYS[split + 1 :])
     if not has_card:
@@ -174,10 +177,21 @@ def board_help(has_card: bool, marked: int, searching: bool, flat: bool, has_age
         context = [("", "Search"), ("/", "edit the search"), ("Esc", "clear the search")]
     else:
         context = []
+    navigation, actions = without(navigation, off), without(actions, off)
     return [*context, *navigation, ("", ""), *actions]
 
 
-def detail_help(link: str, has_links: bool, finding: bool) -> list[tuple[str, str]]:
+def without(rows: list[tuple[str, str]], off: frozenset[str] | set[str]) -> list[tuple[str, str]]:
+    """`rows` of a key list without the rows of the commands in `off`. A row is the command's when its key label is the
+    command's label in BINDINGS, or one of the navigation labels in NAVIGATION_ROWS."""
+    labels = {label: name for name, (_, label) in BINDINGS.items() if label} | NAVIGATION_ROWS
+    return [(key, text) for key, text in rows if labels.get(key) not in off]
+
+
+NAVIGATION_ROWS = {"v": "open_in_pane", "b": "backlog", "s": "lanes"}  # rows of the lists above that name a command
+
+
+def detail_help(link: str, has_links: bool, finding: bool, off: frozenset[str] = frozenset()) -> list[tuple[str, str]]:
     """The keys of the `?` popup in the ticket details, for what is active: the kind of the selected link ("ticket", "url",
     "file" or ""), whether the ticket has links, and whether a search is on. Same shape as DETAIL_KEYS."""
     opens = {"ticket": "open the ticket", "url": "open the link in the browser", "file": "view the file here"}
@@ -191,4 +205,4 @@ def detail_help(link: str, has_links: bool, finding: bool) -> list[tuple[str, st
             rows += [("/", "change the text to find"), ("n b", "next / previous match"), ("Esc", "end the search, then close the ticket")]
         else:
             rows.append((key, text))
-    return rows
+    return without(rows, off)

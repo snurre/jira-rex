@@ -4,7 +4,7 @@ import curses
 from collections.abc import Callable
 from typing import TypeVar
 
-from . import actions, boardcolumns, cache, changes, conf, details, keymap, measure, paint, popups, ticketkeys, workboard
+from . import actions, available, boardcolumns, cache, changes, conf, details, keymap, measure, paint, popups, ticketkeys, workboard
 
 T = TypeVar("T")
 Action = Callable[[], None]
@@ -185,13 +185,6 @@ def sprint_children(board: "workboard.Board", many: list[conf.Card]) -> Children
     return when_loaded(preloaded(lambda: changes.load_sprints(board)), rows_of, "sprints")
 
 
-def sprint_problem(board: "workboard.Board") -> str:
-    """A short reason why the board cannot move tickets to a sprint, or "" when it can, or when that is not known yet."""
-    if not board.settings.env("BOARD"):
-        return "no board set"
-    return "no sprints" if board.kind and board.kind != "scrum" else ""
-
-
 def card_rows(screen: curses.window, board: "workboard.Board", card: conf.Card) -> list[Row]:
     """The rows of the context menu of `card`. A command with choices opens a menu of them beside it, and the choices that
     Jira holds are loading by the time the menu is on the screen."""
@@ -203,8 +196,8 @@ def card_rows(screen: curses.window, board: "workboard.Board", card: conf.Card) 
         "priority": priority_children(board, many),
         "labels": label_children(screen, board, card, many),
     }
-    problems = {"sprint": sprint_problem(board)}
-    if not problems["sprint"]:
+    problems = available.unavailable(board)  # a busy ticket still lists its commands: choosing one says Jira is working
+    if "sprint" not in problems:
         nested["sprint"] = sprint_children(board, many)
 
     def command(name: str) -> Action:
