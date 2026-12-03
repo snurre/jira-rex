@@ -18,7 +18,7 @@ def change_in_background(
     refresh: str = "never",
 ) -> None:
     """Changes tickets in Jira without making the user wait. `changes` ({key: {field: value}}) shows on the cards at once,
-    and each card in `cards` shows a spinner until `work` has run in the background. When `work` raises RuntimeError, the
+    and each card in `cards` shows a spinner until `work` has run in the background. When `work` raises an error, the
     cards get their old values back and the bottom line says `failure` failed and why; else it says `message`, or, when
     `message` is None, the text that `work` returns. `refresh` is "never", "always" or "on error"."""
     waiting = [c for c in cards if c["key"] in board.busy]
@@ -41,7 +41,7 @@ def change_in_background(
         try:
             said = work()
             error = None
-        except RuntimeError as e:
+        except Exception as e:  # any error ends the work, so that the cards stop waiting
             said, error = None, str(e)
         board.finished.append(("change", keys, before, changes, error, said if message is None else message, failure, refresh))
 
@@ -74,7 +74,7 @@ def transition(board: "workboard.Board", moves: list[tuple[conf.Card, str]], rec
         try:
             writes.transition_ticket(email, key, status)
             return key, old, status, None
-        except RuntimeError as e:
+        except Exception as e:  # any error ends the work, so that the card stops waiting
             return key, old, status, str(e)
 
     def work() -> None:
@@ -169,7 +169,7 @@ def assign(
         try:
             writes.each_key(keys, lambda key: writes.assign_ticket(email, key, who))
             error = None
-        except RuntimeError as e:
+        except Exception as e:  # any error ends the work, so that the cards stop waiting
             error = str(e)
         board.finished.append(("assign", keys, who, person, before, error, record, prefix))
 
@@ -503,11 +503,7 @@ def finish_created(board: "workboard.Board", key: str, draft: dict[str, Any]) ->
 
 def note_created(board: "workboard.Board", key: str | None, problems: list[str]) -> None:
     """Says on the bottom line that a ticket was created, and asks for a refresh. `key` is None when Jira did not say it."""
-    if key is None:
-        board.notify("Created a ticket, but Jira did not say its key")
-    else:
-        board.notify(f"Created {key}" + (f" · not set: {'; '.join(problems)}" if problems else ""))
-    board.refresh_soon(None, keep=True)
+    inflight.announce_created(board, key, problems)
 
 
 def new_ticket_problem(board: "workboard.Board") -> str:

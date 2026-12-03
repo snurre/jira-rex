@@ -94,10 +94,12 @@ Asker = Callable[[], tuple[str, list[str]] | None]  # asks which agent to start 
 
 def pull_repo_dir(pull_url: str, default: str) -> str:
     """The clone of the repository that the pull request at `pull_url` belongs to: the folder of that name in `repos`, or
-    `default` when `repos` is not set or holds no such folder."""
+    `default` when `repos` is not set, holds no such folder, or the address has an empty part, `.`, `..`, or a part with a
+    path separator or NUL, which could lead out of `repos`."""
     parts = urllib.parse.urlparse(pull_url).path.strip("/").split("/")
     root = os.path.expanduser(conf.env("REPOS"))
-    folder = os.path.join(root, parts[1]) if root and len(parts) > 1 and parts[1] else ""
+    plain = len(parts) > 1 and all(part not in ("", ".", "..") and not any(mark in part for mark in "/\\\0") for part in parts[:2])
+    folder = os.path.join(root, parts[1]) if root and plain else ""
     return folder if folder and os.path.isdir(folder) else default
 
 

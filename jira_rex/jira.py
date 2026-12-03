@@ -208,11 +208,13 @@ def check_login() -> str | None:
 
 
 _site = []
+SITE_FALLBACK: Callable[[], str] | None = None  # set by a frontend: the site that the cache remembers, for when acli cannot say
 
 
 def site() -> str:
-    """The Jira site URL: JIRA_BOARD_SITE, else the one `login` stored, else the site of the acli login. The site is one
-    option for all projects, so this reads the environment, not the project on show, and threads may call it."""
+    """The Jira site URL: JIRA_BOARD_SITE, else the one `login` stored, else the site of the acli login. Raises RuntimeError
+    when none is known, and then `login` asks for the site. The site is one option for all projects, so this reads the
+    environment, not the project on show, and threads may call it."""
     if not _site:
         url = os.environ.get("JIRA_BOARD_SITE") or stored_login().get("site") or f"https://{login_field('Site')}"
         _site.append(re.sub(r"^http://", "https://", url))  # the API token goes to this site, so never over plain http
@@ -220,8 +222,17 @@ def site() -> str:
 
 
 def ticket_url(key: str) -> str:
-    """The address of ticket `key` on the Jira site."""
-    return f"{site()}/browse/{key}"
+    """The address of ticket `key` on the Jira site. While the site cannot be found, for example when acli is logged out, it
+    uses the site that the cache remembers (`SITE_FALLBACK`), because an address only opens a page. Raises RuntimeError when
+    no site is known."""
+    try:
+        base = site()
+    except RuntimeError:
+        remembered = SITE_FALLBACK() if SITE_FALLBACK else ""
+        if not remembered:
+            raise
+        base = re.sub(r"^http://", "https://", remembered).rstrip("/")
+    return f"{base}/browse/{key}"
 
 
 def on_site(host: str) -> bool:
@@ -266,16 +277,18 @@ def has_token(email: str) -> bool:
         return False
 
 
-RETRIES = 3  # extra tries after HTTP 429 (too many requests) or 503 (unavailable)
+RETRIES = 3  # extra tries after HTTP 429 (too many requests) or, for a read, 503 (unavailable)
 
 
 RETRY_WAIT_MAX = 10.0  # seconds; a longer Retry-After gives up instead of freezing the board
 
 
-def retry_wait(error: urllib.error.HTTPError, attempt: int) -> float | None:
+def retry_wait(error: urllib.error.HTTPError, attempt: int, method: str = "GET") -> float | None:
     """Seconds to wait before trying again after `error`, or None to give up: Jira's Retry-After when it sends one, else
-    1, 2, 4 seconds. Only HTTP 429 and 503 are tried again, at most RETRIES times."""
-    if error.code not in (429, 503) or attempt >= RETRIES:
+    1, 2, 4 seconds. A read is tried again after HTTP 429 and 503, a write only after 429, because a gateway can answer 503
+    after it ran the write. At most RETRIES times."""
+    retried = (429, 503) if method in ("GET", "HEAD") else (429,)
+    if error.code not in retried or attempt >= RETRIES:
         return None
     try:
         wait = float(error.headers.get("Retry-After") or 2**attempt)
@@ -323,6 +336,19 @@ def forget_connections() -> None:
         _idle.clear()
 
 
+def read_through_urlopen(req: urllib.request.Request, timeout: float) -> bytes:
+    """The body of the answer to `req` through urlopen. A read that dies halfway (a timeout, a reset or a cut-off body)
+    raises urllib.error.URLError, as a failed connection does, so that rest() turns it into a RuntimeError. An HTTP error
+    still raises urllib.error.HTTPError."""
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310 (the URL is the user's Jira site)
+            return resp.read()
+    except urllib.error.URLError:
+        raise
+    except (OSError, http.client.HTTPException) as e:
+        raise urllib.error.URLError(e) from e
+
+
 def send_http(req: urllib.request.Request, timeout: float) -> bytes:
     """The body of the answer to `req`, as urlopen gives it: raises urllib.error.HTTPError for an HTTP error, and URLError
     when the host cannot be reached. Uses a connection that an earlier call left open when it can, which saves the TCP and
@@ -331,8 +357,7 @@ def send_http(req: urllib.request.Request, timeout: float) -> bytes:
     set, the call goes through urlopen, because http.client does not use one."""
     url = urllib.parse.urlsplit(req.full_url)
     if url.scheme != "https" or urllib.request.getproxies().get("https"):
-        with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310 (the URL is the user's Jira site)
-            return resp.read()
+        return read_through_urlopen(req, timeout)
     method = req.get_method()
     reused = take_connection(url.netloc, KEEP_ALIVE if method == "GET" else WRITE_REUSE)
     connection = reused or http.client.HTTPSConnection(url.netloc, timeout=timeout)
@@ -354,8 +379,7 @@ def send_http(req: urllib.request.Request, timeout: float) -> bytes:
     location = resp.getheader("Location")
     if resp.status in (301, 302, 303, 307, 308) and method == "GET" and location:
         moved = urllib.request.Request(urllib.parse.urljoin(req.full_url, location), headers=dict(req.headers))  # noqa: S310
-        with urllib.request.urlopen(moved, timeout=timeout) as answer:  # noqa: S310
-            return answer.read()
+        return read_through_urlopen(moved, timeout)
     if resp.status >= 300:
         raise urllib.error.HTTPError(req.full_url, resp.status, resp.reason, resp.headers, io.BytesIO(body))
     return body
@@ -363,7 +387,7 @@ def send_http(req: urllib.request.Request, timeout: float) -> bytes:
 
 def rest(email: str, method: str, path: str, body: dict[str, Any] | str | None = None) -> bytes:
     """Calls the Jira REST API and returns the response body. `body` is sent as JSON: an object, or a string for the
-    endpoints that take one. Tries again when Jira says it is busy (HTTP 429 or 503), and once with the token in the
+    endpoints that take one. Tries again when Jira says it is busy (HTTP 429, or 503 for a read), and once with the token in the
     Keychain when Jira rejects the one read before (HTTP 401), because `login` may have stored a new one meanwhile."""
     token = api_token(email)
     auth = base64.b64encode(f"{email}:{token}".encode()).decode()
@@ -389,7 +413,7 @@ def rest(email: str, method: str, path: str, body: dict[str, Any] | str | None =
                 if fresh != token:
                     token, auth = fresh, base64.b64encode(f"{email}:{fresh}".encode()).decode()
                     continue
-            wait = retry_wait(e, attempt)
+            wait = retry_wait(e, attempt, method)
             if wait is None:
                 raise RuntimeError(f"HTTP {e.code} {e.read()[:150].decode(errors='replace')}") from e
             time.sleep(wait)

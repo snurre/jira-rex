@@ -148,6 +148,23 @@ def test_cards_learn_the_state_of_their_agent_sessions_from_rex():
         assert b.agents_pending is None
 
 
+def test_a_request_written_while_the_board_takes_one_is_not_lost():
+    real_load = json.load
+    with isolated():
+        os.makedirs(jb.cache_dir(), exist_ok=True)
+        open(jb.request_file(), "w").write(json.dumps({"open": "ab-7"}))
+
+        def load_while_the_plugin_writes(handle):
+            request = real_load(handle)
+            open(jb.request_file(), "w").write(json.dumps({"new": True}))
+            return request
+
+        with mock.patch.object(json, "load", load_while_the_plugin_writes):
+            assert jb.take_request() == {"open": "ab-7"}
+        assert jb.take_request() == {"new": True} and jb.take_request() is None
+        assert [name for name in os.listdir(jb.cache_dir()) if name.startswith("request")] == []
+
+
 def test_palette_requests_select_open_or_create_a_ticket():
     opened, created = [], []
     with isolated():

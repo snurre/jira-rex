@@ -611,15 +611,47 @@ def test_wait_for_draws_the_board_without_the_spinner_when_the_work_ends():
     assert "Loading transitions…" in frames[0] and frames[-1] == ""
 
 
-def test_the_help_scrolls_in_a_short_window_without_failing():
+def _help_frames(keys, presses):
+    """What `show_help` draws for each frame in a 12 by 60 window, when `presses` are typed: a list of {row: (shortcut, text)}."""
+    frames = []
+
+    def new_window(*size):
+        window, rows = mock.MagicMock(), {}
+        window.addstr.side_effect = lambda y, x, text, attr=0: rows.setdefault(y, []).append((x, text))
+        frames.append(rows)
+        return window
+
     fake = mock.MagicMock()
+    fake.newwin.side_effect = new_window
     s = screen()
     s.getmaxyx.return_value = (12, 60)  # too short for the keys, and too narrow for two columns
-    s.getch.side_effect = [ord("j"), ord("j"), ord("k"), ord("q")]
+    s.getch.side_effect = presses
     with mock.patch.object(jb, "curses", fake):
-        jb.show_help(s)
-        s.getch.side_effect = [ord("j"), ord("q")]
-        jb.show_help(s, jb.DETAIL_KEYS)
+        jb.show_help(s, keys)
+    return [{y: [text for _, text in sorted(parts)] for y, parts in rows.items() if y} for rows in frames]
+
+
+def test_the_help_scrolls_in_a_short_window_and_stops_at_the_last_row():
+    def shows(frame, rows):
+        """Whether the rows of `frame` are `rows`, with the long texts cut to the window."""
+        parts = [frame[y] for y in range(1, len(rows) + 1)]
+        return len(frame) == len(rows) and all(
+            drawn[0] == (shortcut or text)[: len(drawn[0])] and (not shortcut or (len(drawn) == 2 and text.startswith(drawn[1])))
+            for drawn, (shortcut, text) in zip(parts, rows, strict=True)
+        )
+
+    for keys in (jb.KEYS, jb.DETAIL_KEYS):
+        rows = jb.help_columns(0, keys)[0]
+        page = 8  # 12 rows, less 2 for the screen's edge and 2 for the frame
+        assert len(rows) > page
+        first, second, third, back = _help_frames(keys, [ord("j"), ord("j"), ord("k"), ord("q")])
+        assert shows(first, rows[:page])
+        assert shows(second, rows[1 : page + 1])  # j moves the list up by one row
+        assert shows(third, rows[2 : page + 2])
+        assert back == second  # k moves it back down
+        frames = _help_frames(keys, [ord("j")] * (len(rows) + 5) + [ord("q")])
+        assert shows(frames[-1], rows[-page:])  # the last row is the bottom one
+        assert frames[-1] == frames[-2]  # more j presses do not scroll past it
 
 
 def test_the_help_stays_open_when_the_mouse_moves_and_closes_on_a_click_or_esc():
@@ -660,6 +692,34 @@ def test_waiting_for_slow_work_shows_a_spinner_and_esc_stops_waiting():
         except RuntimeError as e:
             assert str(e) == "cancelled" and b.msg.endswith("Loading sprints…")
     assert jb.wait_for(s, b, "Loading…", lambda: 42) == 42  # work that ends at once needs no screen
+
+
+def test_waiting_for_slow_work_goes_on_after_a_mouse_report_and_ends_when_the_work_does():
+    done = []
+    kept = []
+
+    class Terminal:
+        def __init__(self):
+            self.scripted = [ord(ch) for ch in "\x1b[<64;5;5M"]
+            self.ms = -1
+            self.idle = 0
+
+        def timeout(self, ms):
+            self.ms = ms
+
+        def getch(self):
+            if self.scripted:
+                return self.scripted.pop(0)
+            assert self.ms > 0, "getch would block for ever"
+            self.idle += 1
+            if self.idle == 2:
+                kept.pop()()
+            return -1
+
+    fake = Terminal()
+    with mock.patch.object(jb, "background", kept.append), mock.patch.object(jb, "draw", lambda *a, **k: None):
+        assert jb.wait_for(fake, board([]), "Loading…", lambda: done.append(1) or 42) == 42
+    assert fake.idle == 2
 
 
 if __name__ == "__main__":

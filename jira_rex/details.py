@@ -582,7 +582,7 @@ def show_details(screen: curses.window, board: "workboard.Board", ticket_key: st
         elif keypress in (10, 13) and selected:
             target = selected[3]
         elif keypress in (10, 13):
-            actions.open_url(board, jira.ticket_url(key))
+            actions.open_ticket(board, key)
         elif keypress == ord("?"):
             target = (selected[3] or "") if selected else ""
             kind = "file" if target.startswith("file:") else "url" if target.startswith("url:") else "ticket" if target else ""

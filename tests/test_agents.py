@@ -155,6 +155,23 @@ def test_c_starts_a_review_session_only_when_the_ticket_has_an_open_pull_request
             assert "not installed" in press("A-1").msg
 
 
+def test_a_pull_request_address_never_points_the_agent_outside_the_repos_folder():
+    with tempfile.TemporaryDirectory() as clones:
+        os.makedirs(os.path.join(clones, "web-service"))
+        with mock.patch.dict(os.environ, {"JIRA_BOARD_REPOS": clones}):
+            assert jb.pull_repo_dir("https://github.com/acme/web-service/pull/7", "/default") == os.path.join(clones, "web-service")
+            for url in (
+                "https://github.com/acme/../pull/1",
+                "https://github.com/acme/./pull/1",
+                "https://github.com/../web-service/pull/1",
+                "https://github.com/acme//pull/1",
+                "https://github.com/acme/%2e%2e/pull/1",
+                "https://github.com/acme/a%2Fb/pull/1",
+                "https://github.com/acme/web%00service/pull/1",
+            ):
+                assert jb.pull_repo_dir(url, "/default") == "/default", url
+
+
 def test_the_agent_is_a_known_one_a_command_or_chosen_from_the_installed_ones():
     assert jb.agent_argv("gemini", "do it") == ["gemini", "-i", "do it"]
     assert jb.agent_argv("opencode", "do it") == ["opencode", "--prompt", "do it"]

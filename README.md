@@ -173,8 +173,8 @@ There is one rule for the keys: **lowercase keys never change Jira, and uppercas
 | Key | Action |
 | --- | --- |
 | `r` | Refresh |
-| `q` or `Esc` | Hide the board. It keeps running, so it opens again at once, as it was. `Esc` first clears the marks and then the search. Without Rex, `q` quits, and `Esc` does nothing more. |
-| `Q` | Quit the board |
+| `q` or `Esc` | Hide the board. It keeps running, so it opens again at once, as it was. `Esc` first clears the marks and then the search. Without Rex, `q` quits like `Q`, and `Esc` does nothing more. |
+| `Q` | Quit the board. While Jira still works on a change you made, it waits and shows a spinner. `Esc` quits at once, and the wait ends after 90 seconds. |
 | `?` | All keys of this view |
 
 In the ticket details and the attachment viewer, `Home` and `End` scroll to the top and the bottom. In the ticket details, `/` finds text in the ticket (ignoring case) and highlights every match, `n` and `b` go to the next and the previous match, and `Esc` ends the search before it closes the view. In a list, `Ctrl-Home` and `Ctrl-End` jump to the first and the last entry.
@@ -191,7 +191,7 @@ Click an attachment in the ticket details, or select it with `Tab` and press `En
 
 Images that the description or a comment shows (a screenshot, for example) show in the text of the ticket details, up to 16 lines high. The file name shows in its place until the image has loaded, and when the image cannot show, for example when only some of its lines are on the screen. The board loads the images in the background and keeps them in the same cache as the attachments, so a ticket you saw before shows its images at once. This needs the API token, and a terminal that can show images.
 
-The editor of `D` (the `editor` option) shows the description as Markdown. Headings, lists, bold, inline code, links, quotes, code blocks and tables stay as they are. An image, a mention, an emoji or a panel shows as a marker such as `<!-- adf:2 -->`. Delete the marker to delete that item, and do not change its number. A block that you do not change keeps its exact formatting. A block that Markdown cannot show exactly, for example text with an underline or a table cell with two paragraphs, also shows as one marker, and you cannot edit its text. Empty lines between blocks that Jira uses as spacing are dropped when you change the description. An empty file clears the description. If a marker number is wrong, the board says so and offers to edit again.
+The editor of `D` (the `editor` option) shows the description as Markdown. Headings, lists, bold, inline code, links, quotes, code blocks and tables stay as they are. An image, a mention, an emoji or a panel shows as a marker such as `<!-- adf:2 -->`. Delete the marker to delete that item, and do not change its number. A block that you do not change keeps its exact formatting. A block that Markdown cannot show exactly, for example text with an underline or a table cell with two paragraphs, also shows as one marker, and you cannot edit its text. A block with formatting that Markdown cannot show, for example a cell colour, a centred heading or a link title, shows as one marker too. Empty lines between blocks that Jira uses as spacing are dropped when you change the description. An empty file clears the description. If a marker number is wrong, or you put a heading, a rule, a table or a quote inside a list item or a quote, the board says so and offers to edit again.
 
 The plugin adds these actions to the Rex command palette. Bind any of them to a key with `rex.bind`.
 
@@ -249,7 +249,7 @@ opts = {
 | `done` | `{ "Done" }` | Statuses that mean finished. Their cards are hidden unless a column contains them. |
 | `done_days` | none | Also load the tickets finished in the last N days, so a Done column has cards. Works only with the default `jql`. |
 | `backlog_jql` | open issues that `jql` does not show | Query for the backlog (`b`). |
-| `site` | the site that the token login stored, else the site of your `acli` login | Jira URL, for example `https://acme.atlassian.net`. |
+| `site` | the site that the token login stored, else the site of your `acli` login, else the site that the cache remembers | Jira URL, for example `https://acme.atlassian.net`. When `acli` is logged out and no site is known, `o`, `u` and `y` say so on the bottom line. |
 | `email` | the email that the token login stored, else the email of your `acli` login | The Atlassian account email that the API token belongs to. |
 | `auth` | `"auto"` | `"token"` never runs `acli`, for machines where `acli` is not allowed. The API token is then the only login. |
 | `refresh` | `1800` | Seconds between automatic refreshes (30 minutes). `0` turns them off. In Rex, a hidden board does not refresh by itself, and it does not look at the agent sessions. When you show it again, it refreshes if its data is more than 5 minutes old. The board also refreshes about a second and a half after a change you make, once for several changes in a row. |

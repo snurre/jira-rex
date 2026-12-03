@@ -6,6 +6,7 @@ import json
 import os
 import re
 import shutil
+import threading
 import time
 import traceback
 from collections.abc import Callable
@@ -161,6 +162,12 @@ def cache_dir() -> str:
     return os.path.join(system.cache_base(), "jira-rex")
 
 
+def temp_path(path: str) -> str:
+    """A temporary file name for writing `path` before `os.replace`. It differs for each process and thread, so two threads
+    that save the same file at once never write into one temporary file. `prune_cache` removes old ones by their `.tmp` end."""
+    return f"{path}.{os.getpid()}.{threading.get_ident()}.tmp"
+
+
 def private_dir(path: str | None = None) -> None:
     """Makes `path`, a folder in the cache (the cache folder itself by default), readable only by the user, because the
     cache holds ticket text. Raises OSError when it cannot."""
@@ -192,9 +199,10 @@ def write_settings(**changes: object) -> None:
     path = os.path.join(cache_dir(), "settings.json")
     try:
         private_dir()
-        with open(path + ".tmp", "w") as f:
+        temp = temp_path(path)
+        with open(temp, "w") as f:
             json.dump({**read_settings(), **changes}, f)
-        os.replace(path + ".tmp", path)
+        os.replace(temp, path)
     except OSError:
         pass
 
@@ -230,9 +238,10 @@ def write_transitions(groups: dict[TransitionGroup, set[str]], now: float | None
     path = os.path.join(cache_dir(), "transitions.json")
     try:
         private_dir()
-        with open(path + ".tmp", "w") as f:
+        temp = temp_path(path)
+        with open(temp, "w") as f:
             json.dump([[*group, sorted(moves), at] for group, (moves, at) in entries.items()], f)
-        os.replace(path + ".tmp", path)
+        os.replace(temp, path)
     except OSError:
         pass
 
@@ -256,9 +265,10 @@ def download_attachment(email: str, attachment: dict[str, Any]) -> bytes:
             return f.read()
     data = jira.rest(email, "GET", f"/rest/api/3/attachment/content/{int(attachment['id'])}")
     private_dir(os.path.dirname(path))
-    with open(path + ".tmp", "wb") as f:
+    temp = temp_path(path)
+    with open(temp, "wb") as f:
         f.write(data)
-    os.replace(path + ".tmp", path)
+    os.replace(temp, path)
     return data
 
 
@@ -280,9 +290,10 @@ def write_ticket(key: str, issue: dict[str, Any]) -> None:
         return
     try:
         private_dir(os.path.dirname(path))
-        with open(path + ".tmp", "w") as f:
+        temp = temp_path(path)
+        with open(temp, "w") as f:
             json.dump({"v": conf.CACHE_VERSION, "fetched": time.time(), "issue": issue}, f)
-        os.replace(path + ".tmp", path)
+        os.replace(temp, path)
     except OSError:
         pass
 
@@ -300,9 +311,10 @@ def note_site(site: str) -> None:
     """Records the Jira site whose data the cache holds, so that a login to another site clears it."""
     private_dir(cache_dir())
     path = os.path.join(cache_dir(), "site")
-    with open(f"{path}.tmp", "w") as f:
+    temp = temp_path(path)
+    with open(temp, "w") as f:
         f.write(site)
-    os.replace(f"{path}.tmp", path)
+    os.replace(temp, path)
 
 
 def remember_site() -> None:
@@ -371,9 +383,10 @@ def write_boards_cache(data: dict[str, Any]) -> None:
     path = os.path.join(cache_dir(), "boards.json")
     try:
         private_dir(os.path.dirname(path))
-        with open(path + ".tmp", "w") as f:
+        temp = temp_path(path)
+        with open(temp, "w") as f:
             json.dump({**data, "v": conf.CACHE_VERSION}, f)
-        os.replace(path + ".tmp", path)
+        os.replace(temp, path)
     except OSError:
         pass
 
@@ -408,9 +421,10 @@ def write_preview(url: str, preview: dict[str, Any]) -> None:
     path = preview_file(url)
     try:
         private_dir(os.path.dirname(path))
-        with open(path + ".tmp", "w") as f:
+        temp = temp_path(path)
+        with open(temp, "w") as f:
             json.dump({"v": conf.CACHE_VERSION, "url": url, "preview": preview}, f)
-        os.replace(path + ".tmp", path)
+        os.replace(temp, path)
     except OSError:
         pass
 
@@ -442,8 +456,9 @@ def load_project_keys(now: float | None = None) -> None:
     adf.PROJECT_KEYS = frozenset(keys)
     try:
         private_dir(os.path.dirname(path))
-        with open(path + ".tmp", "w") as f:
+        temp = temp_path(path)
+        with open(temp, "w") as f:
             json.dump({"keys": keys, "fetched": now}, f)
-        os.replace(path + ".tmp", path)
+        os.replace(temp, path)
     except OSError:
         pass

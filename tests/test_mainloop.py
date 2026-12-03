@@ -369,5 +369,192 @@ def test_a_mouse_move_does_not_save_the_cards():
         assert saved == [1]
 
 
+def finished_change(key):
+    return ("change", [key], {}, {}, None, "Saved", "Saving", "never")
+
+
+def quit_screen(on_call=None, key=-1):
+    """A screen whose getch calls `on_call(number)` first, so a test can finish a write while the board waits."""
+    fake = mock.MagicMock()
+    calls = []
+
+    def getch():
+        calls.append(len(calls))
+        if on_call:
+            on_call(len(calls))
+        return key
+
+    fake.getch.side_effect = getch
+    fake.calls = calls
+    return fake
+
+
+def waiting_patches():
+    return (
+        mock.patch.object(jb, "draw", lambda *a, **k: None),
+        mock.patch.object(jb, "read_mouse", lambda screen: None),
+    )
+
+
+def test_quitting_waits_for_the_writes_that_jira_still_works_on_and_then_quits():
+    b = keys_board()
+    b.busy = {"A-1": "update"}
+    fake = quit_screen(lambda n: b.finished.append(finished_change("A-1")) if n == 3 else None)
+    draw, mouse = waiting_patches()
+    with draw, mouse:
+        assert jb.handle_key(fake, b, {}, ord("Q")) is None
+    assert len(fake.calls) == 3 and not b.busy
+
+
+def test_the_wait_before_quitting_says_what_it_waits_for():
+    b = keys_board()
+    b.busy = {"A-1": "update", "A-2": "move"}
+    seen = []
+    fake = quit_screen(lambda n: b.busy.clear() if n == 2 else None)
+    with (
+        mock.patch.object(jb, "draw", lambda screen, board: seen.append(board.msg)),
+        mock.patch.object(jb, "read_mouse", lambda screen: None),
+    ):
+        assert jb.handle_key(fake, b, {}, ord("Q")) is None
+    assert "Waiting for Jira to finish: A-1, A-2" in seen[0]
+
+
+def test_esc_during_the_wait_before_quitting_quits_at_once():
+    b = keys_board()
+    b.busy = {"A-1": "update"}
+    fake = quit_screen(key=27)
+    draw, mouse = waiting_patches()
+    with draw, mouse:
+        assert jb.handle_key(fake, b, {}, ord("Q")) is None
+    assert len(fake.calls) == 1 and b.busy == {"A-1": "update"}
+
+
+def test_quitting_with_nothing_busy_does_not_wait_or_touch_the_screen():
+    b = keys_board()
+    fake = quit_screen()
+    assert jb.handle_key(fake, b, {}, ord("Q")) is None and not fake.calls and not fake.method_calls
+
+
+def test_the_wait_before_quitting_ends_after_the_cap_when_jira_never_answers():
+    b = keys_board()
+    b.busy = {"A-1": "update"}
+    fake = quit_screen()
+    draw, mouse = waiting_patches()
+    with draw, mouse, mock.patch.object(jb, "QUIT_WAIT_SECONDS", 0.05):
+        assert jb.handle_key(fake, b, {}, ord("Q")) is None
+    assert b.busy and fake.calls
+
+
+def test_quitting_waits_for_the_writes_of_a_board_that_is_not_on_show():
+    on_show, other = keys_board(), keys_board()
+    other.busy = {"B-1": "move"}
+    fake = quit_screen(lambda n: other.finished.append(finished_change("B-1")) if n == 2 else None)
+    draw, mouse = waiting_patches()
+    with draw, mouse:
+        assert jb.handle_key(fake, on_show, {0: other, 1: on_show}, ord("Q")) is None
+    assert not other.busy and len(fake.calls) == 2
+
+
+def test_q_without_rex_waits_but_in_rex_it_only_hides():
+    b = keys_board()
+    b.busy = {"A-1": "update"}
+    draw, mouse = waiting_patches()
+    fake = quit_screen(lambda n: b.finished.append(finished_change("A-1")) if n == 2 else None)
+    with draw, mouse, mock.patch.dict(os.environ, {"REX_BLOCK": ""}):
+        assert jb.handle_key(fake, b, {}, ord("q")) is None
+    assert not b.busy and len(fake.calls) == 2
+    b.busy = {"A-1": "update"}
+    fake = quit_screen()
+    with mock.patch.object(jb, "rex", lambda *a: ""), mock.patch.dict(os.environ, {"REX_BLOCK": "board-block"}):
+        assert jb.handle_key(fake, b, {}, ord("q")) is b
+    assert not fake.calls and b.busy
+
+
+def test_u_o_and_y_say_why_when_the_site_cannot_be_found_and_do_not_stop_the_board():
+    def unauthorized(*args, **kwargs):
+        raise RuntimeError("unauthorized: use acli jira auth login")
+
+    for key in ("u", "o", "y"):
+        b = keys_board()
+        with (
+            isolated(),
+            mock.patch.object(jb, "acli", unauthorized),
+            mock.patch.object(jb, "stored_login", dict),
+            mock.patch.dict(os.environ, {"JIRA_BOARD_SITE": "", "JIRA_BOARD_AUTH": ""}),
+            mock.patch.object(jb, "open_url"),
+            mock.patch.object(jb, "copy"),
+            mock.patch.object(jb, "pick", lambda *a, **k: None),
+        ):
+            jb.reset_login()
+            assert jb.handle_key(screen(), b, {}, ord(key)) is b, key
+        assert "unauthorized" in b.msg, (key, b.msg)
+
+
+def test_u_and_o_use_the_site_that_the_cache_remembers_while_acli_is_logged_out():
+    def unauthorized(*args, **kwargs):
+        raise RuntimeError("unauthorized")
+
+    b = keys_board()
+    opened, copied = [], []
+    with (
+        isolated(_site=[], SITE_FALLBACK=lambda: "https://cached.atlassian.net"),
+        mock.patch.object(jb, "acli", unauthorized),
+        mock.patch.object(jb, "stored_login", dict),
+        mock.patch.dict(os.environ, {"JIRA_BOARD_SITE": ""}),
+        mock.patch.object(jb, "open_url", lambda board, url: opened.append(url)),
+        mock.patch.object(jb, "copy", lambda board, text: copied.append(text)),
+    ):
+        jb.handle_key(screen(), b, {}, ord("o"))
+        jb.handle_key(screen(), b, {}, ord("u"))
+    assert opened == copied == [f"https://cached.atlassian.net/browse/{b.current()['key']}"]
+
+
+class EscapeScreen:
+    """A screen that answers like a terminal: it hands out the scripted bytes of a mouse report after an ESC, returns -1 when its
+    timeout is positive and nothing is left, and fails the test when getch would block for ever (timeout -1, nothing left)."""
+
+    def __init__(self, scripted, on_idle=None):
+        self.scripted = [ord(ch) for ch in scripted]
+        self.on_idle = on_idle
+        self.ms = -1
+        self.idle_calls = 0
+
+    def timeout(self, ms):
+        self.ms = ms
+
+    def getmaxyx(self):
+        return (40, 100)
+
+    def getch(self):
+        if self.scripted:
+            return self.scripted.pop(0)
+        assert self.ms > 0, "getch would block for ever: the wait did not set its timeout again after the mouse report"
+        self.idle_calls += 1
+        if self.on_idle:
+            self.on_idle(self.idle_calls)
+        return -1
+
+
+MOUSE_REPORT = "\x1b[<64;5;5M"
+
+
+def test_a_mouse_report_during_the_wait_before_quitting_does_not_stop_the_spinner_or_the_cap():
+    b = keys_board()
+    b.busy = {"A-1": "update"}
+    fake = EscapeScreen(MOUSE_REPORT)
+    with mock.patch.object(jb, "draw", lambda *a, **k: None), mock.patch.object(jb, "QUIT_WAIT_SECONDS", 0.05):
+        assert jb.handle_key(fake, b, {}, ord("Q")) is None
+    assert b.busy and fake.idle_calls and fake.ms == -1  # the cap ended the wait, and the screen blocks for keys again
+
+
+def test_a_mouse_report_during_the_wait_before_quitting_does_not_hide_a_write_that_finishes():
+    b = keys_board()
+    b.busy = {"A-1": "update"}
+    fake = EscapeScreen(MOUSE_REPORT, lambda n: b.finished.append(finished_change("A-1")) if n == 2 else None)
+    with mock.patch.object(jb, "draw", lambda *a, **k: None):
+        assert jb.handle_key(fake, b, {}, ord("Q")) is None
+    assert not b.busy and fake.idle_calls == 2
+
+
 if __name__ == "__main__":
     run(globals())

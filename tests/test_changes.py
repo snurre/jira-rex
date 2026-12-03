@@ -1,10 +1,11 @@
 """The changes to tickets that need no screen: assignee rows, moves and ranks, and how the cards change while Jira works."""
 
+import http.client
 import json
 import time
 from unittest import mock
 
-from support import ME, PEOPLE, board, card, isolated, jb, keys_board, refresh_result, run
+from support import ME, OTHER, PEOPLE, board, card, isolated, jb, keys_board, refresh_result, run
 
 
 def test_assignee_entries_follow_jiras_order_with_me_listed_once():
@@ -47,6 +48,109 @@ def test_a_moved_card_moves_at_once_and_goes_back_when_jira_refuses():
     assert b.poll() and b.busy == {}
     assert [c["status"] for c in b.cards[:2]] == ["Triage", "In Dev"] and "A-2: not allowed" in b.msg
     assert b.undo == ("transition", [("A-1", "In Dev")])
+
+
+def assign_with_failures(failing):
+    """Assigns three cards to Other while Jira refuses the keys in `failing`; returns the board after the answer landed."""
+    queued = []
+    b = keys_board()
+    b.query = "project = A"
+
+    def fake_acli(*args):
+        if args[4] in failing:
+            raise RuntimeError("not allowed")
+        return ""
+
+    with mock.patch.object(jb, "background", queued.append), mock.patch.object(jb, "acli", fake_acli):
+        jb.assign(b, b.cards, "a2", OTHER)
+        for work in queued:
+            work()
+    b.apply_finished()
+    return b
+
+
+def test_when_one_of_several_assignments_fails_the_board_asks_for_a_refresh_and_records_no_undo():
+    b = assign_with_failures({"A-2"})
+    assert "A-2: not allowed" in b.msg and b.busy == {} and b.undo is None
+    assert b.refresh_due  # the board shows what Jira really holds
+    assert b.refresh_asked == (None, True)
+
+
+def test_when_the_only_assignment_fails_the_card_goes_back_without_a_refresh():
+    queued = []
+    b = keys_board()
+    with mock.patch.object(jb, "background", queued.append), mock.patch.object(jb, "acli", mock.Mock(side_effect=RuntimeError("no"))):
+        jb.assign(b, [b.cards[1]], "a2", OTHER)
+        queued.pop()()
+    b.apply_finished()
+    assert "failed: no" in b.msg and b.cards[1]["assignee"] is None and b.undo is None and b.refresh_due == 0
+
+
+def test_when_one_of_several_label_changes_fails_the_board_asks_for_a_refresh():
+    queued = []
+    b = keys_board()
+    b.query = "project = A"
+
+    def fake_acli(*args):
+        if "A-2" in args:
+            raise RuntimeError("not allowed")
+        return ""
+
+    with mock.patch.object(jb, "background", queued.append), mock.patch.object(jb, "acli", fake_acli):
+        jb.change_labels(b, b.cards, "text:web")
+        queued.pop()()
+    b.apply_finished()
+    assert "failed: A-2: not allowed" in b.msg and b.busy == {}
+    assert all(not c.get("labels") for c in b.cards)  # the cards show the old labels until the refresh lands
+    assert b.refresh_due and b.refresh_asked == (None, True)
+
+
+def test_when_the_only_label_change_fails_there_is_no_refresh():
+    queued = []
+    b = keys_board()
+    b.query = "project = A"
+    with mock.patch.object(jb, "background", queued.append), mock.patch.object(jb, "acli", mock.Mock(side_effect=RuntimeError("no"))):
+        jb.change_labels(b, [b.cards[0]], "text:web")
+        queued.pop()()
+    b.apply_finished()
+    assert "failed: no" in b.msg and b.refresh_due == 0
+
+
+def failing_change(error):
+    """Runs a one-card change whose work raises `error`; returns the board after the answer landed."""
+    queued = []
+    b = keys_board()
+
+    def work():
+        raise error
+
+    with mock.patch.object(jb, "background", queued.append):
+        jb.change_in_background(b, [b.cards[0]], {"A-1": {"labels": ["x"]}}, work, "done", "Labelling A-1")
+        queued.pop()()
+    b.apply_finished()
+    return b
+
+
+def test_an_error_that_is_not_a_runtime_error_still_clears_the_busy_card():
+    for error in (TimeoutError("timed out"), http.client.IncompleteRead(b""), ValueError("bad answer")):
+        b = failing_change(error)
+        assert b.busy == {} and b.msg.startswith("Labelling A-1 failed: "), type(error)
+        assert not b.cards[0].get("labels")  # the change went back
+
+
+def test_a_move_or_assignment_that_dies_of_another_error_still_clears_the_busy_card():
+    queued = []
+    b = keys_board()
+    with mock.patch.object(jb, "background", queued.append), mock.patch.object(jb, "acli", mock.Mock(side_effect=TimeoutError("slow"))):
+        jb.transition(b, [(b.cards[0], "Triage")])
+        queued.pop()()
+    b.apply_finished()
+    assert b.busy == {} and b.cards[0]["status"] == "In Dev" and "slow" in b.msg
+    with mock.patch.object(jb, "background", queued.append), mock.patch.object(jb, "acli", mock.Mock(side_effect=TimeoutError("slow"))):
+        jb.assign(b, [b.cards[1]], "a2", OTHER)
+        queued.pop()()
+    b.apply_finished()
+    assert b.busy == {} and "Assigning A-2 failed" in b.msg
 
 
 def test_a_refresh_during_a_move_does_not_undo_it():

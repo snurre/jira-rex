@@ -86,7 +86,7 @@ def each_key(keys: list[str], change: Callable[[str], object]) -> None:
         try:
             change(key)
             return ""
-        except RuntimeError as e:
+        except Exception as e:  # an error of any kind must not stop the other keys
             return f"{key}: {e}" if len(keys) > 1 else str(e)
 
     failed = [error for error in conf.side_by_side(attempt, keys) if error]

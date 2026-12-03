@@ -5,6 +5,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 from unittest import mock
@@ -237,6 +238,26 @@ def test_the_cache_keeps_a_limited_number_of_avatars_and_removes_old_temporary_f
         assert jb.prune_cache(now, avatars=3) == 3
         assert sorted(os.listdir(os.path.join(base, "avatars"))) == [f"{n:016x}.png" for n in range(3)]
         assert os.listdir(base).count("boards.json.tmp") == 1 and "views.json.tmp" not in os.listdir(base)
+
+
+def test_two_threads_never_share_the_temporary_file_of_a_write_and_prune_removes_a_left_over_one():
+    names = []
+    others = threading.Thread(target=lambda: names.append(jb.temp_path("/x/AB-1.json")))
+    others.start()
+    others.join()
+    mine = jb.temp_path("/x/AB-1.json")
+    assert names[0] != mine and mine != jb.temp_path("/x/AB-2.json")
+    assert mine.startswith("/x/AB-1.json.") and mine.endswith(".tmp")
+    with isolated():
+        folder = os.path.join(jb.cache_dir(), "tickets")
+        jb.write_ticket("AB-1", {"key": "AB-1"})
+        now = time.time() + 5 * 86400
+        old, recent = (jb.temp_path(os.path.join(folder, name)) for name in ("AB-1.json", "AB-2.json"))
+        for left_over, age_days in ((old, 3), (recent, 0)):
+            open(left_over, "w").write("x")
+            os.utime(left_over, (now - age_days * 86400, now - age_days * 86400))
+        jb.prune_cache(now, tickets=100)
+        assert sorted(os.listdir(folder)) == sorted(["AB-1.json", os.path.basename(recent)])
 
 
 def test_views_and_board_settings_of_old_boards_leave_their_files():

@@ -607,6 +607,77 @@ def test_cancelling_the_new_ticket_menu_creates_nothing():
     assert calls == [] and b.msg == "Ticket not created"
 
 
+def create_with_esc(acli, menu=("create",)):
+    """Runs `N` for a Task, answers the menu with `menu`, and presses Esc while the create call runs. Returns the board and the
+    create call, which has not run yet."""
+    queued = []
+    waiting = mock.MagicMock()
+    waiting.getch.side_effect = [27]
+    answers = iter(menu)
+    with isolated(PROJECT="A"):
+        b = board([])
+        b.project_info = {"issueTypes": [{"name": "Task"}]}
+        b.priorities = ["High"]
+        with (
+            mock.patch.object(jb, "background", queued.append),
+            mock.patch.object(jb, "acli", acli),
+            mock.patch.object(jb, "ask", lambda *a, **k: "Fix it"),
+            mock.patch.object(jb, "pick", lambda *a: next(answers)),
+            mock.patch.object(jb, "choose_priority", lambda *a, **k: "High"),
+            mock.patch.object(jb, "draw", lambda *a, **k: None),
+            mock.patch.object(jb, "read_mouse", lambda screen: None),
+        ):
+            jb.new_ticket(waiting, b)
+        return b, queued
+
+
+def test_esc_while_a_ticket_is_created_does_not_say_it_failed_and_a_late_key_refreshes():
+    b, queued = create_with_esc(None)
+    assert b.msg == "Still creating the ticket; it appears after the refresh" and b.refresh_due
+    b.refresh_due = 0
+    with mock.patch.object(jb, "acli", lambda *a: json.dumps({"key": "A-11"})):
+        queued.pop()()  # Jira creates the ticket after the wait ended
+    assert b.apply_finished()
+    assert b.msg == "Created A-11" and b.refresh_due  # the ticket is not lost, and the board refreshes again
+
+
+def test_a_ticket_that_finishes_after_esc_says_which_fields_were_not_set():
+    b, queued = create_with_esc(None, menu=("priority", "create"))
+    with mock.patch.object(jb, "acli", lambda *a: json.dumps({"key": "A-11"})):
+        queued.pop()()
+    b.apply_finished()
+    assert b.msg == "Created A-11 · not set: priority"
+
+
+def test_a_creation_that_fails_after_esc_is_reported_when_it_ends():
+    def refuse(*args):
+        raise RuntimeError("no permission")
+
+    b, queued = create_with_esc(refuse)
+    b.refresh_due = 0
+    with mock.patch.object(jb, "acli", refuse):
+        queued.pop()()
+    assert b.apply_finished()
+    assert b.msg == "Creating ticket failed: no permission" and b.refresh_due == 0
+
+
+def test_jira_refusing_the_new_ticket_shows_the_failure_and_asks_for_no_refresh():
+    def refuse(*args):
+        raise RuntimeError("no permission")
+
+    with isolated(PROJECT="A"):
+        b = board([])
+        b.project_info = {"issueTypes": [{"name": "Task"}]}
+        with (
+            mock.patch.object(jb, "acli", refuse),
+            mock.patch.object(jb, "ask", lambda *a, **k: "Fix it"),
+            mock.patch.object(jb, "pick", lambda *a: "create"),
+            mock.patch.object(jb, "draw", lambda *a, **k: None),
+        ):
+            jb.new_ticket(mock.MagicMock(), b)
+    assert b.msg == "Creating ticket failed: no permission" and b.refresh_due == 0
+
+
 def test_an_assigned_card_shows_a_spinner_until_jira_confirms():
     queued, drawn = [], []
     b = keys_board()

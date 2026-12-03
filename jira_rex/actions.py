@@ -5,13 +5,57 @@ import os
 import shlex
 import subprocess
 import tempfile
+import threading
 import time
 from collections.abc import Callable
 from typing import Any, TypeVar
 
-from . import adfmarkdown, boardcolumns, changes, conf, images, keyhints, measure, paint, popups, reads, rexio, system, term, workboard
+from . import (
+    adfmarkdown,
+    boardcolumns,
+    changes,
+    conf,
+    images,
+    jira,
+    keyhints,
+    measure,
+    paint,
+    popups,
+    reads,
+    rexio,
+    system,
+    term,
+    workboard,
+)
 
 T = TypeVar("T")
+
+
+class CancelledError(RuntimeError):
+    """The user pressed Esc while `wait_for` waited. The work goes on in the background."""
+
+
+def ticket_address(board: "workboard.Board", key: str) -> str | None:
+    """The address of ticket `key` on the Jira site, or None after saying on the bottom line why the site is not known."""
+    try:
+        return jira.ticket_url(key)
+    except RuntimeError as e:
+        board.msg = str(e)
+        return None
+
+
+def open_ticket(board: "workboard.Board", key: str) -> None:
+    """Opens ticket `key` in the browser, or says on the bottom line why it did not open."""
+    url = ticket_address(board, key)
+    if url:
+        open_url(board, url)
+
+
+def copy_ticket_url(board: "workboard.Board", key: str) -> None:
+    """Copies the address of ticket `key`, or says on the bottom line why it could not."""
+    url = ticket_address(board, key)
+    if url:
+        copy(board, url)
 
 
 def open_url(board: "workboard.Board", url: str) -> None:
@@ -53,7 +97,7 @@ def drop(screen: curses.window, board: "workboard.Board", card: conf.Card, ci: i
 
 def wait_for(screen: curses.window, board: "workboard.Board", note: str, work: Callable[[], T]) -> T:
     """Runs `work` in the background and returns what it returns, while the status line shows `note` after a turning
-    spinner, so the board never looks frozen. Esc stops waiting: this raises RuntimeError("cancelled"), and the work
+    spinner, so the board never looks frozen. Esc stops waiting: this raises CancelledError("cancelled"), and the work
     finishes in the background with nobody using its result. An error in `work` is raised here."""
     result = []
 
@@ -66,14 +110,14 @@ def wait_for(screen: curses.window, board: "workboard.Board", note: str, work: C
     conf.background(run)
     animated = not result
     if animated:  # still running: animate until it ends
-        screen.timeout(100)
         keyhints.push(keyhints.fixed(" esc stops waiting"))
         try:
             while not result:
+                screen.timeout(100)  # again on every turn: reading a mouse report puts the screen back to blocking
                 board.msg = f"{term.spinner(time.monotonic())} {note}"
                 paint.draw(screen, board)
                 if screen.getch() == 27 and popups.read_mouse(screen) is None:
-                    raise RuntimeError("cancelled")
+                    raise CancelledError("cancelled")
         finally:
             keyhints.pop()
             screen.timeout(-1)
@@ -306,11 +350,10 @@ def new_ticket(screen: curses.window, board: "workboard.Board", parent: str | No
             changes.set_draft_sprint(draft, sprints, popups.pick(screen, "Sprint", changes.sprint_rows(sprints)))
         elif field == "status":
             draft["status"] = popups.pick(screen, "Status after creating", [(name, name) for name in board.order()]) or draft["status"]
-    try:
-        key = wait_for(screen, board, "Creating ticket…", lambda: changes.create_new_ticket(board, kind, summary, draft))
-    except RuntimeError as e:
-        board.msg = f"Creating ticket failed: {e}"
+    created = create_and_wait(screen, board, kind, summary, draft)
+    if created is None:
         return
+    key = created[0]
     problems = []
     if key is not None:
         try:
@@ -320,10 +363,61 @@ def new_ticket(screen: curses.window, board: "workboard.Board", parent: str | No
     changes.note_created(board, key, problems)
 
 
+def create_and_wait(
+    screen: curses.window, board: "workboard.Board", kind: str, summary: str, draft: dict[str, Any]
+) -> tuple[str | None] | None:
+    """Creates the ticket and waits for Jira. Returns (key, or None when Jira did not say it), or None after it said on the
+    bottom line why there is no key. When the user presses Esc, the call goes on: the board says that the ticket is still
+    being made, and hands the result to the board when it ends, so the ticket is never lost or made twice."""
+    lock = threading.Lock()
+    state: dict[str, Any] = {"gave_up": False, "outcome": None}
+    unset = [name for name in ("priority", "sprint", "status") if draft[name]]
+
+    def create() -> str | None:
+        try:
+            key = changes.create_new_ticket(board, kind, summary, draft)
+        except Exception as e:
+            with lock:
+                if not state["gave_up"]:
+                    state["outcome"] = ("err", str(e))
+                    raise
+                board.finished.append(("created", None, [], str(e)))
+            return None
+        with lock:
+            if state["gave_up"]:
+                board.finished.append(("created", key, unset, None))
+            else:
+                state["outcome"] = ("ok", key)
+        return key
+
+    try:
+        return (wait_for(screen, board, "Creating ticket…", create),)
+    except CancelledError:
+        with lock:
+            outcome = state["outcome"]
+            state["gave_up"] = outcome is None
+        if outcome is None:
+            board.msg = "Still creating the ticket; it appears after the refresh"
+            board.refresh_soon(None, keep=True)
+            return None
+        if outcome[0] == "ok":  # the call ended as Esc was pressed
+            return (outcome[1],)
+        board.msg = f"Creating ticket failed: {outcome[1]}"
+        return None
+    except RuntimeError as e:
+        board.msg = f"Creating ticket failed: {e}"
+        return None
+
+
 def copy_menu(screen: curses.window, board: "workboard.Board", card: conf.Card) -> None:
     """`y`: copies the ticket's key, URL, a branch name or a Markdown link, chosen from a menu. The key comes first, so
     `y` then Enter copies it."""
-    chosen = popups.pick(screen, f"Copy {card['key']}", [(f"{name:<14}{text}"[:70], text) for name, text in workboard.copy_choices(card)])
+    try:
+        choices = workboard.copy_choices(card)
+    except RuntimeError as e:
+        board.msg = str(e)
+        return
+    chosen = popups.pick(screen, f"Copy {card['key']}", [(f"{name:<14}{text}"[:70], text) for name, text in choices])
     if chosen:
         copy(board, chosen)
 

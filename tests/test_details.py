@@ -1169,5 +1169,25 @@ def test_pictures_bigger_than_the_automatic_limit_are_not_downloaded_by_themselv
     assert [[a["id"] for a in wanted] for wanted in asked] == [[], ["51"]]
 
 
+def test_enter_in_the_details_says_why_when_the_site_cannot_be_found_and_does_not_stop_the_board():
+    def unauthorized(*args, **kwargs):
+        raise RuntimeError("unauthorized: use acli jira auth login")
+
+    b = board([card("A-1", "In Dev")])
+    s = screen()
+    s.getch.side_effect = [10, ord("q")]
+    with (
+        isolated(),
+        mock.patch.object(jb, "curses", mock.MagicMock()),
+        mock.patch.object(jb, "acli", unauthorized),
+        mock.patch.object(jb, "stored_login", dict),
+        mock.patch.dict(os.environ, {"JIRA_BOARD_SITE": ""}),
+        mock.patch.object(jb, "open_url") as opened,
+    ):
+        jb.reset_login()
+        jb.show_details(s, b, "A-1")
+    assert not opened.called and "unauthorized" in b.msg
+
+
 if __name__ == "__main__":
     run(globals())

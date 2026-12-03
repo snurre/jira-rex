@@ -287,12 +287,19 @@ local function send_request(request, drop)
     for name, value in pairs(request) do
         pending[name] = value
     end
-    local file = io.open(path, "w")
+    -- The board takes the file by renaming it, so a write through a temporary file and a rename leaves it either whole or
+    -- not there. Without a lock, a request that the board takes between the read above and this rename comes back, which
+    -- the short time between them makes rare.
+    local temporary = path .. ".lua.tmp"
+    local file = io.open(temporary, "w")
     if not file then
         return false
     end
     file:write(rex.json.encode(pending))
     file:close()
+    if not os.rename(temporary, path) then
+        return rex.exec({ "mv", "-f", temporary, path }).ok
+    end
     return true
 end
 

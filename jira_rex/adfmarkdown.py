@@ -14,10 +14,28 @@ MARK_DELIMITERS = {"strong": "**", "em": "*", "strike": "~~"}
 ESCAPED = set("\\*_[]<>`~|")
 AUTOLINK = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*:[^\s<>]*")
 LINE_START = re.compile(r"^(?:([#+-])|(\d+)([.)])(?=\s|$))")
-BLOCKS_IN_ITEMS = {"paragraph", "bulletList", "orderedList", "codeBlock", "blockquote"}
+BLOCKS_IN_ITEMS = {"paragraph", "bulletList", "orderedList", "codeBlock"}
 LISTS = {"bulletList", "orderedList"}
-HELD_BY_ITEMS = {"paragraph", "bulletList", "orderedList", "codeBlock", "mediaSingle"}
+HELD_BY_ITEMS = BLOCKS_IN_ITEMS | {"mediaSingle"}
 CELLS = {"tableHeader", "tableCell"}
+BLOCK_NAMES = {"heading": "a heading", "rule": "a rule", "table": "a table", "blockquote": "a quote"}
+# The attributes of each node type that the Markdown of the node holds. `localId` is not in the lists: it never changes what
+# the node says, and an unchanged block keeps it because the original block is reused.
+CARRIED_ATTRIBUTES = {
+    "heading": {"level"},
+    "orderedList": {"order"},
+    "codeBlock": {"language"},
+    "inlineCard": {"url"},
+}
+# The attributes that Jira treats as their default when they are missing. An attribute with exactly this value is lost
+# without a change, so it does not make a node unsupported. Any other value does.
+DEFAULT_ATTRIBUTES: dict[str, dict[str, object]] = {
+    "table": {"layout": "default", "isNumberColumnEnabled": False},
+    "tableHeader": {"colspan": 1, "rowspan": 1},
+    "tableCell": {"colspan": 1, "rowspan": 1},
+    "codeBlock": {"wrap": False},
+    "hardBreak": {"text": "\n"},
+}
 PUNCTUATION = frozenset(string.punctuation)
 INLINE_NODES = {"text", "hardBreak", "inlineCard", "mention", "emoji", "status", "date", "mediaInline", "inlineExtension"}
 MARKER = re.compile(r"<!-- adf:(\d+) -->")
@@ -127,10 +145,30 @@ def _marker(node: dict[str, Any], originals: list[dict[str, Any]]) -> str:
     return f"<!-- adf:{len(originals) - 1} -->"
 
 
+def _bare(node: dict[str, Any]) -> bool:
+    """Whether a node has no mark and no attribute that its Markdown form cannot hold, apart from attributes that have their
+    default value, so that writing it as Markdown and reading it back loses nothing."""
+    if node.get("marks"):
+        return False
+    attrs = node.get("attrs")
+    if not isinstance(attrs, dict):
+        return True
+    kind = node.get("type", "")
+    defaults = DEFAULT_ATTRIBUTES.get(kind, {})
+    for name, value in attrs.items():
+        if name in CARRIED_ATTRIBUTES.get(kind, set()) or name == "localId":
+            continue
+        if name not in defaults or value != defaults[name] or type(value) is not type(defaults[name]):
+            return False
+    return True
+
+
 def _supported(node: dict[str, Any]) -> bool:
     """Whether a top-level node has a Markdown form, with every node and mark inside it."""
     kind = node.get("type")
     children = node.get("content") or []
+    if not _bare(node):
+        return False
     if kind == "paragraph":
         return bool(children) and _inline_supported(children)
     if kind == "heading":
@@ -153,11 +191,17 @@ def _inline_supported(children: list[dict[str, Any]]) -> bool:
     for child in children:
         if child.get("type") == "text":
             for mark in child.get("marks") or []:
-                if mark.get("type") not in MARK_ORDER or (
-                    mark["type"] == "link" and not isinstance((mark.get("attrs") or {}).get("href"), str)
-                ):
+                if mark.get("type") not in MARK_ORDER or (mark["type"] == "link" and not _link_supported(mark)):
                     return False
+        elif child.get("type") == "hardBreak" and not _bare(child):
+            return False
     return True
+
+
+def _link_supported(mark: dict[str, Any]) -> bool:
+    """Whether a link mark has an address and nothing else that Markdown would lose, such as a title."""
+    attrs = mark.get("attrs") or {}
+    return isinstance(attrs.get("href"), str) and set(attrs) == {"href"}
 
 
 def _inside_supported(children: list[dict[str, Any]]) -> bool:
@@ -168,31 +212,33 @@ def _inside_supported(children: list[dict[str, Any]]) -> bool:
 def _item_supported(item: dict[str, Any]) -> bool:
     """Whether a list item holds only blocks with a Markdown form, or is empty: one paragraph with no content, which is a bare
     list marker."""
-    if item.get("type") != "listItem" or not item.get("content"):
+    if item.get("type") != "listItem" or not item.get("content") or not _bare(item):
         return False
     only = item["content"]
     if len(only) == 1 and only[0].get("type") == "paragraph" and not only[0].get("content"):
-        return True
+        return _bare(only[0])
     return _inside_supported(only)
 
 
 def _table_supported(rows: list[dict[str, Any]]) -> bool:
-    """Whether a table fits a pipe table: every row has the same number of cells, and each cell is one paragraph of inline
-    text with no hard break and no span."""
-    if not rows or any(row.get("type") != "tableRow" or not row.get("content") for row in rows):
+    """Whether a table fits a pipe table: the first row holds only header cells, the other rows only body cells, every row has
+    the same number of cells, and each cell is one paragraph of inline text with no hard break and no span."""
+    if not rows or any(row.get("type") != "tableRow" or not row.get("content") or not _bare(row) for row in rows):
         return False
     if len({len(row["content"]) for row in rows}) != 1:
         return False
+    for number, row in enumerate(rows):
+        if any(cell.get("type") != ("tableHeader" if number == 0 else "tableCell") for cell in row["content"]):
+            return False
     return all(_cell_supported(cell) for row in rows for cell in row["content"])
 
 
 def _cell_supported(cell: dict[str, Any]) -> bool:
     """Whether a table cell is one paragraph of inline text with no hard break and no span."""
-    attrs = cell.get("attrs") or {}
-    if cell.get("type") not in CELLS or attrs.get("colspan", 1) != 1 or attrs.get("rowspan", 1) != 1:
+    if cell.get("type") not in CELLS or not _bare(cell):
         return False
     paragraphs = cell.get("content") or []
-    if len(paragraphs) != 1 or paragraphs[0].get("type") != "paragraph":
+    if len(paragraphs) != 1 or paragraphs[0].get("type") != "paragraph" or not _bare(paragraphs[0]):
         return False
     inline = paragraphs[0].get("content") or []
     return _inline_supported(inline) and all(child.get("type") != "hardBreak" for child in inline)
@@ -275,7 +321,7 @@ def _inline(children: list[dict[str, Any]], originals: list[dict[str, Any]], lin
             parts.append(_text_run(child))
         elif kind == "hardBreak":
             parts.append("\\\n")
-        elif kind == "inlineCard" and _autolink((child.get("attrs") or {}).get("url")):
+        elif kind == "inlineCard" and _bare(child) and _autolink((child.get("attrs") or {}).get("url")):
             parts.append(f"<{child['attrs']['url']}>")
         else:
             parts.append(_marker(child, originals))
@@ -468,6 +514,14 @@ def _read_block(lines: list[str], index: int, originals: list[dict[str, Any]], d
     return _read_paragraph(lines, index, originals, depth)
 
 
+def _check_held(blocks: list[dict[str, Any]]) -> None:
+    """Raises ValueError for a block that a list item or a quote cannot hold in ADF, so that Jira is not sent a description that
+    it refuses."""
+    for block in blocks:
+        if block["type"] not in HELD_BY_ITEMS:
+            raise ValueError(f"{BLOCK_NAMES.get(block['type'], 'a ' + block['type'])} cannot be inside a list or a quote")
+
+
 def _read_heading(heading: re.Match[str], originals: list[dict[str, Any]], depth: int) -> dict[str, Any]:
     """A heading node."""
     node: dict[str, Any] = {"type": "heading", "attrs": {"level": len(heading.group(1))}}
@@ -503,6 +557,7 @@ def _read_quote(lines: list[str], index: int, originals: list[dict[str, Any]], d
         inner.append(content.removeprefix(" "))
         index += 1
     blocks = _read_blocks(inner, originals, depth + 1)
+    _check_held(blocks)
     return ({"type": "blockquote", "content": blocks} if blocks else None), index
 
 
@@ -556,8 +611,9 @@ def _read_item(lines: list[str], index: int, originals: list[dict[str, Any]], de
         blank_lines = lines[index:following]
         body.extend(blank[width:] if blank.startswith(" " * width) else "" for blank in blank_lines)
         index = following
-    item = {"type": "listItem", "content": _read_blocks(body, originals, depth + 1) or [{"type": "paragraph"}]}
-    return item, match.group(1), index
+    blocks = _read_blocks(body, originals, depth + 1)
+    _check_held(blocks)
+    return {"type": "listItem", "content": blocks or [{"type": "paragraph"}]}, match.group(1), index
 
 
 def _interrupts_paragraph(line: str, depth: int) -> bool:

@@ -22,6 +22,7 @@ from . import (
     details,
     images,
     jira,
+    keyhints,
     keymap,
     logins,
     navigate,
@@ -36,6 +37,7 @@ from . import (
     workboard,
 )
 
+QUIT_WAIT_SECONDS = 90  # the longest that quitting waits for writes that Jira has not confirmed (an acli write can take over a minute)
 PRUNE_CHECK_EVERY = 3600  # seconds between looks at whether the cache is due to be pruned (see cache.prune_daily)
 
 
@@ -127,6 +129,33 @@ def go_to_ticket(screen: curses.window, board: "workboard.Board") -> None:
         board.msg = f"Not a ticket key: {answer[:30]}"
 
 
+def wait_for_writes(screen: curses.window, board: "workboard.Board", boards: "projects.OpenBoards") -> None:
+    """Before the board ends, waits while Jira still works on changes that the user made, because ending the process stops the
+    threads that send them. The status line shows a spinner and what is pending. Esc ends the wait, and so does `QUIT_WAIT_SECONDS`."""
+    open_boards = [board, *(other for other in boards.values() if other is not board)]
+    deadline = time.monotonic() + QUIT_WAIT_SECONDS
+    shown = False
+    try:
+        while time.monotonic() < deadline:
+            for open_board in open_boards:
+                open_board.apply_finished()
+            pending = [key for open_board in open_boards for key in open_board.busy]
+            if not pending:
+                return
+            screen.timeout(100)  # again on every turn: reading a mouse report puts the screen back to blocking
+            if not shown:
+                keyhints.push(keyhints.fixed(" esc quits without waiting"))
+                shown = True
+            board.msg = f"{term.spinner(time.monotonic())} Waiting for Jira to finish: {', '.join(pending)}"
+            paint.draw(screen, board)
+            if screen.getch() == 27 and popups.read_mouse(screen) is None:
+                return
+    finally:
+        if shown:
+            keyhints.pop()
+            screen.timeout(-1)
+
+
 def hide_window(board: "workboard.Board") -> None:
     """Hides the board's window in Rex. The board keeps running. It says so on the status line when Rex cannot hide it."""
     try:
@@ -149,10 +178,12 @@ def handle_key(screen: curses.window, board: "workboard.Board", boards: "project
     many = boardcolumns.targets(board, card) if card else []
     # Commands that select, filter and show views change nothing in Jira.
     if name == "quit":
+        wait_for_writes(screen, board, boards)
         board.forget_search()
         return None
     if name == "hide":
         if not os.environ.get("REX_BLOCK"):
+            wait_for_writes(screen, board, boards)
             board.forget_search()
             return None  # without Rex there is no window to hide
         hide_window(board)
@@ -397,6 +428,7 @@ def main() -> None:
             sys.exit(0)
         images.KITTY = not viewed and images.kitty_supported()  # a pane can lose its images when the focus moves to another pane
         projects.AVATAR_FETCHER = images.fetch_avatar if images.KITTY else None
+        jira.SITE_FALLBACK = cache.cached_site
         term.SYNC = os.isatty(1)
         workboard.TICK_HOOKS[:] = [] if viewed else [rexio.on_tick]
         rexio.STATUS = term.SYNC and bool(os.environ.get("REX_BLOCK")) and not viewed

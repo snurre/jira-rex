@@ -47,6 +47,16 @@ def busy_names(cards: list[conf.Card]) -> str:
     return ", ".join(keys) if len(keys) < 4 else f"{len(keys)} tickets"
 
 
+def announce_created(board: "workboard.Board", key: str | None, problems: list[str]) -> None:
+    """Says on the bottom line that a ticket was created, and asks for a refresh. `key` is None when Jira did not say it.
+    `problems` are the fields that were not set."""
+    if key is None:
+        board.notify("Created a ticket, but Jira did not say its key")
+    else:
+        board.notify(f"Created {key}" + (f" · not set: {'; '.join(problems)}" if problems else ""))
+    board.refresh_soon(None, keep=True)
+
+
 def apply_finished(board: "workboard.Board") -> bool:
     """Applies the moves and assignments that Jira finished: sets the outcome on the cards on show (a refresh may have
     replaced them meanwhile), puts back what failed, records the undo and says what happened. Returns whether any
@@ -71,8 +81,16 @@ def apply_finished(board: "workboard.Board") -> bool:
                     if fields:
                         board.overlay[key] = {**fields, "until": time.time() + OVERLAY_SECONDS}
                 board.notify(message)
-            if board.query and (refresh == "always" or (refresh == "on error" and error)):
+            partly_done = error and len(keys) > 1  # Jira may hold some of the changes, so the cards cannot be trusted
+            if board.query and (refresh == "always" or (refresh == "on error" and error) or partly_done):
                 board.refresh_soon(None, keep=True)
+            continue
+        if kind == "created":
+            key, unset, error = rest
+            if error:
+                board.notify(f"Creating ticket failed: {error}")
+            else:
+                announce_created(board, key, unset)
             continue
         if kind == "transition":
             results, record, prefix = rest
@@ -100,6 +118,8 @@ def apply_finished(board: "workboard.Board") -> bool:
             label = ",".join(keys) if len(keys) < 4 else f"{len(keys)} tickets"
             if error:
                 board.notify(f"{prefix}Assigning {label} failed: {error}")
+                if len(keys) > 1:  # Jira assigned some of them
+                    board.refresh_soon(None, keep=True)
                 continue
             if record:
                 board.undo = ("assign", before)

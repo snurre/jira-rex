@@ -548,5 +548,48 @@ def test_sign_in_keeps_a_new_login_only_when_the_token_works():
                 assert "kept" not in said and jb._email == []  # a failed try leaves nothing behind
 
 
+def test_a_ticket_address_uses_the_site_the_cache_remembers_when_acli_cannot_say():
+    def unauthorized(*args, **kwargs):
+        raise RuntimeError("unauthorized: use acli jira auth login")
+
+    with (
+        isolated(_site=[], SITE_FALLBACK=lambda: "https://cached.atlassian.net/"),
+        mock.patch.object(jb, "acli", unauthorized),
+        mock.patch.object(jb, "stored_login", dict),
+        mock.patch.dict(os.environ, {"JIRA_BOARD_SITE": ""}),
+    ):
+        assert jb.ticket_url("A-1") == "https://cached.atlassian.net/browse/A-1"
+        assert jb._site == []  # the fallback is not kept, so a login that works later wins
+    with (
+        isolated(_site=[], SITE_FALLBACK=lambda: ""),
+        mock.patch.object(jb, "acli", unauthorized),
+        mock.patch.object(jb, "stored_login", dict),
+        mock.patch.dict(os.environ, {"JIRA_BOARD_SITE": ""}),
+    ):
+        try:
+            jb.ticket_url("A-1")
+            raise AssertionError("with no site known, ticket_url() must raise")
+        except RuntimeError as e:
+            assert "unauthorized" in str(e)
+
+
+def test_the_cached_site_is_only_for_ticket_addresses_so_a_login_still_asks_for_the_site():
+    with mock.patch.object(jb, "SITE_FALLBACK", lambda: "https://cached.atlassian.net"):
+        code, _, kept, _, _ = typed_login(["me@example.com", "other.atlassian.net"])
+        assert code == 0 and kept == {"email": "me@example.com", "site": "https://other.atlassian.net"}  # it asked, and used the answer
+    with (
+        isolated(_site=[], SITE_FALLBACK=lambda: "http://cached.atlassian.net/"),
+        mock.patch.object(jb, "acli", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("unauthorized"))),
+        mock.patch.object(jb, "stored_login", dict),
+        mock.patch.dict(os.environ, {"JIRA_BOARD_SITE": ""}),
+    ):
+        assert jb.ticket_url("A-1") == "https://cached.atlassian.net/browse/A-1"  # plain http is made https, as for any site
+        try:
+            jb.site()
+            raise AssertionError("site() must stay strict, so that rest() and login() never use the cached site")
+        except RuntimeError as e:
+            assert "unauthorized" in str(e)
+
+
 if __name__ == "__main__":
     run(globals())

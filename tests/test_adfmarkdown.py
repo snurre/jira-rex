@@ -438,9 +438,8 @@ def test_a_tab_before_a_list_marker_counts_as_four_spaces_and_other_whitespace_i
     assert nested_code == doc(bullet(para(text("a")), {"type": "codeBlock", "content": [text("code")]}))
 
 
-def test_deep_nesting_reads_the_rest_as_text_and_never_raises():
+def test_deep_nesting_reads_the_rest_as_text_and_never_crashes():
     cases = {
-        "quotes": "> " * 400 + "word",
         "links": "[" * 400 + "word" + "](x)" * 400,
         "items": "- " * 500 + "word",
         "emphasis": "*a " * 300 + "word" + " b*" * 300,
@@ -448,8 +447,14 @@ def test_deep_nesting_reads_the_rest_as_text_and_never_raises():
     for name, markdown in cases.items():
         result = jb.from_markdown(markdown, [])
         assert result is not None and "word" in all_text(result), name
-    shallow = jb.from_markdown("> > a\n\n- - b\n\n[[x](y)](z)", [])
-    assert shallow["content"][0] == {"type": "blockquote", "content": [{"type": "blockquote", "content": [para(text("a"))]}]}
+    try:
+        jb.from_markdown("> " * 400 + "word", [])
+    except ValueError as error:
+        assert str(error) == "a quote cannot be inside a list or a quote"
+    else:
+        raise AssertionError("a quote in a quote")
+    shallow = jb.from_markdown("- - b\n\n[[x](y)](z)", [])
+    assert shallow["content"][0] == {"type": "bulletList", "content": [item({"type": "bulletList", "content": [item(para(text("b")))]})]}
 
 
 def test_a_block_marker_inside_text_raises_value_error_and_a_lone_one_still_works():
@@ -614,6 +619,212 @@ def test_blocks_that_lose_an_attribute_in_the_round_trip_are_kept_by_an_edit_els
     description = doc(headerless, titled, para(text("plain")))
     result = edited(description, "plain", "other")
     assert result == doc(headerless, titled, para(text("other")))
+
+
+def formatted_blocks():
+    """Blocks with an attribute or a mark that Markdown cannot hold, by name."""
+    wide_table = {
+        "type": "table",
+        "attrs": {"layout": "wide", "isNumberColumnEnabled": True, "localId": "t"},
+        "content": [
+            row(
+                {"type": "tableHeader", "attrs": {"background": "#ffebe6", "colwidth": [120]}, "content": [para(text("H"))]},
+                cell("tableHeader", text("I")),
+            ),
+            row(cell("tableCell", text("a")), cell("tableCell", text("b"))),
+        ],
+    }
+    coloured_cell = {
+        "type": "table",
+        "content": [
+            row(cell("tableHeader", text("H"))),
+            row({"type": "tableCell", "attrs": {"background": "#fff"}, "content": [para(text("a"))]}),
+        ],
+    }
+    centred = {
+        "type": "heading",
+        "attrs": {"level": 2},
+        "content": [text("Title")],
+        "marks": [{"type": "alignment", "attrs": {"align": "center"}}],
+    }
+    indented = {"type": "paragraph", "content": [text("indented")], "marks": [{"type": "indentation", "attrs": {"level": 1}}]}
+    titled = para(text("x", {"type": "link", "attrs": {"href": "https://e.com", "title": "tip"}}))
+    odd_heading = {"type": "heading", "attrs": {"level": 1, "other": "x"}, "content": [text("Title")]}
+    odd_paragraph = {"type": "paragraph", "attrs": {"other": 1}, "content": [text("p")]}
+    odd_list = {"type": "bulletList", "attrs": {"other": 1}, "content": [item(para(text("a")))]}
+    odd_rule = {"type": "rule", "attrs": {"other": 1}}
+    odd_code = {"type": "codeBlock", "attrs": {"language": "go", "other": 1}, "content": [text("x")]}
+    marked_item = {
+        "type": "bulletList",
+        "content": [item({"type": "paragraph", "content": [text("a")], "marks": [{"type": "indentation"}]})],
+    }
+    marked_quote = {"type": "blockquote", "content": [para(text("a"))], "marks": [{"type": "breakout"}]}
+    marked_cell = {
+        "type": "table",
+        "content": [row({"type": "tableHeader", "attrs": {}, "content": [{**para(text("H")), "marks": [{"type": "alignment"}]}]})],
+    }
+    titled_in_cell = {
+        "type": "table",
+        "content": [row(cell("tableHeader", text("H", {"type": "link", "attrs": {"href": "https://e.com", "title": "t"}})))],
+    }
+    return {
+        "wide table": wide_table,
+        "coloured cell": coloured_cell,
+        "centred heading": centred,
+        "indented paragraph": indented,
+        "link title": titled,
+        "heading attribute": odd_heading,
+        "paragraph attribute": odd_paragraph,
+        "list attribute": odd_list,
+        "rule attribute": odd_rule,
+        "code attribute": odd_code,
+        "marked list item": marked_item,
+        "marked quote": marked_quote,
+        "marked cell paragraph": marked_cell,
+        "link title in a cell": titled_in_cell,
+    }
+
+
+def test_a_block_with_formatting_that_markdown_cannot_hold_is_one_marker_that_an_edit_elsewhere_keeps():
+    for name, block in formatted_blocks().items():
+        description = doc(block, para(text("plain")))
+        markdown, originals = jb.to_markdown(description)
+        assert markdown == "<!-- adf:0 -->\n\nplain" and originals == [block], name
+        assert edited(description, "plain", "other") == doc(block, para(text("other"))), name
+        assert jb.from_markdown(markdown, originals, description) == description, name
+
+
+def test_a_block_that_has_only_what_markdown_holds_stays_editable():
+    heading_with_id = {"type": "heading", "attrs": {"level": 2, "localId": "h"}, "content": [text("Title")]}
+    paragraph_with_id = {"type": "paragraph", "attrs": {"localId": "p"}, "content": [text("p")]}
+    plain_table = {
+        "type": "table",
+        "attrs": {"localId": "t"},
+        "content": [
+            row(
+                {"type": "tableHeader", "attrs": {"colspan": 1, "rowspan": 1, "localId": "c"}, "content": [para(text("H"))]},
+                cell("tableHeader", text("I")),
+            ),
+            row(cell("tableCell", text("a")), cell("tableCell", text("b"))),
+        ],
+    }
+    code = {"type": "codeBlock", "attrs": {"language": "go", "localId": "c"}, "content": [text("x")]}
+    ordered = {"type": "orderedList", "attrs": {"order": 3, "localId": "o"}, "content": [item(para(text("a")))]}
+    titled_ok = para(text("x", {"type": "link", "attrs": {"href": "https://e.com"}}))
+    for block in (heading_with_id, paragraph_with_id, plain_table, code, ordered, titled_ok, heading(1, text("h")), {"type": "rule"}):
+        description = doc(block, para(text("plain")))
+        markdown, originals = jb.to_markdown(description)
+        assert "adf:" not in markdown and originals == [], block
+        assert jb.from_markdown(markdown, originals, description) == description, block
+    description = doc(plain_table, para(text("plain")))
+    result = edited(description, "| a | b |", "| a | c |")
+    assert result["content"][0]["content"][1]["content"][1]["content"][0]["content"][0]["text"] == "c"
+
+
+def default_table(**attrs):
+    return {
+        "type": "table",
+        "attrs": attrs,
+        "content": [
+            row(cell("tableHeader", text("H")), cell("tableHeader", text("I"))),
+            row(cell("tableCell", text("a")), cell("tableCell", text("b"))),
+        ],
+    }
+
+
+def test_attributes_that_hold_their_default_value_do_not_make_a_block_a_marker():
+    defaults = default_table(layout="default", isNumberColumnEnabled=False, localId="t")
+    description = doc(defaults, para(text("plain")))
+    markdown, originals = jb.to_markdown(description)
+    assert markdown == "| H | I |\n| --- | --- |\n| a | b |\n\nplain" and originals == []
+    assert jb.from_markdown(markdown, originals, description) == description
+    result = edited(description, "| a | b |", "| a | c |")
+    assert result["content"][0]["content"][1]["content"][1]["content"][0]["content"][0]["text"] == "c"
+    unwrapped = {"type": "codeBlock", "attrs": {"language": "go", "wrap": False}, "content": [text("x")]}
+    description = doc(unwrapped, para(text("plain")))
+    assert jb.to_markdown(description) == ("```go\nx\n```\n\nplain", [])
+    assert edited(description, "x", "y")["content"][0] == {"type": "codeBlock", "attrs": {"language": "go"}, "content": [text("y")]}
+    spans_one = {"type": "tableHeader", "attrs": {"colspan": 1, "rowspan": 1}, "content": [para(text("a"))]}
+    assert "adf:" not in jb.to_markdown(doc({"type": "table", "content": [row(spans_one)]}))[0]
+
+
+def test_an_attribute_with_another_value_than_its_default_makes_the_block_a_marker():
+    wrapped = {"type": "codeBlock", "attrs": {"wrap": True}, "content": [text("x")]}
+    spanning = {"type": "table", "content": [row({"type": "tableCell", "attrs": {"colspan": 2}, "content": [para(text("a"))]})]}
+    blocks = [
+        default_table(layout="wide"),
+        default_table(layout="full-width"),
+        default_table(isNumberColumnEnabled=True),
+        default_table(isNumberColumnEnabled=1),
+        default_table(layout="default", displayMode="fixed"),
+        wrapped,
+        spanning,
+    ]
+    for block in blocks:
+        description = doc(block, para(text("plain")))
+        assert jb.to_markdown(description) == ("<!-- adf:0 -->\n\nplain", [block]), block
+        assert edited(description, "plain", "other") == doc(block, para(text("other"))), block
+
+
+def test_only_a_table_with_a_header_row_and_body_rows_is_editable():
+    headerless = {
+        "type": "table",
+        "content": [
+            row(cell("tableCell", text("a")), cell("tableCell", text("b"))),
+            row(cell("tableCell", text("c")), cell("tableCell", text("d"))),
+        ],
+    }
+    header_column = {
+        "type": "table",
+        "content": [
+            row(cell("tableHeader", text("H")), cell("tableCell", text("I"))),
+            row(cell("tableHeader", text("a")), cell("tableCell", text("b"))),
+        ],
+    }
+    header_in_body = {"type": "table", "content": [row(cell("tableHeader", text("H"))), row(cell("tableHeader", text("a")))]}
+    for block in (headerless, header_column, header_in_body):
+        description = doc(block, para(text("plain")))
+        assert jb.to_markdown(description) == ("<!-- adf:0 -->\n\nplain", [block]), block
+        assert edited(description, "plain", "other") == doc(block, para(text("other"))), block
+    normal = default_table()
+    header_only = {"type": "table", "content": [row(cell("tableHeader", text("H")))]}
+    for block in ({"type": "table", "content": normal["content"]}, header_only):
+        assert "adf:" not in jb.to_markdown(doc(block))[0]
+        assert_round_trips(doc(block))
+    description = doc(normal)
+    result = edited(description, "| a | b |", "| a | c |")
+    assert [kind["type"] for kind in result["content"][0]["content"][0]["content"]] == ["tableHeader", "tableHeader"]
+    assert [kind["type"] for kind in result["content"][0]["content"][1]["content"]] == ["tableCell", "tableCell"]
+
+
+def test_a_hard_break_with_the_text_constant_of_the_schema_keeps_a_paragraph_editable():
+    broken = para(text("one"), {"type": "hardBreak", "attrs": {"text": "\n"}}, text("two"))
+    description = doc(broken, para(text("plain")))
+    markdown, originals = jb.to_markdown(description)
+    assert markdown == "one\\\ntwo\n\nplain" and originals == []
+    assert jb.from_markdown(markdown, originals, description) == description
+    assert edited(description, "one", "uno")["content"][0] == para(text("uno"), {"type": "hardBreak"}, text("two"))
+    other = para(text("one"), {"type": "hardBreak", "attrs": {"text": "x"}}, text("two"))
+    assert jb.to_markdown(doc(other))[0] == "<!-- adf:0 -->"
+
+
+def test_a_list_item_that_holds_only_a_marked_empty_paragraph_is_a_marker_and_a_plain_empty_item_is_not():
+    marked = {
+        "type": "bulletList",
+        "content": [item({"type": "paragraph", "marks": [{"type": "alignment", "attrs": {"align": "center"}}]})],
+    }
+    description = doc(marked, para(text("plain")))
+    assert jb.to_markdown(description) == ("<!-- adf:0 -->\n\nplain", [marked])
+    assert edited(description, "plain", "other") == doc(marked, para(text("other")))
+    empty = {"type": "bulletList", "content": [item({"type": "paragraph"})]}
+    assert jb.to_markdown(doc(empty, para(text("plain"))))[0] == "-\n\nplain"
+
+
+def test_a_marker_for_a_formatted_block_survives_an_edit_of_the_block_next_to_it():
+    formatted = formatted_blocks()
+    description = doc(para(text("first")), formatted["centred heading"], formatted["wide table"], para(text("last")))
+    result = edited(description, "first", "changed")
+    assert result == doc(para(text("changed")), formatted["centred heading"], formatted["wide table"], para(text("last")))
 
 
 def test_blocks_are_aligned_by_their_text_when_a_block_is_added_removed_or_moved():
@@ -856,6 +1067,92 @@ def test_a_block_that_a_list_item_or_a_quote_cannot_hold_cannot_be_put_in_one():
     assert jb.from_markdown("- <!-- adf:0 -->", [underlined]) == doc({"type": "bulletList", "content": [item(underlined)]})
     assert jb.from_markdown("- x <!-- adf:0 -->", [mention]) == doc({"type": "bulletList", "content": [item(para(text("x "), mention))]})
     assert jb.from_markdown("<!-- adf:0 -->", [panel]) == doc(panel)
+
+
+def test_a_heading_a_rule_a_table_or_a_quote_typed_inside_a_list_item_or_a_quote_raises_value_error():
+    table = "| a | b |\n| - | - |\n| 1 | 2 |"
+    inside_item = "\n".join(("- " if number == 0 else "  ") + line for number, line in enumerate(table.split("\n")))
+    inside_quote = "\n".join("> " + line for line in table.split("\n"))
+    cases = {
+        "> # Note": "a heading cannot be inside a list or a quote",
+        "- # Head": "a heading cannot be inside a list or a quote",
+        "1. # Head": "a heading cannot be inside a list or a quote",
+        "- a\n  # Head": "a heading cannot be inside a list or a quote",
+        "> a\n> # Note": "a heading cannot be inside a list or a quote",
+        "> ---": "a rule cannot be inside a list or a quote",
+        "1. ***": "a rule cannot be inside a list or a quote",
+        "- a\n\n  ---": "a rule cannot be inside a list or a quote",
+        inside_item: "a table cannot be inside a list or a quote",
+        inside_quote: "a table cannot be inside a list or a quote",
+        "> > a": "a quote cannot be inside a list or a quote",
+        "- > a": "a quote cannot be inside a list or a quote",
+        "> - > a": "a quote cannot be inside a list or a quote",
+    }
+    for markdown, message in cases.items():
+        try:
+            jb.from_markdown(markdown, [])
+        except ValueError as error:
+            assert str(error) == message, (markdown, str(error))
+        else:
+            raise AssertionError(markdown)
+
+
+def test_what_a_list_item_or_a_quote_can_hold_is_still_read_and_the_top_level_is_unchanged():
+    bullet = lambda *blocks: {"type": "bulletList", "content": [item(*blocks)]}  # noqa: E731
+    code = {"type": "codeBlock", "content": [text("x")]}
+    assert jb.from_markdown("- a\n  - b\n\n  ```\n  x\n  ```", []) == doc(bullet(para(text("a")), bullet(para(text("b"))), code))
+    assert jb.from_markdown("- ```\n  x\n  ```", []) == doc(bullet(code))
+    assert jb.from_markdown("- - a", []) == doc(bullet(bullet(para(text("a")))))
+    assert jb.from_markdown("> a\n>\n> - b\n>\n> ```\n> x\n> ```", []) == doc(
+        {"type": "blockquote", "content": [para(text("a")), bullet(para(text("b"))), code]}
+    )
+    assert jb.from_markdown("# H\n\n---\n\n| a |\n| - |\n| 1 |\n\n> q", [])["content"][0:2] == [heading(1, text("H")), {"type": "rule"}]
+    assert jb.from_markdown("- a\n\n# H", []) == doc(bullet(para(text("a"))), heading(1, text("H")))
+    assert jb.from_markdown("> a\n\n---", []) == doc({"type": "blockquote", "content": [para(text("a"))]}, {"type": "rule"})
+
+
+def test_a_quote_in_a_quote_or_an_item_and_a_heading_in_a_quote_are_markers_that_survive_an_edit():
+    quote_in_quote = {"type": "blockquote", "content": [{"type": "blockquote", "content": [para(text("deep"))]}]}
+    quote_in_item = {"type": "bulletList", "content": [item(para(text("a")), {"type": "blockquote", "content": [para(text("q"))]})]}
+    heading_in_quote = {"type": "blockquote", "content": [heading(1, text("h"))]}
+    rule_in_item = {"type": "bulletList", "content": [item(para(text("a")), {"type": "rule"})]}
+    for block in (quote_in_quote, quote_in_item, heading_in_quote, rule_in_item):
+        description = doc(block, para(text("plain")))
+        assert jb.to_markdown(description) == ("<!-- adf:0 -->\n\nplain", [block]), block
+        assert edited(description, "plain", "other") == doc(block, para(text("other"))), block
+
+
+def test_the_markdown_of_random_documents_never_has_a_block_in_an_item_or_a_quote_that_the_parser_refuses():
+    import random
+
+    generator = random.Random(7)
+    leaves = [
+        lambda: para(text("t")),
+        lambda: heading(2, text("h")),
+        lambda: {"type": "rule"},
+        lambda: {"type": "codeBlock", "content": [text("c")]},
+        lambda: {"type": "table", "content": [row(cell("tableHeader", text("a"))), row(cell("tableCell", text("b")))]},
+        lambda: {"type": "panel", "content": [para(text("p"))]},
+    ]
+
+    def branch(depth):
+        kind = generator.choice(("leaf", "leaf", "bullet", "ordered", "quote"))
+        if kind == "leaf" or depth > 3:
+            return generator.choice(leaves)()
+        children = [branch(depth + 1) for _ in range(generator.randint(1, 3))]
+        if kind == "quote":
+            return {"type": "blockquote", "content": children}
+        listing = "bulletList" if kind == "bullet" else "orderedList"
+        node = {"type": listing, "content": [item(*children)]}
+        if kind == "ordered":
+            node["attrs"] = {"order": 1}
+        return node
+
+    for _ in range(400):
+        description = doc(*[branch(0) for _ in range(generator.randint(1, 3))])
+        markdown, originals = jb.to_markdown(description)
+        assert jb.from_markdown(markdown, originals, description) == description
+        jb.from_markdown(markdown, originals)
 
 
 def test_at_the_top_level_only_one_and_the_bullets_end_a_paragraph_but_inside_an_item_any_marker_does():

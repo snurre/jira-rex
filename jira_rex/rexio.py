@@ -368,13 +368,21 @@ def request_file() -> str:
 
 
 def take_request() -> dict[str, Any] | None:
-    """A request from a palette action of the Rex plugin, such as {"open": "ABC-1"}, or None. Reading it removes it."""
+    """A request from a palette action of the Rex plugin, such as {"open": "ABC-1"}, or None. Taking it removes it. The file
+    is renamed first, so a request that the plugin writes while the board reads is kept for the next call, and the one read
+    cannot come back."""
+    taken = cache.temp_path(request_file())
     try:
-        with open(request_file()) as f:
-            request = json.load(f)
-        os.remove(request_file())
-    except (OSError, ValueError):
+        os.replace(request_file(), taken)
+    except OSError:
         return None
+    try:
+        with open(taken) as f:
+            request = json.load(f)
+    except (OSError, ValueError):
+        request = None
+    with contextlib.suppress(OSError):
+        os.remove(taken)
     return request if isinstance(request, dict) else None
 
 

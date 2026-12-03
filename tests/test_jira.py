@@ -459,6 +459,39 @@ def test_rest_tries_again_when_jira_is_busy():
     assert len(calls) == 3 and waits == [1, 2]
 
 
+def _rest_after_errors(method, codes):
+    """The calls that `rest()` sends for `method` when the answers are the HTTP errors in `codes`, then success."""
+    calls = []
+
+    def send(req, timeout):
+        calls.append(req.get_method())
+        if len(calls) <= len(codes):
+            raise http_error(codes[len(calls) - 1])
+        return b"{}"
+
+    with (
+        mock.patch.object(jb, "rest", REAL_REST),
+        mock.patch.object(jb, "api_token", lambda email: "t"),
+        mock.patch.object(jb, "site", lambda: "https://acme"),
+        mock.patch.object(jb, "send_http", send),
+        mock.patch.object(jb.time, "sleep", lambda seconds: None),
+    ):
+        try:
+            jb.rest("me@example.com", method, "/x", {"a": 1} if method != "GET" else None)
+        except RuntimeError:
+            return calls, True
+    return calls, False
+
+
+def test_a_write_is_not_sent_again_after_a_503_but_after_a_429():
+    assert jb.retry_wait(http_error(503), 0, "POST") is None and jb.retry_wait(http_error(429), 0, "POST") == 1
+    assert jb.retry_wait(http_error(503), 0, "GET") == 1 and jb.retry_wait(http_error(503), 0, "HEAD") == 1
+    assert _rest_after_errors("POST", [503]) == (["POST"], True)
+    assert _rest_after_errors("POST", [429]) == (["POST", "POST"], False)
+    assert _rest_after_errors("PUT", [503]) == (["PUT"], True)
+    assert _rest_after_errors("GET", [503]) == (["GET", "GET"], False)
+
+
 def test_writes_go_through_rest_with_a_token_and_through_acli_without_one():
     rest_calls, acli_calls = [], []
     answers = {
@@ -850,6 +883,46 @@ def test_with_a_proxy_the_call_goes_through_urlopen():
         mock.patch.object(http.client, "HTTPSConnection", no_jira),
     ):
         assert send() == b"proxied"
+
+
+def test_a_read_that_dies_on_the_urlopen_path_comes_as_a_runtime_error_from_rest():
+    for error in (TimeoutError("timed out"), http.client.IncompleteRead(b"par"), ConnectionResetError("reset")):
+        answer = mock.MagicMock()
+        answer.__enter__.return_value.read.side_effect = error
+        with (
+            mock.patch.object(urllib.request, "getproxies", lambda: {"https": "http://proxy:8080"}),
+            mock.patch.object(urllib.request, "urlopen", lambda req, timeout, answer=answer: answer),
+            mock.patch.object(jb, "api_token", lambda email: "token"),
+            mock.patch.object(jb, "site", lambda: "https://acme.example"),
+        ):
+            try:
+                send()
+                raise AssertionError("expected a URLError")
+            except urllib.error.URLError:
+                pass
+            try:
+                REAL_REST("me@example.com", "GET", "/rest/api/3/myself")
+                raise AssertionError("expected a RuntimeError")
+            except RuntimeError as e:
+                assert str(e), type(error)
+
+
+def test_a_redirected_read_that_dies_comes_as_a_runtime_error_from_rest():
+    connection, _made = fake_connections([(302, {"Location": "https://other.example/y"}, b"")])
+    answer = mock.MagicMock()
+    answer.__enter__.return_value.read.side_effect = http.client.IncompleteRead(b"")
+    with (
+        mock.patch.object(http.client, "HTTPSConnection", connection),
+        mock.patch.object(urllib.request, "getproxies", dict),
+        mock.patch.object(urllib.request, "urlopen", lambda req, timeout: answer),
+        mock.patch.object(jb, "api_token", lambda email: "token"),
+        mock.patch.object(jb, "site", lambda: "https://acme.example"),
+    ):
+        try:
+            REAL_REST("me@example.com", "GET", "/rest/api/3/myself")
+            raise AssertionError("expected a RuntimeError")
+        except RuntimeError:
+            pass
 
 
 def test_board_columns_are_kept_for_a_while():

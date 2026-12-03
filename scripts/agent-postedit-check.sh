@@ -28,9 +28,9 @@ case "$rel" in
   *) exit 0 ;;
 esac
 
-uvx ruff format -- "$rel" >/dev/null 2>&1
-uvx ruff check --fix -- "$rel" >/dev/null 2>&1
-if ! remaining="$(uvx ruff check --output-format concise -- "$rel" 2>&1)"; then
+uvx ruff@0.17.6 format -- "$rel" >/dev/null 2>&1
+uvx ruff@0.17.6 check --fix -- "$rel" >/dev/null 2>&1
+if ! remaining="$(uvx ruff@0.17.6 check --output-format concise -- "$rel" 2>&1)"; then
   { echo "BLOCKED: unfixable lint in $rel:"; echo "$remaining"; } >&2
   exit 2
 fi

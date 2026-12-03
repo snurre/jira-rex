@@ -4,7 +4,7 @@ keys that change it in Jira."""
 import curses
 from collections.abc import Callable
 
-from . import actions, agents, changes, conf, jira, keymap, popups, rexio, ticket, workboard
+from . import actions, agents, changes, conf, keymap, popups, rexio, ticket, workboard
 
 TicketHandler = Callable[[curses.window, "workboard.Board", conf.Card, list[conf.Card], int], None]
 
@@ -89,8 +89,8 @@ def on_pane(screen: curses.window, board: "workboard.Board", card: conf.Card, ma
 TICKET_HANDLERS: dict[str, TicketHandler] = {
     "review_pr": on_review,
     "copy_menu": lambda screen, board, card, many, keypress: actions.copy_menu(screen, board, card),
-    "copy_url": lambda screen, board, card, many, keypress: actions.copy(board, jira.ticket_url(card["key"])),
-    "open_in_browser": lambda screen, board, card, many, keypress: actions.open_url(board, jira.ticket_url(card["key"])),
+    "copy_url": lambda screen, board, card, many, keypress: actions.copy_ticket_url(board, card["key"]),
+    "open_in_browser": lambda screen, board, card, many, keypress: actions.open_ticket(board, card["key"]),
     "open_in_pane": on_pane,
     "start_agent": lambda screen, board, card, many, keypress: agents.start_agent(screen, board, card),
     "step_status": on_step_status,
