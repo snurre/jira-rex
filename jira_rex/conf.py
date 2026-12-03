@@ -73,6 +73,7 @@ GLOBAL_OPTIONS = (
     "agent_layout",
     "repos",
     "prompt",
+    "editor",
     "icons",
     "labels",
     "hide_unassigned",

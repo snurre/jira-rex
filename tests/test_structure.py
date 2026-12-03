@@ -17,6 +17,7 @@ CORE_MODULES = {
     "jira",
     "cache",
     "adf",
+    "adfmarkdown",
     "workboard",
     "boardcolumns",
     "inflight",

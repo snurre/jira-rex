@@ -41,6 +41,8 @@ JIRA_BOARD_PROJECTS holds a JSON list of per-project settings (by the names belo
 Tab switch between them; the settings of the project on show win over the plain variables:
   JIRA_BOARD_PROJECT  project key (also used by `N`); without it and JIRA_BOARD_JQL, the board asks which board to show
   JIRA_BOARD_DEFAULT_TYPE  ticket type offered first by `N`; default Task
+  JIRA_BOARD_EDITOR   the editor that `D` opens, with its arguments (a window editor needs its wait flag, as in `zed --wait`);
+                      default is $VISUAL, then $EDITOR, then vi
   JIRA_BOARD_PICKER   where `A` asks: tui (board list with avatars), rex (command palette) or auto (default)
   JIRA_BOARD_JQL      query; default is the project's open issues. ORDER BY Rank ASC is added when missing
   JIRA_BOARD_DONE_DAYS  with the default query, also load issues resolved in the last N days (for a Done column);

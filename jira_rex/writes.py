@@ -159,13 +159,15 @@ def text_doc(text: str) -> dict[str, Any] | None:
     return {"type": "doc", "version": 1, "content": paragraphs} if paragraphs else None
 
 
-def save_description(key: str, text: str) -> None:
-    """Replaces a ticket's description with plain text. Through the REST API or `acli`, see write_via_rest()."""
+def save_description(key: str, doc: dict[str, Any] | None) -> None:
+    """Replaces a ticket's description with an ADF document, or clears it for None. Through the REST API or `acli`, see write_via_rest()."""
     if jira.write_via_rest():
-        jira.rest(jira.my_email(), "PUT", f"/rest/api/3/issue/{urllib.parse.quote(key)}", {"fields": {"description": text_doc(text)}})
+        jira.rest(jira.my_email(), "PUT", f"/rest/api/3/issue/{urllib.parse.quote(key)}", {"fields": {"description": doc}})
         return
-    with tempfile.NamedTemporaryFile("w", suffix=".txt", prefix=f"{key}-", delete=False) as f:
-        f.write(text + "\n")
+    # An empty text file leaves a paragraph that holds a newline, so acli clears the description with an empty document.
+    file_doc = doc if doc is not None else {"type": "doc", "version": 1, "content": []}
+    with tempfile.NamedTemporaryFile("w", suffix=".json", prefix=f"{key}-", delete=False) as f:
+        json.dump(file_doc, f)
     try:
         jira.acli("jira", "workitem", "edit", "--key", key, "--description-file", f.name, "--yes")
     finally:

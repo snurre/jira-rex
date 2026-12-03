@@ -46,6 +46,7 @@
 ---@field agent? string The coding agent that `i` starts: "auto" (default; the installed one, or a choice when there are several), "claude", "codex", "gemini", "opencode", "cursor-agent", or a command, where {prompt} marks the prompt.
 ---@field repos? string Folder that holds your clones. `c` runs the code review of a pull request in the clone named after its repository. Default: `repo`.
 ---@field agent_layout? "session"|"tab" Where `i` opens the agent: its own Rex session (default) or a tab in the current session.
+---@field editor? string The editor that `D` opens, with its arguments, such as "nvim" or "zed --wait". A window editor needs its wait flag, or the board reads the file before you save. Default: $VISUAL, then $EDITOR, then vi.
 ---@field prompt? string Prompt for that session, with {key}, {summary}, {branch} (such as abc-12-fix-the-login) and {url} (the ticket on the Jira site).
 ---@field icons? "nerd"|"ascii" Ticket type icons: Nerd Font glyphs (default) or type initials.
 ---@field labels? boolean Show each ticket's labels on its card and in the backlog list. Default false.
@@ -109,6 +110,7 @@ local function environment(opts)
         AGENT_LAYOUT = opts.agent_layout,
         REPOS = opts.repos,
         PROMPT = opts.prompt,
+        EDITOR = opts.editor,
         ICONS = opts.icons,
         LABELS = opts.labels ~= nil and tostring(opts.labels) or nil,
         HIDE_UNASSIGNED = opts.hide_unassigned ~= nil and tostring(opts.hide_unassigned) or nil,

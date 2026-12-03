@@ -163,7 +163,7 @@ There is one rule for the keys: **lowercase keys never change Jira, and uppercas
 | `W` | Watch, or stop watching |
 | `C` | Comment |
 | `E` | Edit the summary |
-| `D` | Edit the description in your editor |
+| `D` | Edit the description in your editor as Markdown |
 | `X` `Z` | Link to another ticket, or remove a link |
 | `N` | Create a ticket (a subtask in the ticket details) |
 | `U` | Undo the last move or assignment |
@@ -190,6 +190,8 @@ In terminals that can show images, such as Rex, a round avatar shows before the 
 Click an attachment in the ticket details, or select it with `Tab` and press `Enter`, to view it in the board. Images show in terminals that can show them, such as Rex. Markdown and text files show as formatted text that you can scroll. Other files, and very large ones, open in the browser, and so does `o` in the viewer. Rest the mouse on an attachment to see a preview of it: an image scaled to fit (in terminals that can show images), or the first lines of a Markdown or text file. The preview loads the file in the background. Previews and viewing an attachment need the API token. The board keeps the last 50 attachments you viewed in its cache, for 30 days.
 
 Images that the description or a comment shows (a screenshot, for example) show in the text of the ticket details, up to 16 lines high. The file name shows in its place until the image has loaded, and when the image cannot show, for example when only some of its lines are on the screen. The board loads the images in the background and keeps them in the same cache as the attachments, so a ticket you saw before shows its images at once. This needs the API token, and a terminal that can show images.
+
+The editor of `D` (the `editor` option) shows the description as Markdown. Headings, lists, bold, inline code, links, quotes, code blocks and tables stay as they are. An image, a mention, an emoji or a panel shows as a marker such as `<!-- adf:2 -->`. Delete the marker to delete that item, and do not change its number. A block that you do not change keeps its exact formatting. A block that Markdown cannot show exactly, for example text with an underline or a table cell with two paragraphs, also shows as one marker, and you cannot edit its text. Empty lines between blocks that Jira uses as spacing are dropped when you change the description. An empty file clears the description. If a marker number is wrong, the board says so and offers to edit again.
 
 The plugin adds these actions to the Rex command palette. Bind any of them to a key with `rex.bind`.
 
@@ -265,6 +267,7 @@ opts = {
 | `agent_layout` | `"session"` | Where `i` opens the agent: `"session"` (its own Rex session) or `"tab"`. |
 | `repo` | `"~"` | Working directory of the agent. |
 | `prompt` | implement the ticket | Prompt for the agent, with `{key}`, `{summary}`, `{branch}` and `{url}` (the ticket on the Jira site). The default tells the agent to read the ticket with `acli`, or, without `acli`, at its address. |
+| `editor` | `$VISUAL`, then `$EDITOR`, then `vi` | The editor that `D` opens, with its arguments, for example `"nvim"` or `"zed --wait"`. Rex does not pass your shell's `$EDITOR` to the board, so set this option. A window editor needs its wait flag. Without it, the board reads the file before you save. |
 | `uv`, `script` | `"uv"`, next to the module | Change how the board starts. You do not usually need these. |
 
 </details>

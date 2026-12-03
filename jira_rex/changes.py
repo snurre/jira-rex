@@ -261,10 +261,10 @@ def change_summary(board: "workboard.Board", card: conf.Card, text: str) -> None
     change_in_background(board, [card], {card["key"]: {"summary": text}}, work, f"{card['key']} summary updated", f"Editing {card['key']}")
 
 
-def change_description(board: "workboard.Board", card: conf.Card, text: str) -> None:
-    """Saves `text` as the plain-text description of the ticket, in the background."""
+def change_description(board: "workboard.Board", card: conf.Card, doc: dict[str, Any] | None) -> None:
+    """Saves the ADF document `doc` as the description of the ticket, in the background. None clears it."""
     key = card["key"]
-    change_in_background(board, [card], {}, lambda: writes.save_description(key, text), f"{key} description updated", f"Saving {key}")
+    change_in_background(board, [card], {}, lambda: writes.save_description(key, doc), f"{key} description updated", f"Saving {key}")
 
 
 def label_entries(board: "workboard.Board", cards: list[conf.Card]) -> list[dict[str, str]]:
@@ -508,11 +508,6 @@ def note_created(board: "workboard.Board", key: str | None, problems: list[str])
     else:
         board.notify(f"Created {key}" + (f" · not set: {'; '.join(problems)}" if problems else ""))
     board.refresh_soon(None, keep=True)
-
-
-def description_text(description: dict[str, Any] | None) -> tuple[bool, str]:
-    """A ticket description (ADF) as (whether plain text keeps all of it, that plain text)."""
-    return adf.plain_adf(description), "\n".join(adf.plain_lines(adf.parse(description)))
 
 
 def new_ticket_problem(board: "workboard.Board") -> str:

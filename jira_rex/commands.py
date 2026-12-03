@@ -76,7 +76,14 @@ COMMANDS = [
     Command("watch", "watch / stop watching", ticket=True, changes_jira=True, menu="Watch / stop watching", group=PEOPLE),
     Command("comment", "comment", ticket=True, changes_jira=True, menu="Comment", group="Content"),
     Command("summary", "edit the summary", ticket=True, changes_jira=True, menu="Edit the summary", group="Content"),
-    Command("description", "edit the description in $EDITOR", ticket=True, changes_jira=True, menu="Edit the description", group="Content"),
+    Command(
+        "description",
+        "edit the description in $EDITOR as Markdown",
+        ticket=True,
+        changes_jira=True,
+        menu="Edit the description",
+        group="Content",
+    ),
     Command("link", "link to another ticket", ticket=True, changes_jira=True, menu="Link to another ticket", group="Links"),
     Command("unlink", "remove a link", ticket=True, changes_jira=True, menu="Remove a link", group="Links"),
     Command(

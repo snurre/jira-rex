@@ -9,7 +9,7 @@ import time
 from collections.abc import Callable
 from typing import Any, TypeVar
 
-from . import boardcolumns, changes, conf, images, keyhints, measure, paint, popups, reads, rexio, system, term, workboard
+from . import adfmarkdown, boardcolumns, changes, conf, images, keyhints, measure, paint, popups, reads, rexio, system, term, workboard
 
 T = TypeVar("T")
 
@@ -200,35 +200,46 @@ def unlink_ticket(screen: curses.window, board: "workboard.Board", card: conf.Ca
 
 
 def edit_description(screen: curses.window, board: "workboard.Board", card: conf.Card) -> None:
-    """Edits the description in $EDITOR as plain text. Asks first when the description has formatting that plain text
-    would lose."""
+    """Edits the description in $EDITOR as Markdown. What Markdown cannot show appears as a marker, `<!-- adf:N -->`, that
+    keeps its original block; blocks that are not edited keep their formatting. When the Markdown cannot be read, it shows
+    why and offers to open the editor again with the edited text."""
     key = card["key"]
     try:
         description = wait_for(screen, board, f"Loading {key}…", lambda: reads.load_description(key))
     except RuntimeError as e:
         board.msg = f"Loading {key} failed: {e}"
         return
-    keeps_all, before = changes.description_text(description)
-    if not keeps_all:
-        options = [("Edit it as plain text (formatting is lost)", "edit"), ("Cancel", "cancel")]
-        if popups.pick(screen, f"{key}: the description has formatting", options) != "edit":
+    before, originals = adfmarkdown.to_markdown(description)
+    text = before
+    while True:
+        edited = edit_text(screen, board, key, text, ".md")
+        if edited is None:
             return
-    after = edit_text(screen, board, key, before)
-    if after is None:
-        return
-    if after == before:
+        try:
+            new_doc = adfmarkdown.from_markdown(edited, originals, description)
+        except ValueError as error:
+            board.msg = f"{key}: {error}"
+            options = [("Edit again", "again"), ("Cancel", "cancel")]
+            if popups.pick(screen, f"{key}: {error}", options) != "again":
+                board.msg = "Description not saved"
+                return
+            text = edited
+            continue
+        break
+    if new_doc == description or (new_doc is None and before == ""):
         board.msg = "Description unchanged"
         return
-    changes.change_description(board, card, after)
+    changes.change_description(board, card, new_doc)
 
 
-def edit_text(screen: curses.window, board: "workboard.Board", name: str, text: str) -> str | None:
-    """Opens `text` in $EDITOR and returns what the user saved, without the newlines at the end. Returns None after it shows
-    the error when the editor does not start. `name` starts the temporary file's name."""
-    with tempfile.NamedTemporaryFile("w+", suffix=".txt", prefix=f"{name}-", delete=False) as f:
+def edit_text(screen: curses.window, board: "workboard.Board", name: str, text: str, suffix: str = ".txt") -> str | None:
+    """Opens `text` in the `editor` option, else $VISUAL, else $EDITOR, and returns what the user saved, without the newlines
+    at the end. Returns None after it shows the error when the editor does not start. `name` starts the temporary file's
+    name, and `suffix` ends it, so the editor can pick a syntax."""
+    with tempfile.NamedTemporaryFile("w+", suffix=suffix, prefix=f"{name}-", delete=False) as f:
         f.write(text + "\n")
     try:
-        editor = os.environ.get("VISUAL") or os.environ.get("EDITOR") or system.default_editor()
+        editor = conf.env("EDITOR") or os.environ.get("VISUAL") or os.environ.get("EDITOR") or system.default_editor()
         with term.outside_curses(screen):
             try:
                 subprocess.run([*shlex.split(editor), f.name], check=False)

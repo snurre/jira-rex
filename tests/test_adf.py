@@ -166,23 +166,5 @@ def test_parse_keeps_the_blocks_unwrapped_and_nested():
     assert len(jb.layout(group.children, 20)) > 3  # wrapping happens only when a frontend asks for it
 
 
-def test_plain_lines_give_the_text_of_blocks_without_wrapping():
-    def para(text):
-        return {"type": "paragraph", "content": [{"type": "text", "text": text}]}
-
-    doc = {
-        "type": "doc",
-        "content": [
-            para("word " * 30),
-            {"type": "orderedList", "attrs": {"order": 3}, "content": [{"type": "listItem", "content": [para("one"), para("two")]}]},
-            {"type": "blockquote", "content": [para("quoted")]},
-        ],
-    }
-    lines = jb.plain_lines(jb.parse(doc))
-    assert lines[0] == ("word " * 30).strip() and lines[1] == ""
-    assert lines[2:] == ["3. one", "   two", "", "│ quoted"]
-    assert jb.plain_lines(jb.parse(None)) == []
-
-
 if __name__ == "__main__":
     run(globals())

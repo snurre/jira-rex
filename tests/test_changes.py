@@ -161,12 +161,6 @@ def test_a_new_ticket_says_what_it_made_and_which_fields_were_not_set():
     assert jb.new_draft("A-1")["parent"] == "A-1" and jb.finish_created(b, "A-9", jb.new_draft()) == []
 
 
-def test_description_text_says_whether_plain_text_keeps_everything():
-    plain = {"type": "doc", "version": 1, "content": [{"type": "paragraph", "content": [{"type": "text", "text": "Hello"}]}]}
-    assert jb.description_text(plain) == (True, "Hello")
-    assert jb.description_text(None) == (True, "")
-
-
 def test_the_draft_of_a_new_ticket_takes_each_field_from_the_answers():
     draft = jb.new_draft()
     jb.set_draft_assignee(draft, ("acc1", {"displayName": "Amy"}))

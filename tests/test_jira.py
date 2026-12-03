@@ -644,18 +644,29 @@ def test_a_link_and_a_description_are_written_through_rest_without_acli_and_thro
     with isolated(_email=["me@example.com"], rest=fake_rest(answers, calls)):
         with mock.patch.dict(os.environ, {"JIRA_BOARD_AUTH": "token"}):
             jb.link_tickets("AB-1", "AB-2", "Blocks")
-            jb.save_description("AB-1", text)
-            jb.save_description("AB-1", "")
+            jb.save_description("AB-1", jb.text_doc(text))
+            jb.save_description("AB-1", None)
         assert calls[0] == (
             "POST",
             "/rest/api/3/issueLink",
             {"type": {"name": "Blocks"}, "outwardIssue": {"key": "AB-1"}, "inwardIssue": {"key": "AB-2"}},
         )
         assert calls[1][2] == {"fields": {"description": jb.text_doc(text)}} and calls[2][2] == {"fields": {"description": None}}
-        with mock.patch.object(jb, "acli", lambda *a: ran.append(a) or ""):
+        written = []
+
+        def fake_acli(*args: str) -> str:
+            ran.append(args)
+            if "--description-file" in args:
+                with open(args[args.index("--description-file") + 1]) as f:
+                    written.append(json.load(f))
+            return ""
+
+        with mock.patch.object(jb, "acli", fake_acli):
             jb.link_tickets("AB-1", "AB-2", "Blocks")
-            jb.save_description("AB-1", text)
+            jb.save_description("AB-1", jb.text_doc(text))
+            jb.save_description("AB-1", None)
         assert ran[0][:3] == ("jira", "workitem", "link") and ran[1][:3] == ("jira", "workitem", "edit") and len(calls) == 3
+        assert written == [jb.text_doc(text), {"type": "doc", "version": 1, "content": []}]
 
 
 def test_the_links_of_a_ticket_read_as_jira_words_them_and_a_link_is_removed_through_rest_or_acli():
@@ -697,7 +708,6 @@ def test_a_description_written_as_a_document_reads_back_as_the_same_text():
     text = "First line\nsecond line\n\nMiddle\n\nLast"
     doc = jb.text_doc(text)
     assert [c["type"] for c in doc["content"]] == ["paragraph"] * 3
-    assert jb.plain_adf(doc)  # only paragraphs of plain text, so the editor opens it without a warning
     assert "\n".join(jb.plain(line) for line in jb.adf_lines(doc, 10**6)) == text
     assert jb.text_doc("") is None and jb.text_doc("\n\n  \n") is None
 
@@ -754,7 +764,7 @@ def test_a_write_with_both_ways_goes_through_rest_when_a_token_is_stored_even_wi
         with mock.patch.object(jb, "has_token", lambda email: True):  # acli is installed too, as in the tests everywhere
             assert jb.uses_acli() and jb.write_via_rest()
             jb.link_tickets("AB-1", "AB-2", "Blocks")
-            jb.save_description("AB-1", "text")
+            jb.save_description("AB-1", jb.text_doc("text"))
             assert jb.create_ticket("AB", "Task", "Fix it", draft) == "AB-9"
             assert [r[:2] for r in rests] == [
                 ("POST", "/rest/api/3/issueLink"),

@@ -11,15 +11,6 @@ Span = tuple[str, str]  # text and style
 Line = list[Span]
 
 
-def plain_adf(node: dict[str, Any] | None) -> bool:
-    """Whether an ADF description is only paragraphs of unformatted text, so editing it as plain text loses nothing."""
-    if not isinstance(node, dict):
-        return True
-    if node.get("type") not in ("doc", "paragraph", "text", "hardBreak") or node.get("marks"):
-        return False
-    return all(plain_adf(c) for c in node.get("content") or [])
-
-
 MARK_STYLES = {"strong": "bold", "em": "italic", "code": "code", "underline": "underline", "strike": "dim", "link": "link"}
 ADF_BLOCKS = {"doc", "panel", "expand", "nestedExpand", "layoutSection", "layoutColumn", "tableCell", "tableHeader", "blockquote"}
 
@@ -210,46 +201,6 @@ def parse(node: dict[str, Any] | str | None) -> list[Block]:
     if kind in ADF_BLOCKS:
         return [Block("group", children=parse_blocks(children))]
     return [Block("paragraph", adf_inline(node))]
-
-
-def plain_lines(blocks: list[Block], gap: bool = True) -> list[str]:
-    """The text of `blocks` as lines that are not wrapped, with a blank line between blocks when `gap` is set. Lists,
-    quotes, code and tables keep a plain mark, such as "• " or "│ ". For editing a description as plain text."""
-    lines: list[str] = []
-    for block in blocks:
-        part = plain_block(block)
-        if part:
-            lines += ([""] if lines and gap else []) + part
-    return lines
-
-
-def plain_block(block: Block) -> list[str]:
-    """The lines of one block, not wrapped."""
-    kind, children = block.kind, block.children
-    if kind in ("paragraph", "heading"):
-        return [line.replace("\t", "    ").strip(" ") for line in plain(block.spans).split("\n")]
-    if kind == "list":
-        marks = [f"{block.attrs['start'] + n}." if block.attrs["ordered"] else "•" for n in range(len(children))]
-        pad = max((len(m) for m in marks), default=1) + 1
-        lines = []
-        for mark, item in zip(marks, children, strict=True):
-            item_lines = plain_lines(item.children, gap=False) or [""]
-            lines += [(mark.ljust(pad) if n == 0 else " " * pad) + line for n, line in enumerate(item_lines)]
-        return lines
-    if kind in ("item", "group"):
-        return plain_lines(children, gap=block.attrs.get("gap", True))
-    if kind == "code":
-        return ["  " + line for line in plain(block.spans).split("\n")]
-    if kind in ("quote", "panel"):
-        mark = "│ " if kind == "quote" else "▌ "
-        return [mark + line for line in plain_lines(children)]
-    if kind == "rule":
-        return ["─" * 20]
-    if kind == "expand":
-        return [f"▸ {block.attrs['title']}", *plain_lines(children)]
-    if kind == "table":
-        return [" │ ".join(" ".join(plain_lines(cell.children, gap=False)) for cell in row.children) for row in children]
-    return [plain(child.spans) for child in children]
 
 
 def attachment_span(attachment: dict[str, Any]) -> Span:

@@ -7,7 +7,7 @@ import subprocess
 import threading
 from unittest import mock
 
-from support import DOC, ISSUE, ME, OTHER, PEOPLE, board, card, fake_rest, isolated, jb, keys_board, refresh_result, run, screen
+from support import ISSUE, ME, OTHER, PEOPLE, board, card, fake_rest, isolated, jb, keys_board, refresh_result, run, screen
 
 
 def test_palette_items_carry_the_same_rows():
@@ -313,43 +313,103 @@ def test_unlink_lists_the_links_in_jiras_words_and_removes_the_one_chosen():
         assert removed == ["11"]  # cancelled: nothing is removed
 
 
-def test_edit_description_asks_before_losing_formatting_and_saves_what_changed():
-    assert jb.plain_adf({"type": "doc", "content": [{"type": "paragraph", "content": [{"type": "text", "text": "x"}]}]})
-    assert not jb.plain_adf(DOC) and jb.plain_adf(None)
-    plain_doc = {"type": "doc", "content": [{"type": "paragraph", "content": [{"type": "text", "text": "old"}]}]}
-    calls, saved = [], []
+def test_edit_text_runs_the_editor_option_before_visual_and_editor_and_splits_its_arguments():
+    started = []
+
+    def editor(cmd, *a, **k):
+        started.append(cmd[:-1])
+        return subprocess.CompletedProcess(cmd, 0)
+
+    b = board([card("A-1", "To Do")])
+    environment = {"VISUAL": "visual-editor", "EDITOR": "plain-editor"}
+    with (
+        mock.patch.object(jb, "curses", mock.MagicMock()),
+        mock.patch.object(jb.subprocess, "run", editor),
+        mock.patch.object(jb.os, "write", lambda *a: 0),
+        mock.patch.dict(os.environ, environment),
+    ):
+        jb.edit_text(screen(), b, "A-1", "text")
+        assert started[-1] == ["visual-editor"]
+        with mock.patch.dict(os.environ, {"JIRA_BOARD_EDITOR": "zed --wait"}):
+            jb.edit_text(screen(), b, "A-1", "text")
+        assert started[-1] == ["zed", "--wait"]
+
+
+def test_edit_description_saves_what_changed_and_keeps_the_formatting():
+    def paragraph(*runs):
+        return {"type": "paragraph", "content": [{"type": "text", **run} for run in runs]}
+
+    heading = {"type": "heading", "attrs": {"level": 2, "localId": "h-1"}, "content": [{"type": "text", "text": "Goal"}]}
+    panel = {"type": "panel", "attrs": {"panelType": "info"}, "content": [paragraph({"text": "Careful"})]}
+    original = {
+        "type": "doc",
+        "version": 1,
+        "content": [heading, paragraph({"text": "bold", "marks": [{"type": "strong"}]}, {"text": " and old"}), panel],
+    }
+    calls, saved, seen, asked, edits = [], [], [], [], []
+    descriptions = [original]
+    answers = []
 
     def fake_acli(*args):
         calls.append(args)
         if "--description-file" in args:
-            saved.append(open(args[args.index("--description-file") + 1]).read())
-        return json.dumps({"fields": {"description": doc[0]}})
+            saved.append(json.loads(open(args[args.index("--description-file") + 1]).read()))
+        return json.dumps({"fields": {"description": descriptions[0]}})
 
     def editor(cmd, *a, **k):
-        if isinstance(cmd, list) and cmd[-1].endswith(".txt"):
-            open(cmd[-1], "w").write(new_text[0])
+        if isinstance(cmd, list) and cmd[-1].endswith(".md"):
+            seen.append(open(cmd[-1]).read())
+            open(cmd[-1], "w").write(edits.pop(0)(seen[-1]) if edits else seen[-1])
         return subprocess.CompletedProcess(cmd, 0)
 
-    doc, new_text = [plain_doc], ["new text\n"]
+    def pick(screen_, title, options, *a, **k):
+        asked.append((title, options))
+        return answers.pop(0)
+
     b = board([card("A-1", "To Do")])
     patches = [
         mock.patch.object(jb, "acli", fake_acli),
         mock.patch.object(jb, "curses", mock.MagicMock()),
         mock.patch.object(jb.subprocess, "run", editor),
         mock.patch.object(jb.os, "write", lambda *a: 0),
+        mock.patch.object(jb, "pick", pick),
     ]
     with contextlib.ExitStack() as stack:
         for p in patches:
             stack.enter_context(p)
+        edits.append(lambda text: text.replace("and old", "and new"))
         jb.edit_description(screen(), b, b.cards[0])
-        assert saved == ["new text\n"] and b.msg == "A-1 description updated"
-        new_text[0] = "old\n"
+        assert seen[0] == "## Goal\n\n**bold** and old\n\n<!-- adf:0 -->\n" and b.msg == "A-1 description updated"
+        assert len(saved) == 1 and saved[0]["content"][0] == heading and saved[0]["content"][2] == panel
+        assert saved[0]["content"][1] == paragraph({"text": "bold", "marks": [{"type": "strong"}]}, {"text": " and new"})
         jb.edit_description(screen(), b, b.cards[0])
-        assert b.msg == "Description unchanged" and len(saved) == 1
-        doc[0] = DOC
-        with mock.patch.object(jb, "pick", lambda *a: "cancel"):
-            jb.edit_description(screen(), b, b.cards[0])
-        assert len(saved) == 1 and calls[-1][2] == "view"
+        assert b.msg == "Description unchanged" and len(saved) == 1 and asked == []
+
+        edits.append(lambda text: "<!-- adf:9 -->")
+        answers.append("cancel")
+        jb.edit_description(screen(), b, b.cards[0])
+        assert len(saved) == 1 and "marker 9" in asked[0][0] and b.msg == "Description not saved"
+        assert [value for _, value in asked[0][1]] == ["again", "cancel"]
+
+        edits.extend([lambda text: "<!-- adf:9 -->\n\nkept", lambda text: text.replace("<!-- adf:9 -->", "fixed")])
+        answers.append("again")
+        jb.edit_description(screen(), b, b.cards[0])
+        assert seen[-1] == "<!-- adf:9 -->\n\nkept\n" and len(asked) == 2 and len(saved) == 2
+        assert saved[1]["content"] == [paragraph({"text": "fixed"}), paragraph({"text": "kept"})]
+
+        edits.append(lambda text: "")
+        jb.edit_description(screen(), b, b.cards[0])
+        assert saved[2] == {"type": "doc", "version": 1, "content": []}
+
+        descriptions[0] = None
+        edits.append(lambda text: "typed")
+        jb.edit_description(screen(), b, b.cards[0])
+        assert seen[-1].strip() == "" and saved[3]["content"] == [paragraph({"text": "typed"})]
+
+        descriptions[0] = {"type": "doc", "version": 1, "content": [{"type": "paragraph"}]}
+        count = len(saved)
+        jb.edit_description(screen(), b, b.cards[0])
+        assert b.msg == "Description unchanged" and len(saved) == count and calls[-1][2] == "view"
 
 
 def test_marked_cards_move_together_and_undo_moves_them_back():
