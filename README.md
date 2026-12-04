@@ -303,4 +303,4 @@ Contributions are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) says how to set up
 
 ## License
 
-[MIT No Attribution (MIT-0)](LICENSE)
+[MIT](LICENSE)
