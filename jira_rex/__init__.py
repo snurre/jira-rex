@@ -56,7 +56,8 @@ Tab switch between them; the settings of the project on show win over the plain 
                       (needs the API token below)
   JIRA_BOARD_VISIBLE  columns shown at once, the rest scroll sideways; default 5, 0 means as many as fit
   JIRA_BOARD_DONE     comma-separated finished statuses; their cards are hidden unless a column holds them; default Done
-  JIRA_BOARD_REPO     working directory of the agent session started by `i`; default ~
+  JIRA_BOARD_REPO     working directory of the agent session started by `i`; default: the folder of the terminal that was
+                      focused when Rex showed the board, else ~
   JIRA_BOARD_AGENT    the coding agent `i` starts: auto (default), claude, codex, gemini, opencode, cursor-agent, or a
                       command with {prompt}
   JIRA_BOARD_AGENT_LAYOUT  where `i` opens it: session (default) or tab

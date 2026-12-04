@@ -42,7 +42,7 @@
 ---@field refresh? number Seconds between automatic refreshes while the board is open. Default 1800 (30 minutes); 0 turns them off. A board that was hidden also refreshes when it is shown and its data is more than 5 minutes old.
 ---@field visible? number Columns shown at once; the rest scroll sideways. Default 5. 0 shows as many as fit.
 ---@field done? string[] Finished statuses. Their cards are hidden unless a column holds them. Default { "Done" }.
----@field repo? string Directory of the agent session that `i` starts. Default "~".
+---@field repo? string Directory of the agent session that `i` starts. Default: the working directory of the terminal that was focused when the board was shown, else "~".
 ---@field agent? string The coding agent that `i` starts: "auto" (default; the installed one, or a choice when there are several), "claude", "codex", "gemini", "opencode", "cursor-agent", or a command, where {prompt} marks the prompt.
 ---@field repos? string Folder that holds your clones. `c` runs the code review of a pull request in the clone named after its repository. Default: `repo`.
 ---@field agent_layout? "session"|"tab" Where `i` opens the agent: its own Rex session (default) or a tab in the current session.
@@ -303,6 +303,19 @@ local function send_request(request, drop)
     return true
 end
 
+-- The working directory of the focused terminal, or nil when it has none. A shell without directory reports (OSC 7) gives
+-- no `pwd`, so the folder of the terminal's foreground program is the fallback.
+local function focused_pwd()
+    local ok, where = pcall(rex.block.call, "com.superlogical.terminal", "pwd", {})
+    local dir = ok and where and where.pwd
+    if dir and dir ~= "" then
+        return dir
+    end
+    local seen, process = pcall(rex.block.call, "com.superlogical.terminal", "process", {})
+    dir = seen and process and process.foreground and process.foreground.cwd
+    return dir and dir ~= "" and dir or nil
+end
+
 -- Moves the board's block into the window that is on show, in a floating layer, and updates `board` to match. A board
 -- in another tab of this session would otherwise open out of sight. The block keeps running. Returns an error or nil.
 local function bring_here(board, bounds)
@@ -347,6 +360,7 @@ end
 -- it sets is there when the board reads it), and after an open board is on screen (`board` is how it was before, so
 -- `board.layer.state` says whether it was hidden). Hiding does nothing else, so the key hides at once.
 local function show(label, command, bounds, mode, on_show)
+    local workdir = mode ~= "hide" and mode ~= "close" and focused_pwd() or nil -- read before the board takes the focus
     local board = find_board(label)
     if board and board.elsewhere and board.layer.state == "minimized" and (mode == "open" or mode == "toggle") then
         -- A block cannot move to another session, so the hidden board ends and a new one starts here from the cache.
@@ -364,6 +378,9 @@ local function show(label, command, bounds, mode, on_show)
         end
         if on_show then
             on_show(nil)
+        end
+        if workdir then
+            send_request({ workdir = workdir })
         end
         local _, err = rex.session.new_layer {
             bounds = bounds,
@@ -389,6 +406,9 @@ local function show(label, command, bounds, mode, on_show)
         send_request({ hidden = true }, "shown") -- the board stops its timed work while hidden
     else
         log_error(label, set_state(board, "normal", true))
+        if workdir and not focused then -- a board that has the focus would report its own folder
+            send_request({ workdir = workdir })
+        end
         if hidden then
             send_request({ shown = true }, "hidden") -- the board refreshes when its data is old
         end
@@ -401,9 +421,8 @@ end
 -- The ticket key in the branch of the focused terminal's repository, such as ABC-123 in feat/x/ABC-123/y or
 -- abc-123-fix-login. Nil when the terminal is not in a git repository or its branch names no ticket.
 local function current_ticket()
-    local ok, where = pcall(rex.block.call, "com.superlogical.terminal", "pwd", {})
-    local dir = ok and where and where.pwd
-    if not dir or dir == "" then
+    local dir = focused_pwd()
+    if not dir then
         return nil
     end
     local result = rex.exec({ "git", "-C", dir, "rev-parse", "--abbrev-ref", "HEAD" }, { timeout = 1 }) -- a key press waits for this

@@ -387,12 +387,13 @@ def take_request() -> dict[str, Any] | None:
 
 
 def apply_request(board: "workboard.Board", request: dict[str, Any], now: float) -> tuple[str, bool]:
-    """Acts on a request of the Rex plugin, as far as the board itself goes: "hidden" says the window is hidden, "shown"
-    says the board was hidden and is shown
-    again, so it refreshes when its data is older than OPEN_REFRESH seconds, "toggle_unassigned" hides or shows the "unassigned"
-    line, and "select" or "open" selects a card (after
-    the first refresh, when it is not loaded yet). Returns what the frontend does next: (the ticket key to open, also one
-    that is not on the board, or "", and whether to start a new ticket)."""
+    """Acts on a request of the Rex plugin, as far as the board itself goes: "workdir" sets the folder where agents start
+    when `repo` is not set, "hidden" says the window is hidden, "shown" says the board was hidden and is shown again, so it
+    refreshes when its data is older than OPEN_REFRESH seconds, "toggle_unassigned" hides or shows the "unassigned" line,
+    and "select" or "open" selects a card (after the first refresh, when it is not loaded yet). Returns what the frontend
+    does next: (the ticket key to open, also one that is not on the board, or "", and whether to start a new ticket)."""
+    if isinstance(request.get("workdir"), str) and os.path.isdir(request["workdir"]):
+        conf.WORKDIR = request["workdir"]
     if request.get("hidden"):
         conf.HIDDEN = True
     if request.get("shown"):

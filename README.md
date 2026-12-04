@@ -265,7 +265,7 @@ opts = {
 | `agent` | `"auto"` | The agent that `i` starts: `"auto"` (the installed one, or a choice), `"claude"`, `"codex"`, `"gemini"`, `"opencode"`, `"cursor-agent"`, or a command such as `"claude --model opus"`. `{prompt}` in a command marks where the prompt goes. |
 | `repos` | none | Folder that holds your clones. `c` runs the code review of a pull request in the clone named after its repository, and in `repo` when there is none. |
 | `agent_layout` | `"session"` | Where `i` opens the agent: `"session"` (its own Rex session) or `"tab"`. |
-| `repo` | `"~"` | Working directory of the agent. |
+| `repo` | the terminal's folder | Working directory of the agent. Without this option, it is the working directory of the terminal that was focused when you showed the board in Rex, and `~` outside Rex. |
 | `prompt` | implement the ticket | Prompt for the agent, with `{key}`, `{summary}`, `{branch}` and `{url}` (the ticket on the Jira site). The default tells the agent to read the ticket with `acli`, or, without `acli`, at its address. |
 | `editor` | `$VISUAL`, then `$EDITOR`, then `vi` | The editor that `D` opens, with its arguments, for example `"nvim"` or `"zed --wait"`. Rex does not pass your shell's `$EDITOR` to the board, so set this option. A window editor needs its wait flag. Without it, the board reads the file before you save. |
 | `uv`, `script` | `"uv"`, next to the module | Change how the board starts. You do not usually need these. |

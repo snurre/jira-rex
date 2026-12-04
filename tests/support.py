@@ -284,6 +284,7 @@ def fresh_state():
     jb._claude_names.clear()
     jb.PROJECTS, jb.CURRENT = [{}], 0
     jb.HIDE_UNASSIGNED = jb.HIDDEN = False
+    jb.WORKDIR = ""
     jb.use_project({})
 
 

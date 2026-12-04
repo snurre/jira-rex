@@ -222,6 +222,17 @@ def test_apply_request_selects_and_says_what_to_open():
         assert jb.apply_request(b, {"open": "nonsense"}, 100.0) == ("", False) and b.msg == "Not a ticket key: NONSENSE"
 
 
+def test_the_workdir_request_sets_where_agents_start_unless_repo_is_set():
+    b = board([card("A-1", "To Do")])
+    folder = tempfile.gettempdir()
+    assert jb.ProjectSettings({}).repo == os.path.expanduser("~")
+    jb.apply_request(b, {"workdir": "/nowhere/at/all"}, 100.0)
+    assert jb.ProjectSettings({}).repo == os.path.expanduser("~")  # not a folder
+    jb.apply_request(b, {"workdir": folder}, 100.0)
+    assert jb.ProjectSettings({}).repo == folder
+    assert jb.ProjectSettings({"REPO": "/code/web"}).repo == "/code/web"
+
+
 def test_no_agent_look_starts_while_one_runs_or_the_window_is_hidden():
     looks, kept = [], []
     b = board([card("AB-1", "In Dev")])

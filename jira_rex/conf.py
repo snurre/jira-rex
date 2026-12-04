@@ -197,7 +197,7 @@ class ProjectSettings:
 
     @property
     def repo(self) -> str:
-        return os.path.expanduser(self.env("REPO", "~"))
+        return os.path.expanduser(self.env("REPO") or WORKDIR or "~")
 
     @property
     def default_type(self) -> str:
@@ -270,6 +270,9 @@ OPEN_REFRESH = 300  # a board that is shown again refreshes when its data is old
 # Whether the board's window is hidden in Rex: it then does no timed refreshes, agent looks or idle redraws. The plugin
 # says so with a "hidden" request, and "shown" or any key clears it.
 HIDDEN: bool = False
+# The working directory of the terminal that was focused when the board was shown in Rex ("workdir" request). The agent
+# starts here when `repo` is not set.
+WORKDIR: str = ""
 
 
 def jql() -> str:
