@@ -49,6 +49,7 @@ COMMANDS = [
     Command("copy_url", ticket=True, menu="Copy the URL", group="Copy"),
     Command("start_agent", ticket=True, leaves=True, menu="Start a coding agent", group="Work"),
     Command("review_pr", ticket=True, leaves=True, menu="Review the pull request", group="Work"),
+    Command("reload_models", needs_card=False),
     Command("move_status", "move to any status", ticket=True, changes_jira=True, many=True, menu="Move to a status", group=STATUS),
     Command(
         "step_status",

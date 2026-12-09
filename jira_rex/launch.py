@@ -7,7 +7,7 @@ import shutil
 import subprocess
 import urllib.parse
 from collections.abc import Callable
-from contextlib import AbstractContextManager
+from contextlib import AbstractContextManager, suppress
 
 from . import cache, conf, jira, workboard
 
@@ -20,16 +20,58 @@ AGENT_TOOLS = {
     "cursor-agent": ("Cursor Agent", ["cursor-agent", "{prompt}"]),
 }
 
+# The choices of a known agent, by kind: the flag that sets it ({value}) and the values to offer. A kind not listed is not asked.
+AGENT_FLAGS = {
+    "claude": {
+        "model": (["--model", "{value}"], ["opus", "sonnet", "haiku"]),
+        "effort": (["--effort", "{value}"], ["low", "medium", "high", "xhigh", "max"]),
+    },
+    "codex": {"effort": (["-c", "model_reasoning_effort={value}"], ["low", "medium", "high"])},
+    "opencode": {"model": (["--model", "{value}"], [])},  # its models come from `opencode models` (see reload_opencode_models)
+}
+
+
+def opencode_models() -> list[str]:
+    """The models that `opencode models` listed the last time they were loaded, as provider/model, or [] when none were."""
+    models = cache.read_settings().get("opencode_models")
+    return [m for m in models if isinstance(m, str)] if isinstance(models, list) else []
+
+
+def reload_opencode_models() -> int:
+    """Asks `opencode models` for the models, saves them in the cache and returns how many there are. Raises RuntimeError
+    when opencode fails or lists none."""
+    lines = (line.strip() for line in jira.run_tool("opencode", "models").splitlines())
+    models = list(dict.fromkeys(line for line in lines if "/" in line and " " not in line))
+    if not models:
+        raise RuntimeError("opencode listed no models")
+    cache.write_settings(opencode_models=models)
+    return len(models)
+
+
+def prefetch_opencode_models() -> None:
+    """Loads the opencode models when opencode is installed and none are saved yet. Failures are ignored: the model question is
+    then left out, and the reload command says why."""
+    if "opencode" in installed_agents() and not opencode_models():
+        with suppress(RuntimeError):
+            reload_opencode_models()
+
 
 def agent_setting() -> str:
     """The agent option: "auto" (the default), the name of a known agent, or a command."""
     return conf.env("AGENT") or "auto"
 
 
-def agent_argv(agent: str, prompt: str) -> list[str]:
+def agent_argv(agent: str, prompt: str, model: str = "", effort: str = "") -> list[str]:
     """The command that starts `agent` (a known name or a command) with `prompt`. A command gets the prompt where it says
-    {prompt}, else as its last argument."""
+    {prompt}, else as its last argument. A known agent also gets the `model` and `effort` flags, when they are not empty."""
     words = list(AGENT_TOOLS[agent][1]) if agent in AGENT_TOOLS else shlex.split(agent)
+    flags = AGENT_FLAGS.get(agent, {})
+    words[1:1] = [
+        w.replace("{value}", value)
+        for kind, value in (("model", model), ("effort", effort))
+        if value and kind in flags
+        for w in flags[kind][0]
+    ]
     if not any("{prompt}" in w for w in words):
         words.append("{prompt}")
     return [w.replace("{prompt}", prompt) for w in words]
@@ -58,6 +100,22 @@ def agent_or_choices() -> str | list[tuple[str, str]]:
         return found[0]
     last = cache.read_settings().get("agent")
     return [(AGENT_TOOLS[n][0] + ("  (last used)" if n == last else ""), n) for n in sorted(found, key=lambda name: name != last)]
+
+
+def flag_choices(agent: str, kind: str) -> list[tuple[str, str]]:
+    """The rows to choose the `kind` ("model" or "effort") of `agent` from, as (label, value). The value of "Default" is empty,
+    and the one used last comes first. Empty when `agent` has no such choice."""
+    values = opencode_models() if (agent, kind) == ("opencode", "model") else AGENT_FLAGS.get(agent, {}).get(kind, ([], []))[1]
+    if not values:
+        return []
+    last = cache.read_settings().get(f"{agent}_{kind}", "")
+    rows = [("Default", "")] + [(value, value) for value in values]
+    return [(label + "  (last used)" if value == last else label, value) for label, value in sorted(rows, key=lambda row: row[1] != last)]
+
+
+def remember_flag(agent: str, kind: str, value: str) -> None:
+    """Saves the `kind` that was chosen for `agent` as the one used last."""
+    cache.write_settings(**{f"{agent}_{kind}": value})
 
 
 def remember_agent(agent: str) -> None:

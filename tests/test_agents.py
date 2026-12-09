@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 from unittest import mock
 
-from support import board, card, isolated, jb, run
+from support import board, card, isolated, jb, run, screen
 
 
 def test_start_agent_asks_for_instructions_only_for_a_new_session():
@@ -27,6 +27,7 @@ def test_start_agent_asks_for_instructions_only_for_a_new_session():
         isolated(),
         mock.patch.object(jb, "rex", fake_rex),
         mock.patch.object(jb, "ask", fake_ask),
+        mock.patch.object(jb, "pick", lambda *a, **k: ""),
         mock.patch.dict(os.environ, {"JIRA_BOARD_AGENT": "claude", "REX_BLOCK": "board-block"}),
     ):
         b = board([])
@@ -63,6 +64,7 @@ def test_a_new_agent_session_gets_the_ticket_in_a_pane_beside_the_agent():
         isolated(),
         mock.patch.object(jb, "rex", fake_rex),
         mock.patch.object(jb, "ask", lambda *a, **k: ""),
+        mock.patch.object(jb, "pick", lambda *a, **k: ""),
         mock.patch.dict(os.environ, env),
     ):
         b = board([])
@@ -94,6 +96,7 @@ def test_outside_rex_the_agent_runs_in_the_boards_terminal_and_the_board_comes_b
         mock.patch.object(jb.os, "write", lambda *a: 0),
         mock.patch.object(jb.subprocess, "run", fake_run),
         mock.patch.object(jb, "ask", lambda s, title, initial="": "add tests"),
+        mock.patch.object(jb, "pick", lambda s, title, rows: "opus" if "model" in title else "high"),
         mock.patch.object(jb, "rex", no_rex),
         mock.patch.dict(os.environ, {"JIRA_BOARD_AGENT": "claude", "REX_BLOCK": ""}),
     ):
@@ -102,6 +105,8 @@ def test_outside_rex_the_agent_runs_in_the_boards_terminal_and_the_board_comes_b
         jb.start_agent(mock.MagicMock(), b, card("A-1", "In Dev"))
         argv, kwargs = runs[0]
         assert argv[0] == "claude" and argv[-1].endswith("Additional instructions: add tests") and kwargs["cwd"] == "/code/web"
+        assert argv[1:5] == ["--model", "opus", "--effort", "high"]
+        assert jb.flag_choices("claude", "model")[0] == ("opus  (last used)", "opus")  # chosen values come first next time
         assert b.msg == "Claude Code ended"
         jb.start_agent(mock.MagicMock(), b, card("A-1", "In Dev"))
         assert b.msg.startswith("Could not start Claude Code")
@@ -213,6 +218,7 @@ def test_with_agent_layout_tab_the_agent_opens_in_a_tab_and_the_board_steps_asid
         isolated(),
         mock.patch.object(jb, "rex", fake_rex),
         mock.patch.object(jb, "ask", lambda *a, **k: ""),
+        mock.patch.object(jb, "pick", lambda *a, **k: ""),
         mock.patch.dict(os.environ, env),
     ):
         b = board([])
@@ -264,7 +270,12 @@ def test_the_board_hides_before_the_agent_session_or_tab_loads_and_shows_again_w
 
     failing = False
     env = {"JIRA_BOARD_AGENT": "claude", "REX_BLOCK": "board-block"}
-    with isolated(), mock.patch.object(jb, "rex", fake_rex), mock.patch.object(jb, "ask", lambda *a, **k: ""):
+    with (
+        isolated(),
+        mock.patch.object(jb, "rex", fake_rex),
+        mock.patch.object(jb, "ask", lambda *a, **k: ""),
+        mock.patch.object(jb, "pick", lambda *a, **k: ""),
+    ):
         b = board([])
         with mock.patch.dict(os.environ, env):
             jb.start_agent(None, b, card("A-2", "In Dev"))  # a new session: hidden before it is made
@@ -331,6 +342,37 @@ def test_run_here_runs_the_agent_in_the_terminal_and_says_when_it_ended():
             assert ran == [["claude", "go"]] and suspended == ["in", "out"] and b.msg == "Claude Code ended"
             jb.run_here(b, lambda: None, Suspend)  # cancelled: nothing runs
     assert ran == [["claude", "go"]]
+
+
+def test_the_opencode_models_are_saved_offered_in_the_model_question_and_loaded_again_by_a_key():
+    listing = ["anthropic/claude-opus", "openai/gpt-5", "Using cache", "openai/gpt-5"]
+    only_opencode = lambda name: "/bin/x" if name == "opencode" else None  # noqa: E731
+    with isolated(), mock.patch.object(jb.shutil, "which", only_opencode):
+        assert jb.flag_choices("opencode", "model") == []  # nothing saved yet: no question
+        with mock.patch.object(jb, "run_tool", lambda *a: "\n".join(listing)):
+            jb.prefetch_opencode_models()
+        assert jb.opencode_models() == ["anthropic/claude-opus", "openai/gpt-5"]  # noise and duplicates are dropped
+        with mock.patch.object(jb, "run_tool", mock.Mock(side_effect=AssertionError("asked again"))):
+            jb.prefetch_opencode_models()  # models are saved, so opencode is not asked again
+        assert jb.opencode_models() == ["anthropic/claude-opus", "openai/gpt-5"]
+        jb.remember_flag("opencode", "model", "openai/gpt-5")
+        assert [v for _, v in jb.flag_choices("opencode", "model")] == ["openai/gpt-5", "", "anthropic/claude-opus"]
+        assert jb.agent_argv("opencode", "go", model="openai/gpt-5") == ["opencode", "--model", "openai/gpt-5", "--prompt", "go"]
+
+        b = board([])
+        with mock.patch.object(jb, "run_tool", lambda *a: "a/b\nc/d\ne/f"):
+            assert jb.handle_key(screen(), b, {}, ord("$")) is b
+        assert b.msg == "3 opencode models loaded" and len(jb.opencode_models()) == 3
+
+        def fail(*a):
+            raise RuntimeError("opencode failed")
+
+        with mock.patch.object(jb, "run_tool", fail):
+            jb.handle_key(screen(), b, {}, ord("$"))
+        assert "opencode failed" in b.msg and len(jb.opencode_models()) == 3  # a failed load keeps the saved models
+        assert "reload_models" not in jb.unavailable(b)
+        with mock.patch.object(jb.shutil, "which", lambda name: None):
+            assert jb.unavailable(b)["reload_models"] == "opencode is not installed"
 
 
 if __name__ == "__main__":

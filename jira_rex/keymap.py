@@ -43,6 +43,7 @@ BINDINGS: dict[str, tuple[tuple[int, ...], str]] = {
     "open_in_pane": (codes("v"), ""),
     "start_agent": (codes("i"), ""),
     "review_pr": (codes("c"), ""),
+    "reload_models": (codes("$"), ""),
     "step_status": (codes("HL", SHIFT_LEFT, SHIFT_RIGHT), "H L  S-← →"),
     "rank": (codes("JK", SHIFT_DOWN, SHIFT_UP), "J K  S-↓ ↑"),
     "move_status": (codes("M"), "M"),
@@ -124,6 +125,7 @@ KEYS = [
     ("c", "start a code review agent when the ticket has an open pull request"),
     ("", "Board"),
     ("r", f"refresh (also every {conf.REFRESH} s by itself)" if conf.REFRESH else "refresh"),
+    ("$", "load the opencode models again, for the model question of i"),
     ("q", "hide the board, which keeps running (without Rex: quit)"),
     ("Q", "quit the board"),
     ("", ""),
@@ -208,7 +210,7 @@ def without(rows: list[tuple[str, str]], off: frozenset[str] | set[str]) -> list
     return [row for n, row in enumerate(kept) if not empty_group(n)]
 
 
-NAVIGATION_ROWS = {"v": "open_in_pane", "b": "backlog", "s": "lanes"}  # rows of the lists above that name a command
+NAVIGATION_ROWS = {"v": "open_in_pane", "b": "backlog", "s": "lanes", "$": "reload_models"}  # rows of the lists above that name a command
 
 
 def detail_help(link: str, has_links: bool, finding: bool, off: frozenset[str] = frozenset()) -> list[tuple[str, str]]:

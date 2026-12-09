@@ -57,15 +57,24 @@ def choose_agent(screen: curses.window, board: "workboard.Board") -> str | None:
 
 
 def ask_agent(screen: curses.window, board: "workboard.Board", card: conf.Card) -> tuple[str, list[str]] | None:
-    """Asks which agent to start on the ticket when that is not settled, then for optional extra instructions. Returns
-    (agent, command), or None when cancelled."""
+    """Asks which agent to start on the ticket when that is not settled, then its model and effort when it has such choices,
+    then for optional extra instructions. Returns (agent, command), or None when cancelled."""
     agent = choose_agent(screen, board)
     if agent is None:
         return None
+    chosen = {}
+    for kind in ("model", "effort"):
+        rows = launch.flag_choices(agent, kind)
+        if rows:
+            value = popups.pick(screen, f"{launch.agent_label(agent)} {kind}?", rows)
+            if value is None:
+                return None
+            launch.remember_flag(agent, kind, value)
+            chosen[kind] = value
     extra = popups.ask(screen, f"{card['key']}: extra instructions for {launch.agent_label(agent)} (optional)")
     if extra is None:
         return None
-    return agent, launch.agent_argv(agent, launch.agent_prompt(card, extra))
+    return agent, launch.agent_argv(agent, launch.agent_prompt(card, extra), **chosen)
 
 
 def start_review(screen: curses.window, board: "workboard.Board", card: conf.Card, pull: "ticket.PullRequest") -> None:

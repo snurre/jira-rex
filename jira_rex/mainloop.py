@@ -24,6 +24,7 @@ from . import (
     jira,
     keyhints,
     keymap,
+    launch,
     logins,
     navigate,
     onboarding,
@@ -245,6 +246,8 @@ def handle_key(screen: curses.window, board: "workboard.Board", boards: "project
         board.start_fetch()
     elif name == "toggle_unassigned":
         board.toggle_unassigned()
+    elif name == "reload_models":
+        actions.reload_models(screen, board)
     elif name == "go_to_ticket":
         go_to_ticket(screen, board)
     elif name == "new_ticket":
@@ -313,6 +316,7 @@ def run(screen: curses.window) -> None:
     conf.background(cache.prune_daily)
     conf.background(cache.load_project_keys)
     conf.background(cache.remember_site)
+    conf.background(launch.prefetch_opencode_models)
     board = projects.show_project(boards, projects.last_project(), backlog=projects.last_backlog())
     projects.start_board_list()
     title = projects.start_menu_title(first_run, conf.PROJECTS[conf.CURRENT])

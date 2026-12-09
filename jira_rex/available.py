@@ -3,7 +3,7 @@ here, so a key that would only say "no" is left out of the first two and shown d
 
 from typing import TYPE_CHECKING
 
-from . import changes, commands, conf, jira, rexio
+from . import changes, commands, conf, jira, launch, rexio
 
 if TYPE_CHECKING:
     from . import workboard
@@ -24,6 +24,8 @@ def unavailable(board: "workboard.Board", card: conf.Card | None = None) -> dict
     off: dict[str, str] = {}
     if not rexio.in_rex():
         off["open_in_pane"] = "needs Rex"
+    if "opencode" not in launch.installed_agents():
+        off["reload_models"] = "opencode is not installed"
     if not jira.has_token(board.me):
         off.update(dict.fromkeys(NEEDS_TOKEN, "needs the API token"))
     if problem := sprint_problem(board):

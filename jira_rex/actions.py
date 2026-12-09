@@ -18,6 +18,7 @@ from . import (
     images,
     jira,
     keyhints,
+    launch,
     measure,
     paint,
     popups,
@@ -33,6 +34,18 @@ T = TypeVar("T")
 
 class CancelledError(RuntimeError):
     """The user pressed Esc while `wait_for` waited. The work goes on in the background."""
+
+
+def reload_models(screen: curses.window, board: "workboard.Board") -> None:
+    """Loads the opencode models again, which the model question of `i` offers, and says how many there are."""
+    try:
+        count = wait_for(screen, board, "Loading the opencode models…", launch.reload_opencode_models)
+    except CancelledError:
+        board.msg = "Still loading the opencode models"
+    except RuntimeError as e:
+        board.msg = f"Could not load the opencode models: {e}"
+    else:
+        board.msg = f"{count} opencode models loaded"
 
 
 def ticket_address(board: "workboard.Board", key: str) -> str | None:

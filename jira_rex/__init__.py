@@ -11,7 +11,7 @@ Keys: lowercase keys leave Jira unchanged, uppercase keys change it.
   Select: x mark a card, Esc clears marks, then the search, then hides the board in Rex.
   Ticket: enter/space details, v the ticket in a pane to the right with the board hidden (Rex), o open in the browser,
   y copy menu, u copy URL, i agent session (with the ticket in a pane beside it in Rex), c code review agent on an open pull request.
-  Board: r refresh, ? list keys, q hide the board in Rex (quit without it), Q quit.
+  Board: r refresh, $ load the opencode models again, ? list keys, q hide the board in Rex (quit without it), Q quit.
   Change a ticket: M move to any status, H/L or Shift-Left/Right move to the previous/next status, J/K or Shift-Down/Up re-rank,
   S sprint, A assign, P priority, ! flag or unflag as an impediment (a red ⚑ shows on flagged cards), T labels, W watch,
   C comment, E edit summary, D edit description, X link, Z remove a link, N new ticket,
