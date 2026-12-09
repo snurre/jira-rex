@@ -39,12 +39,18 @@ def run_tool(name: str, *args: str) -> str:
     return r.stdout
 
 
+_acli_lock = threading.Lock()
+
+
 def acli(*args: str) -> str:
-    """Runs acli. Raises RuntimeError without running it when the `auth` option turns acli off, so a fallback to acli fails
-    at once."""
+    """Runs acli, one call at a time. Raises RuntimeError without running it when the `auth` option turns acli off, so a
+    fallback to acli fails at once."""
     if not acli_allowed():
         raise RuntimeError("acli is turned off by the auth option")
-    return run_tool("acli", *args)
+    # Calls that renew an expired login at the same time leave acli's Keychain key and its config file out of step,
+    # which logs acli out until its config is removed.
+    with _acli_lock:
+        return run_tool("acli", *args)
 
 
 NO_LOGIN = "no Jira login: press p and choose Store a Jira API token"

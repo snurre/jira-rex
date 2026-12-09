@@ -6,6 +6,7 @@ import io
 import json
 import os
 import subprocess
+import threading
 import time
 import urllib.request
 from unittest import mock
@@ -391,6 +392,25 @@ def test_the_auth_option_stops_every_acli_call_even_in_a_fallback():
             raise AssertionError("acli must not run")
         except RuntimeError as e:
             assert "turned off" in str(e) and ran == []
+
+
+def test_acli_calls_run_one_at_a_time_so_they_do_not_renew_the_login_together():
+    running, most = [0], [0]
+
+    def run(cmd, **k):
+        running[0] += 1
+        most[0] = max(most[0], running[0])
+        time.sleep(0.02)
+        running[0] -= 1
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    with mock.patch.object(jb.subprocess, "run", run):
+        threads = [threading.Thread(target=REAL_ACLI, args=("jira", "auth", "status")) for _ in range(5)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+    assert most[0] == 1
 
 
 def test_a_token_only_user_lists_the_boards_and_creates_a_ticket_from_the_board():
