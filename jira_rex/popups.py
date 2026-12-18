@@ -339,6 +339,23 @@ class _MenuLevel:
         return self.y0 <= y < self.y0 + self.ph and self.x0 <= x < self.x0 + self.pw
 
 
+class SwitchMenuError(Exception):
+    """Raised by a menu popup when the pointer reaches another title of the menu bar above it. It holds the number of that title."""
+
+    def __init__(self, index: int) -> None:
+        super().__init__(index)
+        self.index = index
+
+
+class MenuBar(NamedTuple):
+    """The menu bar above a menu popup, which the popup keeps drawn and lets the pointer move along."""
+
+    row: int  # the screen row of the bar
+    draw: Callable[[curses.window], None]  # draws the bar on the screen, with the title of the open menu marked
+    title_at: Callable[[int], int | None]  # the number of the title at a column, or None
+    current: int  # the number of the title whose menu is open
+
+
 MENU_MAX_WIDTH = 50
 
 
@@ -352,6 +369,11 @@ def menu_rows(level: _MenuLevel, root: list[MenuRow]) -> tuple[list[MenuRow], bo
     return loaded, False
 
 
+def row_mark(row: MenuRow) -> str:
+    """What a row shows at its right edge: its hint, and "▸" after it when it opens a menu beside it."""
+    return f"{row.hint} ▸" if row.hint and row.children else "▸" if row.children else row.hint
+
+
 def menu_indent(level: _MenuLevel) -> int:
     """The cells before each label of `level` that leave room for avatars: none unless a row has one and the terminal shows them."""
     return images.avatar_indent() if any(row.avatar for row in level.rows) else 0
@@ -360,7 +382,7 @@ def menu_indent(level: _MenuLevel) -> int:
 def place_menu(level: _MenuLevel, beside: _MenuLevel | None, at: tuple[int, int], title: str, h: int, w: int) -> None:
     """Sizes `level` for its rows and puts it at `at` (x, y), or at the right of the row of `beside` that opened it, or at the
     left when there is no room. It always stays on the screen."""
-    marks = [measure.text_width("▸" if row.children else row.hint) for row in level.rows]
+    marks = [measure.text_width(row_mark(row)) for row in level.rows]
     indent = menu_indent(level)
     widest = max(
         [indent + measure.text_width(row.label) + (mark + 3 if mark else 0) for row, mark in zip(level.rows, marks, strict=True)], default=0
@@ -389,7 +411,7 @@ def draw_menu(level: _MenuLevel, title: str, win: curses.window) -> None:
     for n, row in enumerate(level.rows[level.top : level.top + level.page()]):
         attr = curses.A_REVERSE if level.top + n == level.idx else 0
         dim = attr if row.value is not None or row.children else attr | curses.A_DIM
-        mark = "▸" if row.children else row.hint
+        mark = row_mark(row)
         room = level.pw - 4 - indent - (measure.text_width(mark) + 2 if mark else 0)
         term.put(win, 1 + n, 1, " " * (level.pw - 2), attr)
         term.put(win, 1 + n, 2 + indent, measure.clip(row.label, room), dim)
@@ -398,7 +420,7 @@ def draw_menu(level: _MenuLevel, title: str, win: curses.window) -> None:
             term.put(win, 1 + n, level.pw - 2 - measure.text_width(mark), mark, attr | curses.A_DIM)
 
 
-def menu_popup(screen: curses.window, title: str, rows: list[MenuRow[T]], at: tuple[int, int]) -> T | None:
+def menu_popup(screen: curses.window, title: str, rows: list[MenuRow[T]], at: tuple[int, int], bar: MenuBar | None = None) -> T | None:
     """A context menu with its top left corner at the cell `at` (x, y), moved as far as it needs to stay on the screen. It has no
     search row. A row with `children` opens a menu beside it, and the menus it came from stay on the screen. A menu whose rows
     still load shows a spinner and fills in when they are ready.
@@ -406,15 +428,16 @@ def menu_popup(screen: curses.window, title: str, rows: list[MenuRow[T]], at: tu
     The arrow keys, j and k, and the mouse wheel move, and so does the pointer, which also opens the menu of the row under it.
     A menu beside a row closes when the pointer moves to another row or off the menus. Enter or a click chooses a row and
     returns its value, or opens its menu. The right arrow and `l` open it, and the left arrow, `h` and Esc close it, or close the
-    menu when it is the only one. A click outside the menus returns None. A right click raises `ContextClickError`."""
+    menu when it is the only one. A click outside the menus returns None. A right click raises `ContextClickError`. With a `bar`,
+    the pointer on another title of it raises `SwitchMenuError`, and a click on the title of this menu closes it."""
     keyhints.push(keyhints.fixed(" ↑↓ move · → open a menu beside · enter chooses · esc closes · right-click elsewhere moves it"))
     try:
-        return run_menus(screen, title, rows, at)
+        return run_menus(screen, title, rows, at, bar)
     finally:
         keyhints.pop()
 
 
-def run_menus(screen: curses.window, title: str, rows: list[MenuRow[T]], at: tuple[int, int]) -> T | None:
+def run_menus(screen: curses.window, title: str, rows: list[MenuRow[T]], at: tuple[int, int], bar: MenuBar | None = None) -> T | None:
     """The loop of `menu_popup`: draws the menus and reads the keys until a row is chosen or the menus close."""
     levels = [_MenuLevel()]
     screen.timeout(-1)
@@ -422,6 +445,8 @@ def run_menus(screen: curses.window, title: str, rows: list[MenuRow[T]], at: tup
         h, w = screen.getmaxyx()
         loading, windows = False, []
         screen.touchwin()  # puts the board back under the menus, which takes a menu that closed off the screen
+        if bar:
+            bar.draw(screen)
         keyhints.paint(screen)
         for depth, level in enumerate(levels):
             level.rows, waiting = menu_rows(level, rows)
@@ -457,6 +482,13 @@ def run_menus(screen: curses.window, title: str, rows: list[MenuRow[T]], at: tup
             kind, mx, my = event
             if kind == "context":
                 raise ContextClickError(mx, my)
+            title_hit = bar.title_at(mx) if bar and my == bar.row and not any(level.contains(mx, my) for level in levels) else None
+            if bar and title_hit is not None and kind in ("move", "press"):
+                if title_hit != bar.current:
+                    raise SwitchMenuError(title_hit)
+                if kind == "press":
+                    return None
+                continue
             hit = next(
                 ((depth, number) for depth, level in reversed(list(enumerate(levels))) if (number := level.row_at(mx, my)) is not None),
                 None,

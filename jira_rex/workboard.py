@@ -18,6 +18,7 @@ class TerminalView:
         self.scroll: dict[int, int] = {}  # column: the first row in view
         self.lane_top = 0  # the first line in view of the swimlane layout
         self.hits: list[tuple[int, int, int, int, int, int | None]] = []  # (x0, x1, y0, y1, column, card row or None) drawn last
+        self.bar: list[tuple[int, int]] = []  # (x0, x1) of each title of the menu bar drawn last
         self.press: tuple[conf.Card, int] | None = None  # the card under the left button and its column, for a drag
         self.last_click = ("", 0.0)  # the key of the last clicked card and when, for a double click
         self.hover: tuple[str, int, int, float] | None = None  # (key, x, y, since when) of the card under the mouse

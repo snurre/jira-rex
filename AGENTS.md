@@ -80,8 +80,9 @@ To add or change a key, change all of these:
 2. Its keys, in `keymap.BINDINGS`: the key codes and the label in the help. The sets `TICKET_KEYS`, `CHANGING_KEYS`, `MANY_KEYS` and `EMPTY_BOARD_KEYS`, and the action rows of `KEYS` and `DETAIL_KEYS`, follow from the command and its binding.
 3. The handler. A `ticket` command goes in `TICKET_HANDLERS` in `mainloop`, which the board and the details view share. Any other board command goes in `handle_key()`, and a details view key in `show_details()`. A handler for several tickets uses `targets(board, card)`, the marked cards or the selected one. Add a test that sends the key through `handle_key()` or `show_details()`.
 4. The navigation rows of `KEYS` and `DETAIL_KEYS` in `keymap` (only for a key that has no `help`), and `HELP` (the bottom line) in `paint`.
-5. The key list in the package docstring, `jira_rex/__init__.py`.
-6. The keys tables in `README.md`.
+5. A row in a menu of the menu bar, in `menubar.menus()`. A test fails for a command with a `help`, a `menu` or `ticket` and no row.
+6. The key list in the package docstring, `jira_rex/__init__.py`.
+7. The keys tables in `README.md`.
 
 A test checks that every command has keys, that no key runs two commands, and that every `ticket` command has a handler.
 
@@ -180,6 +181,7 @@ The view modules:
 | `details` | The ticket details view (`show_details()`), `ticket_lines()`, which draws a `ticket.Ticket` as wrapped lines, and `offer_fix()`, which offers the setup step that a failed preview needs. |
 | `available` | Which commands can run now, and why one cannot: `unavailable()` gives {command name: reason} (no Rex, no API token, no project, no sprints, or Jira busy with the ticket). The bottom row and the `?` lists leave those keys out, and the right-click menu shows them dim with the reason. A command that depends on the state of the program goes here, not in the view that shows its key. |
 | `keyhints` | The keys on the bottom row of the screen, one row for every view. The board sets its hint (`set_base()`), and each view or popup that opens over it is a mode: it calls `push()` with a hint (a function of the width, so it reads the live state) and `pop()` when it closes. `paint()` writes the row, which shows the innermost mode. Nothing else writes to the bottom row. |
+| `menubar` | The menu bar on the top row (`menus()`, `draw_bar()`, `open_bar_menu()`). Each row of a menu is a command with its keys at the right. The row presses the command's key through `handle_key()`, so a command works the same by key and by mouse. A command that cannot run is a dim row (`available.unavailable()`). A command with choices opens the menu of the right-click menu beside its row (`contextmenu.nested_menus()`, which `mainloop` passes in because `contextmenu` is above `menubar`). `paint.TOP` is the first row under the bar. |
 | `contextmenu` | The right-click menu of a card (`open_menu()`, `card_rows()`). A command with choices opens a menu of them beside its row. The choices that Jira holds start loading when the menu is built (`preloaded()`), and a menu that is not ready shows a spinner. |
 | `attachments` | Viewing an attachment: images through `images`, Markdown and text as wrapped lines (`markdown_lines()`). What the file is and its download are in `ticketfiles`. |
 | `actions` | The keys that change a ticket: what they ask (pickers, text boxes, the editor). The change itself is a call to `changes`. `wait_for()`. |
@@ -189,7 +191,7 @@ The view modules:
 | `ticketkeys` | The keys that act on a ticket, the same on the board and in the details view (`ticket_action()`, `TICKET_HANDLERS`). |
 | `mainloop` | Key dispatch for the board (`handle_key()`), the mouse, the main loop (`run()`) and `main()`. |
 
-No module imports another in a circle, and a test checks it. The view modules stack as `images`, `keymap`, `keyhints`, `measure` and `rexio`; `term` and `textlayout`; `onboarding`, `popups` and `previews`; `agents`; `paint`; `actions`; `attachments`, `navigate` and `ticketkeys`; `details`; `contextmenu`; and `mainloop` on top. A new import must point down that list. `rexio` is an integration, not a view: it uses the core, and the core does not use it.
+No module imports another in a circle, and a test checks it. The view modules stack as `images`, `keymap`, `keyhints`, `measure` and `rexio`; `term` and `textlayout`; `onboarding`, `popups` and `previews`; `agents` and `menubar`; `paint`; `actions`; `attachments`, `navigate` and `ticketkeys`; `details`; `contextmenu`; and `mainloop` on top. A new import must point down that list. `rexio` is an integration, not a view: it uses the core, and the core does not use it.
 
 A module uses another module's names as `module.name`, never with `from .module import name`. Then a test that replaces a name, and any code that changes a setting, reach every module. A module must not use another module's names while it is imported, except `conf`, `system` and `commands`, which import nothing else of the package.
 

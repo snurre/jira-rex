@@ -26,6 +26,7 @@ from . import (
     keymap,
     launch,
     logins,
+    menubar,
     navigate,
     onboarding,
     paint,
@@ -90,6 +91,17 @@ def mouse(screen: curses.window, board: "workboard.Board", kind: str, x: int, y:
                 details.show_details(screen, board, card["key"])  # a double-click opens the card, as Enter does
                 return
             board.view.last_click = (card["key"], now)
+
+
+def beside_commands(screen: curses.window, board: "workboard.Board") -> menubar.Nested:
+    """What the menu bar asks for the menus beside its commands with choices: the ones of the right-click menu, for the selected ticket."""
+
+    def nested(names: set[str]) -> dict[str, menubar.Rows]:
+        card = board.current() if board.columns() else None
+        # The rows of these menus hold actions, which are a kind of what a bar row gives back. Nothing writes to the lists.
+        return cast("dict[str, menubar.Rows]", contextmenu.nested_menus(screen, board, card, names))
+
+    return nested
 
 
 def handle_request(
@@ -192,7 +204,14 @@ def handle_key(screen: curses.window, board: "workboard.Board", boards: "project
     if name == "escape":
         event = popups.read_mouse(screen)
         if event is not None:
-            mouse(screen, board, *event)
+            title = menubar.title_at(board, event[1]) if event[0] == "press" and event[2] == menubar.BAR_ROW else None
+            if title is None:
+                mouse(screen, board, *event)
+            elif (chosen := menubar.open_bar_menu(screen, board, title, beside_commands(screen, board))) is not None:
+                if callable(chosen):
+                    chosen()
+                else:
+                    return handle_key(screen, board, boards, chosen)
         elif board.marked:
             board.marked.clear()
             board.msg = "Marks cleared"

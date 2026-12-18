@@ -1,7 +1,7 @@
 """The context menu of a card: its commands, and for some of them a menu of the choices beside it."""
 
 import curses
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from typing import TypeVar
 
 from . import actions, available, boardcolumns, cache, changes, conf, details, keymap, measure, paint, popups, ticketkeys, workboard
@@ -185,20 +185,31 @@ def sprint_children(board: "workboard.Board", many: list[conf.Card]) -> Children
     return when_loaded(preloaded(lambda: changes.load_sprints(board)), rows_of, "sprints")
 
 
+def nested_menus(screen: curses.window, board: "workboard.Board", card: conf.Card | None, names: Iterable[str]) -> dict[str, Children]:
+    """The menus that open beside the commands in `names` that have choices, for `card` and the marked cards, as {command name:
+    rows}. Only these menus start loading what Jira holds. There are none without a card."""
+    if card is None:
+        return {}
+    many = boardcolumns.targets(board, card)
+    builders: dict[str, Callable[[], Children]] = {
+        "copy_menu": lambda: when_loaded(preloaded(lambda: copy_rows(board, card)), lambda rows: rows, "the copy menu"),
+        "move_status": lambda: status_children(board, many),
+        "assign": lambda: assign_children(screen, board, card, many),
+        "priority": lambda: priority_children(board, many),
+        "labels": lambda: label_children(screen, board, card, many),
+    }
+    if "sprint" not in available.unavailable(board):
+        builders["sprint"] = lambda: sprint_children(board, many)
+    wanted = set(names)
+    return {name: build() for name, build in builders.items() if name in wanted}
+
+
 def card_rows(screen: curses.window, board: "workboard.Board", card: conf.Card) -> list[Row]:
     """The rows of the context menu of `card`. A command with choices opens a menu of them beside it, and the choices that
     Jira holds are loading by the time the menu is on the screen."""
     many = boardcolumns.targets(board, card)
-    nested: dict[str, Children] = {
-        "copy_menu": when_loaded(preloaded(lambda: copy_rows(board, card)), lambda rows: rows, "the copy menu"),
-        "move_status": status_children(board, many),
-        "assign": assign_children(screen, board, card, many),
-        "priority": priority_children(board, many),
-        "labels": label_children(screen, board, card, many),
-    }
+    nested = nested_menus(screen, board, card, [name for _, _, name in keymap.menu_rows()])
     problems = available.unavailable(board)  # a busy ticket still lists its commands: choosing one says Jira is working
-    if "sprint" not in problems:
-        nested["sprint"] = sprint_children(board, many)
 
     def command(name: str) -> Action:
         if name == "open_details":

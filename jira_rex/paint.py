@@ -8,7 +8,9 @@ import os
 import time
 from typing import Any
 
-from . import agents, available, boardcolumns, conf, humanize, images, keyhints, measure, popups, previews, term, workboard
+from . import agents, available, boardcolumns, conf, humanize, images, keyhints, measure, menubar, popups, previews, term, workboard
+
+TOP = menubar.BAR_ROW + 1  # the row of the header, under the menu bar
 
 
 def visible_columns(total: int, width: int, wanted: int) -> int:
@@ -83,7 +85,7 @@ def draw_list(screen: curses.window, board: "workboard.Board", column: "boardcol
         counts[g] = counts.get(g, 0) + 1
     headings = len(counts) > 1
     heights = [2 if headings and (k == 0 or g != groups[k - 1]) else 1 for k, g in enumerate(groups)]
-    top, avail = 3, h - 5
+    top, avail = TOP + 3, h - TOP - 5
     sel = min(board.row.get(0, 0), max(len(items) - 1, 0))
     off = scroll_offset(heights, sel, board.view.scroll.get(0, 0), avail)
     board.view.scroll[0] = off
@@ -140,7 +142,7 @@ def draw_list(screen: curses.window, board: "workboard.Board", column: "boardcol
         end = row + 1
     marks = scroll_marks(off, end, len(items))
     label = f" {len(items)} issues" if headings else f" Backlog ({len(items)})"
-    term.put(screen, 2, 0, label.ljust(w - 1 - len(marks)) + marks, curses.A_REVERSE)
+    term.put(screen, TOP + 2, 0, label.ljust(w - 1 - len(marks)) + marks, curses.A_REVERSE)
 
 
 def draw_card(
@@ -262,7 +264,7 @@ def draw_lanes(
 ) -> str:
     """The board in swimlanes: a title row for each lane across all columns, its cards below in their columns. One
     scroll moves all lanes and keeps the selected card in view."""
-    width, top, bottom = cw - 3, 4, h - 2
+    width, top, bottom = cw - 3, TOP + 4, h - 2
     layout = lane_layout(board, cols, board.h0, nvis, width)
     selected = next(
         (
@@ -387,9 +389,10 @@ def draw(screen: curses.window, board: "workboard.Board", flush: bool = True) ->
     images.begin_avatars()
     h, w = screen.getmaxyx()
     cols = board.columns()
+    menubar.draw_bar(screen, board)
     if not cols:
         if not draw_loading(screen, board, h, w):
-            term.put(screen, 1, 1, board.msg or "No tickets match the query.")
+            term.put(screen, TOP, 1, board.msg or "No tickets match the query.")
         keyhints.set_base(lambda width, board=board: help_line(width, board=board))
         keyhints.paint(screen)
         screen.noutrefresh()
@@ -404,7 +407,7 @@ def draw(screen: curses.window, board: "workboard.Board", flush: bool = True) ->
     board.h0 = max(min(max(board.h0, board.ci - nvis + 1), board.ci, len(cols) - nvis), 0)
     if len(cols) > nvis:
         span = f"◀ {board.h0 + 1}-{board.h0 + nvis} of {len(cols)} ▶ "
-        term.put(screen, 0, max(w - len(span), 0), span, curses.A_DIM)
+        term.put(screen, TOP, max(w - len(span), 0), span, curses.A_DIM)
     updated = f"updated {humanize.age(time.time() - board.fetched)} ago " if board.fetched else ""
     facets = "".join(
         f" · {' / '.join(boardcolumns.facet_label(board, kind, v) for v in values)}"
@@ -416,17 +419,17 @@ def draw(screen: curses.window, board: "workboard.Board", flush: bool = True) ->
     busy = f" · {term.spinner(time.monotonic())}" if board.worker else ""
     header = f" {project_tabs(board.flat)}{board.who()}{facets}{search}{lanes} · {sum(len(col.cards) for col in cols)} open{busy}"
     room = w - 1 - (len(span) + 1 if len(cols) > nvis else 0)
-    term.put(screen, 0, 0, measure.clip(header, max(room, 0)), curses.color_pair(1) | curses.A_BOLD)
+    term.put(screen, TOP, 0, measure.clip(header, max(room, 0)), curses.color_pair(1) | curses.A_BOLD)
     if not board.flat and board.sprints:
-        term.put(screen, 1, 1, sprint_text(board.sprints)[: w - 2], curses.color_pair(5))
-    avail = h - 6
+        term.put(screen, TOP + 1, 1, sprint_text(board.sprints)[: w - 2], curses.color_pair(5))
+    avail = h - TOP - 6
     width = cw - 3
     board.view.hits = []
     if board.flat:
         draw_list(screen, board, cols[0], h, w)
     for j in range(0 if board.flat else nvis):
-        board.view.hits.append((j * cw, (j + 1) * cw, 2, h - 2, board.h0 + j, None))
-        for y in range(2, h - 2):
+        board.view.hits.append((j * cw, (j + 1) * cw, TOP + 2, h - 2, board.h0 + j, None))
+        for y in range(TOP + 2, h - 2):
             term.put(screen, y, (j + 1) * cw - 1, "│", curses.A_DIM)
     lane_marks = draw_lanes(screen, board, cols, nvis, cw, h, w) if board.lanes and not board.flat else None
     for j in range(0 if board.flat else nvis):
@@ -439,9 +442,9 @@ def draw(screen: curses.window, board: "workboard.Board", flush: bool = True) ->
             heights = [card_height(c, width) for c in items]
             off = scroll_offset(heights, sel, board.view.scroll.get(idx, 0), avail)
             board.view.scroll[idx] = off
-            y, end = 4, off
+            y, end = TOP + 4, off
             for row in range(off, len(items)):
-                if row > off and y + heights[row] > 4 + avail:
+                if row > off and y + heights[row] > TOP + 4 + avail:
                     break
                 board.view.hits.append((x, x + cw, y, y + heights[row], idx, row))
                 tag = f" [{items[row]['status']}]" if len(statuses) > 1 else ""
@@ -465,7 +468,7 @@ def draw(screen: curses.window, board: "workboard.Board", flush: bool = True) ->
                 end = row + 1
             marks = scroll_marks(off, end, len(items))
         label, color = column_title(board, title, statuses, items, cw - 1, marks)
-        term.put(screen, 2, x, label, color | (curses.A_REVERSE if idx == board.ci else curses.A_BOLD))
+        term.put(screen, TOP + 2, x, label, color | (curses.A_REVERSE if idx == board.ci else curses.A_BOLD))
     draw_loading(screen, board, h, w)
     term.put(screen, h - 2, 0, board.msg[: w - 1], curses.A_BOLD)
     keyhints.set_base(lambda width, board=board, updated=updated: help_line(width, updated, board))

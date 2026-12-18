@@ -231,7 +231,7 @@ def test_the_backlog_shows_the_avatar_of_the_assignee_before_the_name():
             mock.patch.object(jb, "put", lambda s, y, x, text, attr=0: drawn.append(text)),
         ):
             jb.draw_list(screen(), b, ["Backlog", ["Triage"], items], 40, 120)
-        assert jb._wanted == [(path, 3, 120 - 36 + 16, 2, 1)]
+        assert jb._wanted == [(path, 4, 120 - 36 + 16, 2, 1)]
         assert any(text.endswith("   Me") for text in drawn)  # the name starts after the room for the avatar
 
 

@@ -573,6 +573,32 @@ def test_a_menu_that_loads_shows_a_spinner_and_fills_in_when_its_rows_are_ready(
     assert any("Loading…" in text for text in labels)
 
 
+def test_the_pointer_on_another_title_of_the_menu_bar_switches_menus_and_a_click_on_its_own_title_closes_the_menu():
+    bar = jb.MenuBar(0, lambda terminal: None, lambda x: x // 10 if x < 30 else None, 1)
+    root = [menu_row("One", "", 1)]
+    for events, outcome in (
+        ([("move", 12, 0), ("move", 25, 0)], jb.SwitchMenuError),  # on its own title nothing happens, on the next one it switches
+        ([("press", 12, 0)], None),
+    ):
+        feed = iter(events)
+        with (
+            mock.patch.object(jb, "fitted_window", lambda *args: mock.MagicMock()),
+            mock.patch.object(jb, "show", lambda *shown: None),
+            mock.patch.object(jb, "put", lambda *args: None),
+            mock.patch.object(jb, "read_mouse", lambda terminal, feed=feed: next(feed)),
+        ):
+            terminal = screen(["\x1b"] * len(events))
+            if outcome:
+                try:
+                    jb.menu_popup(terminal, "", root, (10, 1), bar)
+                except outcome as switch:
+                    assert switch.index == 2
+                else:
+                    raise AssertionError("no switch")
+            else:
+                assert jb.menu_popup(terminal, "", root, (10, 1), bar) is None
+
+
 def test_the_pointer_opens_the_menu_of_the_row_under_it_and_a_row_without_one_closes_it_again():
     windows = []
     root = [menu_row("One", "", 1), menu_row("Move", "", None, lambda: [menu_row("Done", "", "done")])]
