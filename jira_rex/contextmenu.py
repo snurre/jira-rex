@@ -185,21 +185,73 @@ def sprint_children(board: "workboard.Board", many: list[conf.Card]) -> Children
     return when_loaded(preloaded(lambda: changes.load_sprints(board)), rows_of, "sprints")
 
 
+def lanes_children(board: "workboard.Board") -> Children:
+    """The swimlane choices: none, by epic and by assignee. The one on show is marked and cannot be chosen again."""
+    titles = {"": "No swimlanes", "epic": "By epic", "assignee": "By assignee"}
+
+    def show(lanes: str) -> Action:
+        return lambda: boardcolumns.set_lanes(board, lanes)
+
+    rows = [
+        popups.MenuRow(titles[lanes], "current" if lanes == board.lanes else "", None if lanes == board.lanes else show(lanes))
+        for lanes in boardcolumns.LANES
+    ]
+    return lambda: rows
+
+
+def facet_children(board: "workboard.Board", kind: str) -> Children:
+    """The values of the filter `kind` with their card counts. A click adds the value to the filter, or takes it out when the
+    filter has it already, and the menu stays open for the next value. The ones in the filter are marked."""
+
+    def toggle(value: str) -> Action:
+        def run() -> None:
+            chosen = board.facets.get(kind) or []
+            boardcolumns.set_facet(board, kind, [v for v in chosen if v != value] if value in chosen else [*chosen, value])
+
+        return run
+
+    def rows() -> list[Row]:
+        chosen, people = board.facets.get(kind) or [], boardcolumns.facet_people(board, kind)
+        listed = [
+            popups.MenuRow(label, "✓" if value in chosen else "", avatar=people.get(value, ""), stay=toggle(value))
+            for label, value in boardcolumns.facet_options(board, kind)
+        ]
+        return listed or [popups.MenuRow("No values on this board")]
+
+    return rows
+
+
+def filter_children(board: "workboard.Board") -> Children:
+    """The filters of the board, as the `f` key lists them, each with a menu of its values beside it, then "Clear all filters"
+    when one is on."""
+
+    def rows() -> list[Row]:
+        return [
+            popups.MenuRow(label, "", lambda: board.facets.clear())
+            if kind == "clear"
+            else popups.MenuRow(label, "", None, facet_children(board, kind))
+            for label, kind in boardcolumns.filter_menu(board)
+        ]
+
+    return rows
+
+
 def nested_menus(screen: curses.window, board: "workboard.Board", card: conf.Card | None, names: Iterable[str]) -> dict[str, Children]:
-    """The menus that open beside the commands in `names` that have choices, for `card` and the marked cards, as {command name:
-    rows}. Only these menus start loading what Jira holds. There are none without a card."""
-    if card is None:
-        return {}
-    many = boardcolumns.targets(board, card)
-    builders: dict[str, Callable[[], Children]] = {
-        "copy_menu": lambda: when_loaded(preloaded(lambda: copy_rows(board, card)), lambda rows: rows, "the copy menu"),
-        "move_status": lambda: status_children(board, many),
-        "assign": lambda: assign_children(screen, board, card, many),
-        "priority": lambda: priority_children(board, many),
-        "labels": lambda: label_children(screen, board, card, many),
-    }
-    if "sprint" not in available.unavailable(board):
-        builders["sprint"] = lambda: sprint_children(board, many)
+    """The menus that open beside the commands in `names` that have choices, as {command name: rows}. The filters and the
+    swimlanes are the board's. The others are for `card` and the marked cards, and there are none without a card. Only these
+    menus start loading what Jira holds."""
+    builders: dict[str, Callable[[], Children]] = {"filter": lambda: filter_children(board), "lanes": lambda: lanes_children(board)}
+    if card is not None:
+        many = boardcolumns.targets(board, card)
+        builders |= {
+            "copy_menu": lambda: when_loaded(preloaded(lambda: copy_rows(board, card)), lambda rows: rows, "the copy menu"),
+            "move_status": lambda: status_children(board, many),
+            "assign": lambda: assign_children(screen, board, card, many),
+            "priority": lambda: priority_children(board, many),
+            "labels": lambda: label_children(screen, board, card, many),
+        }
+        if "sprint" not in available.unavailable(board):
+            builders["sprint"] = lambda: sprint_children(board, many)
     wanted = set(names)
     return {name: build() for name, build in builders.items() if name in wanted}
 

@@ -34,6 +34,8 @@ def unavailable(board: "workboard.Board", card: conf.Card | None = None) -> dict
         off["new_ticket"] = problem
     if not (board.settings.project or board.settings.env("BACKLOG_JQL")):
         off["backlog"] = "not one project"
+    if board.flat:
+        off["lanes"] = "the backlog has no swimlanes"
     if card and card["key"] in board.busy:
         off.update({command.name: "Jira is working on it" for command in commands.COMMANDS if command.changes_jira})
     return off

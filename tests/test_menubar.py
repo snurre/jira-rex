@@ -146,6 +146,8 @@ def test_the_commands_with_choices_open_the_menus_of_the_right_click_menu_and_ke
         rows = {row.label: row for name, _ in jb.menus() for row in jb.rows_of(b, [n for n, _ in jb.menus()].index(name), nested)}
     opening = {label for label, row in rows.items() if row.children}
     assert opening == {
+        "Filter…",
+        "Swimlanes",
         "Copy…",
         "Move to a status…",
         "Move to a sprint…",

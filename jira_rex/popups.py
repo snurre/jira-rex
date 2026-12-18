@@ -314,6 +314,7 @@ class MenuRow(NamedTuple, Generic[T]):
     value: T | None = None
     children: "Callable[[], list[MenuRow[T]] | None] | None" = None
     avatar: str = ""  # the account ID of the person it stands for, whose avatar shows before the label when the terminal can
+    stay: Callable[[], None] | None = None  # runs when the row is chosen, and the menus stay open, for choosing several rows
 
 
 class _MenuLevel:
@@ -410,7 +411,7 @@ def draw_menu(level: _MenuLevel, title: str, win: curses.window) -> None:
         term.put(win, 0, 2, frame_title(title, level.pw))
     for n, row in enumerate(level.rows[level.top : level.top + level.page()]):
         attr = curses.A_REVERSE if level.top + n == level.idx else 0
-        dim = attr if row.value is not None or row.children else attr | curses.A_DIM
+        dim = attr if row.value is not None or row.children or row.stay else attr | curses.A_DIM
         mark = row_mark(row)
         room = level.pw - 4 - indent - (measure.text_width(mark) + 2 if mark else 0)
         term.put(win, 1 + n, 1, " " * (level.pw - 2), attr)
@@ -467,6 +468,8 @@ def run_menus(screen: curses.window, title: str, rows: list[MenuRow[T]], at: tup
         if keypress in ("\n", "\r") or keypress in (curses.KEY_RIGHT, "l"):
             if row.children:
                 levels.append(_MenuLevel(row, deepest.idx))
+            elif keypress in ("\n", "\r") and row.stay:
+                row.stay()
             elif keypress in ("\n", "\r") and row.value is not None:
                 return row.value
         elif keypress in (curses.KEY_LEFT, "h"):
@@ -504,7 +507,9 @@ def run_menus(screen: curses.window, title: str, rows: list[MenuRow[T]], at: tup
                     del levels[depth + 1 :]
                     if target.children:
                         levels.append(_MenuLevel(target, number))
-                if kind == "press" and not target.children and target.value is not None:
+                if kind == "press" and target.stay:
+                    target.stay()
+                elif kind == "press" and not target.children and target.value is not None:
                     return target.value
             elif not any(level.contains(mx, my) for level in levels):
                 if kind == "press":

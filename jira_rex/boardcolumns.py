@@ -156,6 +156,12 @@ def set_facet(board: "workboard.Board", kind: str, values: list[str]) -> None:
         board.facets.pop(kind, None)
 
 
+def set_lanes(board: "workboard.Board", lanes: str) -> None:
+    """Shows the swimlanes `lanes` (one of LANES, "" for none) from the top, and says so on the status line."""
+    board.lanes, board.view.lane_top = lanes, 0
+    board.msg = f"Swimlanes by {lanes}" if lanes else "No swimlanes"
+
+
 def card_matches(board: "workboard.Board", card: conf.Card) -> bool:
     """Whether `card` passes the search (every word in its key, summary or assignee, ignoring case) and the filters
     (`facets`: assignee, type, priority, label, epic). A filter with several values lets a card through when it has

@@ -573,6 +573,25 @@ def test_a_menu_that_loads_shows_a_spinner_and_fills_in_when_its_rows_are_ready(
     assert any("Loading…" in text for text in labels)
 
 
+def test_a_row_that_stays_runs_when_chosen_by_key_or_click_and_the_menu_stays_open_for_the_next_one():
+    ran = []
+    root = [
+        jb.MenuRow("One", "", stay=lambda: ran.append("one")),
+        jb.MenuRow("Two", "", stay=lambda: ran.append("two")),
+        menu_row("Done", "", "done"),
+    ]
+    events = iter([("press", 3, 2)])  # the second row of a menu at (0, 0): its frame is row 0
+    with (
+        mock.patch.object(jb, "fitted_window", lambda *args: mock.MagicMock()),
+        mock.patch.object(jb, "show", lambda *shown: None),
+        mock.patch.object(jb, "put", lambda *args: None),
+        mock.patch.object(jb, "read_mouse", lambda terminal: next(events)),
+    ):
+        keys = ["\n", "j", "\x1b", "j", "\n"]  # choose One, go down, click Two, go down, choose Done
+        assert jb.menu_popup(screen(keys), "A-1", root, (0, 0)) == "done"
+    assert ran == ["one", "two"]
+
+
 def test_the_pointer_on_another_title_of_the_menu_bar_switches_menus_and_a_click_on_its_own_title_closes_the_menu():
     bar = jb.MenuBar(0, lambda terminal: None, lambda x: x // 10 if x < 30 else None, 1)
     root = [menu_row("One", "", 1)]

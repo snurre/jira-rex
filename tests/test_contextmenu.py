@@ -166,6 +166,54 @@ def test_a_right_click_selects_the_card_and_runs_the_row_that_is_chosen():
         assert len(asked) == 1
 
 
+def test_the_swimlanes_menu_marks_the_lanes_on_show_and_a_row_shows_the_others():
+    b = keys_board()
+    b.view.lane_top = 5
+    rows = jb.lanes_children(b)()
+    assert [(row.label, row.hint) for row in rows] == [("No swimlanes", "current"), ("By epic", ""), ("By assignee", "")]
+    assert rows[0].value is None
+    rows[2].value()
+    assert b.lanes == "assignee" and b.view.lane_top == 0 and b.msg == "Swimlanes by assignee"
+    jb.lanes_children(b)()[0].value()
+    assert b.lanes == "" and b.msg == "No swimlanes"
+
+
+def test_the_backlog_has_no_swimlanes_to_choose():
+    b = keys_board()
+    assert "lanes" not in jb.unavailable(b)
+    b.flat = True
+    assert jb.unavailable(b)["lanes"] == "the backlog has no swimlanes"
+
+
+def test_the_filter_menu_lists_the_filters_with_their_values_beside_them_and_a_row_adds_or_removes_a_value():
+    b = keys_board()
+    rows = jb.filter_children(b)()
+    assert [row.label for row in rows][:2] == ["Assignee: Everyone", "Type: any"] and all(row.children for row in rows)
+    assert "Clear all filters" not in [row.label for row in rows]
+    values = {row.label.split("  ")[0]: row for row in rows[0].children()}
+    assert {"Mine", "Unassigned"} <= set(values)
+    values["Unassigned"].stay()
+    assert b.facets == {"assignee": ["unassigned"]}
+    again = {row.label.split("  ")[0]: row for row in jb.filter_children(b)()[0].children()}
+    assert again["Unassigned"].hint == "✓" and again["Mine"].hint == ""
+    again["Mine"].stay()
+    assert b.facets == {"assignee": ["unassigned", "me"]}
+    jb.filter_children(b)()[0].children()[1].stay()  # Unassigned again takes it out
+    assert b.facets == {"assignee": ["me"]}
+
+
+def test_the_filter_menu_clears_every_filter_and_says_when_a_filter_has_no_values():
+    b = keys_board()
+    b.facets = {"assignee": ["me"]}
+    rows = jb.filter_children(b)()
+    assert rows[-1].label == "Clear all filters" and rows[-1].children is None
+    rows[-1].value()
+    assert b.facets == {}
+    b.cards = []
+    empty = {row.label.split(":")[0]: row for row in jb.filter_children(b)()}
+    assert [row.label for row in empty["Label"].children()] == ["No values on this board"]
+
+
 def test_a_right_click_while_the_menu_is_open_opens_it_again_where_the_click_was():
     b = keys_board()
     b.view.hits = [(0, 40, 0, 2, 1, 0), (0, 40, 2, 4, 1, 1)]

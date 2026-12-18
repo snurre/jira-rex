@@ -241,8 +241,7 @@ def handle_key(screen: curses.window, board: "workboard.Board", boards: "project
         if board.flat:
             board.msg = "The backlog has no swimlanes"
         else:
-            board.lanes = boardcolumns.LANES[(boardcolumns.LANES.index(board.lanes) + 1) % len(boardcolumns.LANES)]
-            board.view.lane_top, board.msg = 0, f"Swimlanes by {board.lanes}" if board.lanes else "No swimlanes"
+            boardcolumns.set_lanes(board, boardcolumns.LANES[(boardcolumns.LANES.index(board.lanes) + 1) % len(boardcolumns.LANES)])
     elif name == "backlog":
         if not board.flat and not (board.settings.project or board.settings.env("BACKLOG_JQL")):
             # Without a project the backlog query would be every open issue of the whole site.
