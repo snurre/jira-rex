@@ -2,11 +2,15 @@
 
 import contextlib
 import curses
+import os
+import shlex
+import subprocess
+import tempfile
 import time
 from collections.abc import Callable, Iterable, Mapping
 from typing import TYPE_CHECKING, Any, Generic, Literal, NamedTuple, TypeVar, cast, overload
 
-from . import conf, images, keyhints, keymap, measure, term
+from . import conf, images, keyhints, keymap, measure, system, term
 
 if TYPE_CHECKING:
     from . import workboard
@@ -632,41 +636,83 @@ def pick_person(
         images.hide_avatars()  # the avatars of the list go; the next frame of the screen under it shows its own again
 
 
-def ask(screen: curses.window, title: str, initial: str = "") -> str | None:
-    """Single-line input popup. Returns the text, or None when cancelled."""
+def context_lines(context: str, width: int, limit: int) -> list[str]:
+    """`context` wrapped to `width` cells, with its line breaks kept, in at most `limit` lines. The last line ends with "…"
+    when some text is left out."""
+    lines = [line for paragraph in context.split("\n") for line in (measure.wrap_text(paragraph, width) or [""])]
+    if len(lines) <= limit:
+        return lines
+    return [*lines[: limit - 1], "…"]
+
+
+def ask(screen: curses.window, title: str, initial: str = "", context: str = "", edit: Callable[[], str] | None = None) -> str | None:
+    """Single-line input popup. Returns the text, or None when cancelled. `context` shows above the input line, as text that
+    the user cannot change. With `edit`, Tab calls it and shows the text that it returns as the new context."""
     text, cursor = initial, len(initial)
-    keyhints.push(keyhints.fixed(" type · enter sends · esc cancels"))
+    hint = " type · tab edits the text above · enter sends · esc cancels" if edit else " type · enter sends · esc cancels"
+    keyhints.push(keyhints.fixed(hint))
     screen.timeout(-1)
     curses.curs_set(1)
     try:
         while True:
             h, w = screen.getmaxyx()
             pw = min(max(70, len(title) + 6), w - 2)
-            y0, x0 = (h - 3) // 2, (w - pw) // 2
-            win = popup(h, w, 3, pw, y0, x0)
+            above = context_lines(context, pw - 4, max(h - 8, 1)) if context else []
+            height = 3 + (len(above) + 1 if above else 0)
+            input_row = height - 2
+            y0, x0 = (h - height) // 2, (w - pw) // 2
+            win = popup(h, w, height, pw, y0, x0)
             win.box()
             term.put(win, 0, 2, frame_title(title, pw))
+            for row, line in enumerate(above, 1):
+                term.put(win, row, 2, line)
+            if above:
+                rule(win, input_row - 1, pw)
             shown, column, shown_start = view_text(text, cursor, pw - 6)
-            term.put(win, 1, 2, "> " + shown)
+            term.put(win, input_row, 2, "> " + shown)
             keyhints.paint(screen)
-            win.move(1, 4 + column)
+            win.move(input_row, 4 + column)
             term.show(win)
             keypress = read_key(screen)
             if keypress in ("\n", "\r"):
                 return text.strip()
-            if keypress == "\x1b":
+            if keypress == "\t" and edit:
+                context = edit()
+                screen.timeout(-1)
+                curses.curs_set(1)
+            elif keypress == "\x1b":
                 event = read_escape(screen)
                 if event is None:
                     return None
                 if isinstance(event, str):
                     text, cursor = edit_line(text, cursor, event) or (text, cursor)
-                elif event[0] == "press" and event[2] == y0 + 1 and event[1] >= x0 + 4:
+                elif event[0] == "press" and event[2] == y0 + input_row and event[1] >= x0 + 4:
                     cursor = click_cursor(text, shown_start, event[1] - x0 - 4)
             elif (edited := edit_line(text, cursor, keypress)) is not None:
                 text, cursor = edited
     finally:
         keyhints.pop()
         curses.curs_set(0)
+
+
+def edit_text(screen: curses.window, board: "workboard.Board", name: str, text: str, suffix: str = ".txt") -> str | None:
+    """Opens `text` in the `editor` option, else $VISUAL, else $EDITOR, and returns what the user saved, without the newlines
+    at the end. Returns None after it shows the error when the editor does not start. `name` starts the temporary file's
+    name, and `suffix` ends it, so the editor can pick a syntax."""
+    with tempfile.NamedTemporaryFile("w+", suffix=suffix, prefix=f"{name}-", delete=False) as f:
+        f.write(text + "\n")
+    try:
+        editor = conf.env("EDITOR") or os.environ.get("VISUAL") or os.environ.get("EDITOR") or system.default_editor()
+        with term.outside_curses(screen):
+            try:
+                subprocess.run([*shlex.split(editor), f.name], check=False)
+            except (OSError, ValueError) as e:
+                board.msg = f"Could not start the editor {editor!r}: {e}"
+                return None
+        with open(f.name) as saved:
+            return saved.read().rstrip("\n")
+    finally:
+        os.remove(f.name)
 
 
 def help_columns(width: int, keys: list[tuple[str, str]] | None = None) -> list[list[tuple[str, str]]]:

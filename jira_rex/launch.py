@@ -134,14 +134,25 @@ def default_prompt() -> str:
     )
 
 
+def prompt_template() -> str:
+    """The prompt with {key}, {summary}, {branch} and {url} not yet filled in: the one saved by save_prompt(), else the
+    prompt option, else default_prompt()."""
+    return str(cache.read_settings().get("prompt") or "") or conf.PROMPT or default_prompt()
+
+
+def save_prompt(template: str) -> None:
+    """Saves `template` as the prompt for every ticket. An empty one goes back to the prompt option or the default."""
+    cache.write_settings(prompt=template.strip())
+
+
 def agent_prompt(card: conf.Card, extra: str = "") -> str:
-    """The prompt for the agent of ticket `card`, from the prompt option or default_prompt(), with extra instructions after
-    it. {url} is the ticket's address on the Jira site, or empty when the site is not known."""
+    """The prompt for the agent of ticket `card`, from prompt_template(), with extra instructions after it. {url} is the
+    ticket's address on the Jira site, or empty when the site is not known."""
     try:
         url = jira.ticket_url(card["key"])
     except RuntimeError:
         url = ""
-    template = conf.PROMPT or default_prompt()
+    template = prompt_template()
     prompt = template.replace("{key}", card["key"]).replace("{summary}", card["summary"]).replace("{branch}", workboard.branch_name(card))
     prompt = prompt.replace("{url}", url)
     return f"{prompt}\n\nAdditional instructions: {extra}" if extra else prompt

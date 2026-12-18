@@ -20,7 +20,7 @@ def test_start_agent_asks_for_instructions_only_for_a_new_session():
             return json.dumps({"session_id": "s2"})
         return json.dumps({"clients": []})
 
-    def fake_ask(s, title, initial=""):
+    def fake_ask(s, title, initial="", **kwargs):
         return answers.pop(0)
 
     with (
@@ -43,6 +43,28 @@ def test_start_agent_asks_for_instructions_only_for_a_new_session():
         new = next(c for c in calls if c[0] == "new")
         assert new[1] == "a-2" and new[new.index("--") + 1] == "claude" and new[-1].endswith("Additional instructions: add tests")
         assert "--window" in new and new[new.index("--window") + 1] == "Claude Code"
+
+
+def test_the_dialog_shows_the_prompt_and_tab_saves_an_edited_one_for_every_ticket():
+    ticket = card("AB-1", "To Do")
+    shown = []
+
+    def fake_ask(screen, title, initial="", *, context, edit):
+        shown.append(context)
+        shown.append(edit())
+        return ""
+
+    with (
+        isolated(_site=["https://acme.atlassian.net"], PROMPT="Do {key}"),
+        mock.patch.dict(os.environ, {"JIRA_BOARD_AGENT": "my-agent {prompt}"}),
+        mock.patch.object(jb, "ask", fake_ask),
+        mock.patch.object(jb, "edit_text", lambda screen, board, name, text, suffix=".txt": shown.append(text) or "Fix {key} fast"),
+    ):
+        command = jb.ask_agent(None, board([]), ticket)[1]
+        assert shown == ["Do AB-1", "Do {key}", "Fix AB-1 fast"]  # the editor gets the template, the dialog the filled prompt
+        assert jb.prompt_template() == "Fix {key} fast" and command == ["my-agent", "Fix AB-1 fast"]
+        jb.save_prompt("")
+        assert jb.prompt_template() == "Do {key}"  # an empty prompt goes back to the option
 
 
 def test_a_new_agent_session_gets_the_ticket_in_a_pane_beside_the_agent():
@@ -95,7 +117,7 @@ def test_outside_rex_the_agent_runs_in_the_boards_terminal_and_the_board_comes_b
         mock.patch.object(jb, "curses", mock.MagicMock()),
         mock.patch.object(jb.os, "write", lambda *a: 0),
         mock.patch.object(jb.subprocess, "run", fake_run),
-        mock.patch.object(jb, "ask", lambda s, title, initial="": "add tests"),
+        mock.patch.object(jb, "ask", lambda s, title, initial="", **kwargs: "add tests"),
         mock.patch.object(jb, "pick", lambda s, title, rows: "opus" if "model" in title else "high"),
         mock.patch.object(jb, "rex", no_rex),
         mock.patch.dict(os.environ, {"JIRA_BOARD_AGENT": "claude", "REX_BLOCK": ""}),

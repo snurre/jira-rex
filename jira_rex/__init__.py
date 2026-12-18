@@ -23,7 +23,8 @@ keys of the view it opens from. Every list searches as you type; the arrow keys 
 With a board id, column titles show the board's WIP limits and the header shows the active sprint. The board refreshes
 by itself every JIRA_BOARD_REFRESH seconds and marks the cards a refresh changed with ● until you select them.
 i starts a coding agent for the ticket (Claude Code, Codex, ... see JIRA_BOARD_AGENT) in a Rex session or tab named after
-it, in JIRA_BOARD_REPO, after asking for optional extra instructions. When that session exists, i switches to it.
+it, in JIRA_BOARD_REPO, after asking for optional extra instructions. The question shows the prompt, and Tab edits it for
+every ticket. When that session exists, i switches to it.
 Outside Rex, i runs the agent in the board's own terminal and shows the board again when it ends.
 Mouse: click selects, double-click opens the details, right-click opens a menu of the ticket's commands, resting on a card previews it,
        wheel scrolls a column, drag a card onto another column to move it, or onto another card in the same column to

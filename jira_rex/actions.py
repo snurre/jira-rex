@@ -2,9 +2,7 @@
 
 import curses
 import os
-import shlex
 import subprocess
-import tempfile
 import threading
 import time
 from collections.abc import Callable
@@ -269,7 +267,7 @@ def edit_description(screen: curses.window, board: "workboard.Board", card: conf
     before, originals = adfmarkdown.to_markdown(description)
     text = before
     while True:
-        edited = edit_text(screen, board, key, text, ".md")
+        edited = popups.edit_text(screen, board, key, text, ".md")
         if edited is None:
             return
         try:
@@ -287,26 +285,6 @@ def edit_description(screen: curses.window, board: "workboard.Board", card: conf
         board.msg = "Description unchanged"
         return
     changes.change_description(board, card, new_doc)
-
-
-def edit_text(screen: curses.window, board: "workboard.Board", name: str, text: str, suffix: str = ".txt") -> str | None:
-    """Opens `text` in the `editor` option, else $VISUAL, else $EDITOR, and returns what the user saved, without the newlines
-    at the end. Returns None after it shows the error when the editor does not start. `name` starts the temporary file's
-    name, and `suffix` ends it, so the editor can pick a syntax."""
-    with tempfile.NamedTemporaryFile("w+", suffix=suffix, prefix=f"{name}-", delete=False) as f:
-        f.write(text + "\n")
-    try:
-        editor = conf.env("EDITOR") or os.environ.get("VISUAL") or os.environ.get("EDITOR") or system.default_editor()
-        with term.outside_curses(screen):
-            try:
-                subprocess.run([*shlex.split(editor), f.name], check=False)
-            except (OSError, ValueError) as e:
-                board.msg = f"Could not start the editor {editor!r}: {e}"
-                return None
-        with open(f.name) as saved:
-            return saved.read().rstrip("\n")
-    finally:
-        os.remove(f.name)
 
 
 def new_ticket(screen: curses.window, board: "workboard.Board", parent: str | None = None) -> None:

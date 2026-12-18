@@ -219,6 +219,24 @@ def test_a_paste_is_read_whole_and_goes_into_the_line_on_one_line():
         assert jb.ask(screen(["a", "\x1b", "\n"]), "Comment") == "aline one line two"  # Enter after the paste sends it once
 
 
+def test_a_text_box_shows_its_context_and_tab_edits_it():
+    fake = mock.MagicMock()
+    assert jb.context_lines("one two\n\nthree", 5, 10) == ["one", "two", "", "three"]  # line breaks stay, long lines wrap
+    assert jb.context_lines("a\nb\nc\nd", 20, 3) == ["a", "b", "…"]
+    edits = []
+
+    def edit():
+        edits.append(1)
+        return "new text"
+
+    with mock.patch.object(jb, "curses", fake):
+        assert jb.ask(screen(["a", "\t", "b", "\n"]), "Notes", context="old text", edit=edit) == "ab" and edits == [1]
+        assert jb.ask(screen(["\t", "\n"]), "Notes", context="old text") == ""  # without `edit`, Tab does nothing
+    # Two context lines make the popup 6 high from row 17: the input is at row 21, column 19.
+    with mock.patch.object(jb, "curses", fake), mock.patch.object(jb, "read_escape", lambda s: ("press", 19 + 2, 21)):
+        assert jb.ask(screen(["a", "b", "c", "d", "\x1b", "X", "\n"]), "Notes", context="one\ntwo") == "abXcd"
+
+
 def test_a_click_in_a_text_box_places_the_cursor():
     fake = mock.MagicMock()
     # On this 40-row, 100-column screen the popup of ask is 70 wide from column 15 and 3 high from row 18: its text is at row 19, column 19.

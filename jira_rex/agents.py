@@ -58,7 +58,8 @@ def choose_agent(screen: curses.window, board: "workboard.Board") -> str | None:
 
 def ask_agent(screen: curses.window, board: "workboard.Board", card: conf.Card) -> tuple[str, list[str]] | None:
     """Asks which agent to start on the ticket when that is not settled, then its model and effort when it has such choices,
-    then for optional extra instructions. Returns (agent, command), or None when cancelled."""
+    then for optional extra instructions, in a dialog that shows the prompt and lets Tab edit it for every ticket (see
+    launch.save_prompt). Returns (agent, command), or None when cancelled."""
     agent = choose_agent(screen, board)
     if agent is None:
         return None
@@ -71,7 +72,15 @@ def ask_agent(screen: curses.window, board: "workboard.Board", card: conf.Card) 
                 return None
             launch.remember_flag(agent, kind, value)
             chosen[kind] = value
-    extra = popups.ask(screen, f"{card['key']}: extra instructions for {launch.agent_label(agent)} (optional)")
+
+    def edit_prompt() -> str:
+        edited = popups.edit_text(screen, board, "prompt", launch.prompt_template(), ".md")
+        if edited is not None:
+            launch.save_prompt(edited)
+        return launch.agent_prompt(card)
+
+    title = f"{card['key']}: extra instructions for {launch.agent_label(agent)} (optional)"
+    extra = popups.ask(screen, title, context=launch.agent_prompt(card), edit=edit_prompt)
     if extra is None:
         return None
     return agent, launch.agent_argv(agent, launch.agent_prompt(card, extra), **chosen)
